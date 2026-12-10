@@ -34,6 +34,7 @@ import os
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -464,7 +465,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.7.0", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.7.1", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -1026,6 +1027,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if kind == "vulnerabilities":
             return masked(run_id, read_vulnerabilities(run_dir))
         if kind == "report":
+            run = _run_or_404(run_id)
+            if run["mode"] == "blackboard":
+                path = missions.report_path(run_id)
+                text = path.read_text(encoding="utf-8") if path.is_file() else ""
+                return masked(run_id, {"markdown": text})
             return masked(run_id, {"markdown": read_report_markdown(run_dir)})
         raise HTTPException(status_code=404, detail="unknown data kind")
 
@@ -1164,35 +1170,107 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     def chat(run_id: str, body: ChatIn) -> dict[str, Any]:
         return _send(run_id, body, "chat")
 
+    def _request_dirs(run: dict[str, Any]) -> list[Path]:
+        """Run dirs whose agents may be waiting on the operator (every live worker)."""
+        if run["mode"] != "blackboard":
+            run_dir = _run_dir_of(run["id"])
+            return [run_dir] if run_dir else []
+        dirs = [
+            missions.worker_run_dir(run["id"], t["id"])
+            for t in board.tasks(run["id"])
+            if t["status"] == "in_progress"
+        ]
+        return [d for d in dirs if d is not None]
+
+    def _decision_request(decision: dict[str, Any]) -> dict[str, Any]:
+        """A Main question shaped like an agent's input request (same popup)."""
+        expires = datetime.fromisoformat(str(decision["expires_at"]))
+        created = datetime.fromisoformat(str(decision["created_at"]))
+        left = max(0, int((expires - datetime.now(UTC)).total_seconds()))
+        return {
+            "id": decision["id"],
+            "agent_id": None,
+            "agent_name": "Main",
+            "question": decision["question"],
+            "kind": "decision",
+            "options": decision["options"],
+            "default_option": decision["default_option"],
+            "status": decision["status"],
+            "created_at": decision["created_at"],
+            "expires_at": decision["expires_at"],
+            "timeout_seconds": max(int((expires - created).total_seconds()), 1),
+            "seconds_left": left,
+        }
+
     @app.get("/api/requests")
     def open_requests() -> list[dict[str, Any]]:
-        """Pending operator-input requests of every active run (for the popup)."""
+        """Pending operator-input requests and Main questions of every active run."""
         out: list[dict[str, Any]] = []
         for run in store.list_runs():
             if run["status"] not in _ACTIVE:
                 continue
-            run_dir = _run_dir_of(run["id"])
-            if run_dir is None:
+            items: list[dict[str, Any]] = []
+            for run_dir in _request_dirs(run):
+                items.extend(masked(run["id"], item) for item in pending_requests(run_dir))
+            if run["mode"] == "blackboard":
+                items.extend(
+                    _decision_request(d) for d in board.decisions(run["id"], status="pending")
+                )
+            if not items:
                 continue
             target = store.get_target(run["target_id"]) or {}
             tenant = store.get_tenant(target.get("tenant_id") or "") or {}
             out.extend(
                 {
-                    **masked(run["id"], item),
+                    **item,
                     "run_id": run["id"],
                     "target_id": run["target_id"],
                     "target_name": target.get("name"),
                     "tenant_name": tenant.get("name"),
                 }
-                for item in pending_requests(run_dir)
+                for item in items
             )
         return out
 
+    def _answer_decision(run_id: str, decision_id: str, value: str) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        decision = board.get_decision(decision_id)
+        if decision is None or decision["run_id"] != run_id:
+            raise HTTPException(status_code=404, detail="question not found")
+        if value not in decision["options"]:
+            raise HTTPException(status_code=422, detail="pick one of the options")
+        if run["status"] not in _ACTIVE or not board.answer_decision(
+            decision_id, value, by="operator"
+        ):
+            return {
+                "id": decision_id,
+                "request_id": decision_id,
+                "status": "rejected",
+                "error": f"the question is no longer open ({decision['status']})",
+            }
+        board.add_event(
+            run_id,
+            actor="operator",
+            kind="answer",
+            summary=f"Operator: {value}",
+            detail={"decision_id": decision_id},
+        )
+        return {"id": decision_id, "request_id": decision_id, "status": "delivered", "error": None}
+
     @app.post("/api/runs/{run_id}/requests/{request_id}/answer", status_code=202)
     def answer_request(run_id: str, request_id: str, body: AnswerIn) -> dict[str, Any]:
-        run_dir = _live_run_dir(run_id)
-        request = next((r for r in read_requests(run_dir) if r.get("id") == request_id), None)
-        if request is None:
+        if request_id.startswith("dec_"):
+            return _answer_decision(run_id, request_id, body.value.strip())
+        run = _run_or_404(run_id)
+        if run["status"] not in ("running", "queued"):
+            raise HTTPException(status_code=409, detail=f"run is {run['status']}")
+        run_dir, request = None, None
+        for candidate in _request_dirs(run):
+            request = next((r for r in read_requests(candidate) if r.get("id") == request_id), None)
+            if request is not None:
+                run_dir = candidate
+                break
+        if request is None or run_dir is None:
             raise HTTPException(status_code=404, detail="request not found")
         if request.get("status") != "pending":
             raise HTTPException(status_code=409, detail=f"the request is {request['status']}")
