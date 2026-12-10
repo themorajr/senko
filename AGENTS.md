@@ -9,7 +9,7 @@ contribute to this repository.
 - `senko/api` — Senko API (FastAPI + PostgreSQL, or SQLite without `SENKO_DATABASE_URL`;
   `database.py`): LLM settings, tenants, targets, runs, the Blackboard of blackboard-mode runs
   (`board.py`: tasks, handoffs, facts, findings, searchable worker logs) and its dispatcher
-  (`mission.py`: one Strix worker per task, planner seam for STEP 7B), dashboards (`insights.py`), agent-flow graph and live view (`flow.py`), run launcher, Discord
+  (`mission.py`: one Strix worker per task; `brain.py`: LLM Planner (fresh session per wake) and Main checkpoints, decisions to the operator, final report; `SENKO_PLANNER=rules` = no LLM), dashboards (`insights.py`), agent-flow graph and live view (`flow.py`), run launcher, Discord
   webhook alerts (`notify.py`: new Critical findings, finished/failed runs; webhook URL is write-only).
 - `senko/web/frontend` — Senko web app source (React + Vite + Tailwind). Build output is
   committed at `senko/web/static` and served by `senko serve`.
