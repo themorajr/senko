@@ -327,6 +327,35 @@ export type LlmProfileIn = {
   api_key?: string;
 };
 
+export interface Skill {
+  key: string;
+  category: string;
+  name: string;
+  title: string;
+  description: string;
+  source: "builtin" | "custom";
+  locked: boolean;
+  internal: boolean;
+  enabled: boolean;
+  size: number;
+  content?: string;
+}
+
+export interface SkillList {
+  skills: Skill[];
+  custom_count: number;
+  disabled_count: number;
+  running_runs: number;
+}
+
+export interface SkillIn {
+  category: string;
+  name: string;
+  description: string;
+  content: string;
+  replace?: boolean;
+}
+
 export class ApiError extends Error {
   problems: Problem[];
   constructor(message: string, problems: Problem[] = []) {
@@ -422,6 +451,12 @@ export const api = {
       `/api/runs/${runId}/requests/${requestId}/answer`,
       { value }
     ),
+  skills: () => call<SkillList>("GET", "/api/skills"),
+  skill: (key: string) => call<Skill>("GET", `/api/skills/${key}`),
+  toggleSkill: (key: string, enabled: boolean) =>
+    call<SkillList>("PUT", `/api/skills/${key}/enabled`, { enabled }),
+  addSkill: (body: SkillIn) => call<Skill>("POST", "/api/skills", body),
+  deleteSkill: (key: string) => call<void>("DELETE", `/api/skills/${key}`),
   runSummary: (runId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/data/summary`),
 };

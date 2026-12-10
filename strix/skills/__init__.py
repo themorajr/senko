@@ -32,6 +32,14 @@ _ROOT_SKILL_CATEGORY = "root"
 # CLI can set it before the first prompt renders.
 SKILLS_DIR_ENV = "STRIX_SKILLS_DIR"
 
+# Comma-separated ``category/name`` keys the operator switched off (Senko's Skills
+# page). A disabled skill is not listed to agents and cannot be loaded. Skills every
+# agent loads by default (``CORE_SKILLS`` and the internal categories) ignore it.
+DISABLED_SKILLS_ENV = "STRIX_DISABLED_SKILLS"
+CORE_SKILLS: frozenset[str] = frozenset(
+    {"tooling/agent_browser", "tooling/python", "custom/source_aware_sast"}
+)
+
 _EXTRA_SKILL_DIRS: list[Path] = []
 _PRIORITY_SKILL_DIRS: set[Path] = set()
 _SKILL_METADATA_CACHE: dict[tuple[Path, int, int], dict[str, str]] = {}
@@ -95,9 +103,30 @@ def skill_search_dirs() -> tuple[Path, ...]:
     return tuple(roots)
 
 
+def disabled_skill_keys() -> frozenset[str]:
+    """``category/name`` keys from ``STRIX_DISABLED_SKILLS`` (core skills never count)."""
+    raw = os.environ.get(DISABLED_SKILLS_ENV, "")
+    keys = {entry.strip() for entry in raw.split(",") if entry.strip()}
+    return frozenset(
+        key
+        for key in keys
+        if key not in CORE_SKILLS and key.partition("/")[0] not in _INTERNAL_SKILL_CATEGORIES
+    )
+
+
+def _skill_file_key(file_path: Path) -> str:
+    """``category/name`` of a skill file (``root/name`` for a file at a skills root)."""
+    if file_path.parent in skill_search_dirs():
+        return f"{_ROOT_SKILL_CATEGORY}/{file_path.stem}"
+    return f"{file_path.parent.name}/{file_path.stem}"
+
+
 def _iter_user_skill_files() -> Iterator[tuple[str, str]]:
     """Yield ``(category_name, skill_name)`` for every user-selectable skill."""
-    seen: set[tuple[str, str]] = set()
+    disabled = disabled_skill_keys()
+    seen: set[tuple[str, str]] = {
+        (category, name) for category, _, name in (key.partition("/") for key in disabled)
+    }
     for skills_dir in skill_search_dirs():
         for file_path in sorted(skills_dir.glob("*.md")):
             if file_path.name.startswith("__") or file_path.name == "README.md":
@@ -308,10 +337,15 @@ def get_loaded_skill_names() -> list[str]:
 
 
 def _candidate_skill_files(skill_name: str) -> list[Path]:
-    """Resolve *skill_name* to effective matching files."""
+    """Resolve *skill_name* to effective matching files (disabled skills excluded)."""
     if "/" in skill_name:
-        return _qualified_skill_files(skill_name)
-    return _bare_skill_files(skill_name)
+        files = _qualified_skill_files(skill_name)
+    else:
+        files = _bare_skill_files(skill_name)
+    disabled = disabled_skill_keys()
+    if not disabled:
+        return files
+    return [path for path in files if _skill_file_key(path) not in disabled]
 
 
 def skill_turn_limit(skill_names: list[str], turn_limits: Mapping[str, int]) -> int | None:
