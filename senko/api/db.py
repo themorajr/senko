@@ -93,7 +93,10 @@ def compact_findings(vulns: list[Any]) -> list[dict[str, Any]]:
 class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        # One connection is shared by the request threads and the run poller, so every
+        # statement (reads too) goes through this lock: a sqlite3 connection used by
+        # two threads at once returns garbled rows or raises InterfaceError.
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._migrate()
@@ -101,6 +104,15 @@ class Store:
 
     def close(self) -> None:
         self._conn.close()
+
+    def _all(self, sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, args).fetchall()
+
+    def _one(self, sql: str, args: tuple[Any, ...] = ()) -> sqlite3.Row | None:
+        with self._lock:
+            row: sqlite3.Row | None = self._conn.execute(sql, args).fetchone()
+            return row
 
     # -- schema -------------------------------------------------------------
 
@@ -158,7 +170,7 @@ class Store:
     # -- settings -------------------------------------------------------------
 
     def get_setting(self, key: str, default: Any = None) -> Any:
-        row = self._conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        row = self._one("SELECT value FROM settings WHERE key = ?", (key,))
         return json.loads(row["value"]) if row else default
 
     def set_setting(self, key: str, value: Any) -> None:
@@ -191,11 +203,11 @@ class Store:
         return self.get_tenant(tenant_id)
 
     def get_tenant(self, tenant_id: str) -> dict[str, Any] | None:
-        row = self._conn.execute("SELECT * FROM tenants WHERE id = ?", (tenant_id,)).fetchone()
+        row = self._one("SELECT * FROM tenants WHERE id = ?", (tenant_id,))
         return dict(row) if row else None
 
     def list_tenants(self) -> list[dict[str, Any]]:
-        rows = self._conn.execute("SELECT * FROM tenants ORDER BY name COLLATE NOCASE").fetchall()
+        rows = self._all("SELECT * FROM tenants ORDER BY name COLLATE NOCASE")
         return [dict(r) for r in rows]
 
     def delete_tenant(self, tenant_id: str) -> bool:
@@ -241,16 +253,16 @@ class Store:
         return target
 
     def get_target(self, target_id: str) -> dict[str, Any] | None:
-        row = self._conn.execute("SELECT * FROM targets WHERE id = ?", (target_id,)).fetchone()
+        row = self._one("SELECT * FROM targets WHERE id = ?", (target_id,))
         return self._target(row) if row else None
 
     def list_targets(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
         if tenant_id is None:
-            rows = self._conn.execute("SELECT * FROM targets ORDER BY created_at DESC").fetchall()
+            rows = self._all("SELECT * FROM targets ORDER BY created_at DESC")
         else:
-            rows = self._conn.execute(
+            rows = self._all(
                 "SELECT * FROM targets WHERE tenant_id = ? ORDER BY created_at DESC", (tenant_id,)
-            ).fetchall()
+            )
         return [self._target(r) for r in rows]
 
     def delete_target(self, target_id: str) -> bool:
@@ -288,7 +300,7 @@ class Store:
             self._conn.execute(f"UPDATE runs SET {cols} WHERE id = ?", (*fields.values(), run_id))  # noqa: S608  # nosec B608
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        row = self._conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        row = self._one("SELECT * FROM runs WHERE id = ?", (run_id,))
         return self._run(row) if row else None
 
     def list_runs(
@@ -302,5 +314,5 @@ class Store:
         elif tenant_id is not None:
             sql += " WHERE targets.tenant_id = ?"
             args = (tenant_id,)
-        rows = self._conn.execute(sql + " ORDER BY runs.created_at DESC", args).fetchall()
+        rows = self._all(sql + " ORDER BY runs.created_at DESC", args)
         return [self._run(r) for r in rows]
