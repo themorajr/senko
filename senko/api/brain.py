@@ -41,6 +41,7 @@ PLANNER_ENV = "SENKO_PLANNER"  # "rules" = no LLM (7A rules), anything else = LL
 BRAIN_MAX_TOKENS = 8000  # reasoning models share this with their answer
 BRAIN_TIMEOUT = 240
 MAX_NEW_TASKS = 6  # per planner wake
+MAX_PENDING = 8  # pending tasks the planner should keep queued at most
 
 
 def use_llm() -> bool:
@@ -146,6 +147,7 @@ class MissionView:
     findings: list[dict[str, Any]]
     guidance: list[str] = field(default_factory=list)
     decisions: list[dict[str, Any]] = field(default_factory=list)
+    wake: str = ""  # why the planner woke, when it is not a plain handoff
 
     def task_lines(self) -> str:
         lines: list[str] = []
@@ -198,6 +200,10 @@ it suggests next).
 
 Your job on each wake: read the Blackboard and decide the next tasks.
 Rules:
+- The OPERATOR INSTRUCTIONS in the charter come first and override everything else. \
+Honour every stop condition in them (e.g. "stop after one finding": once a finding is \
+reported, set "finished" and "stop_workers" true and add no tasks) and every exclusion \
+(e.g. "exclude XSS": never add a task for that class).
 - Stay inside the scope and the rules of engagement in the charter. No brute force, \
 no denial of service, no destructive actions, nothing outside the scope.
 - Each task is one focused objective a worker can finish in its turn budget \
@@ -206,6 +212,9 @@ no denial of service, no destructive actions, nothing outside the scope.
 or partial. Use existing task ids or the "ref" of a task you add in this answer.
 - Do not add a task that duplicates one already on the board (open or finished), \
 unless you continue it.
+- Review the pending tasks on every wake. Cancel any that duplicate or overlap another \
+task, that finished work already covers, or that no longer serve the goal. Keep the queue \
+short (at most {max_pending} pending tasks); fewer, sharper tasks beat many broad ones.
 - A partial handoff whose work is worth finishing: add a task with "continue_from" \
 set to that task id; the new worker gets the old handoff.
 - A blocked handoff: work around it with a different task, or escalate if only a \
@@ -214,7 +223,8 @@ human or Main can unblock it.
 leads over broad new scanning once the surface is mapped.
 - Escalate to Main only for a real fork: a scope question, an action with risk to the \
 target, or a choice between costly directions. Not for routine planning.
-- Set "finished" true when the goal is met or nothing worth testing is left.
+- Set "finished" true when the goal is met or nothing worth testing is left. Also set \
+"stop_workers" true when the running workers should stop now (a stop condition is met).
 - At most {max_new} new tasks per answer. Write task text in English.
 
 Answer with ONE JSON object and nothing else:
@@ -227,7 +237,8 @@ Answer with ONE JSON object and nothing else:
   ],
   "cancel": [{{"task_id": "...", "reason": "..."}}],
   "escalate": null or {{"question": "...", "options": ["...", "..."], "recommended": "..."}},
-  "finished": false
+  "finished": false,
+  "stop_workers": false
 }}"""
 
 
@@ -235,7 +246,7 @@ def planner_messages(view: MissionView, *, first: bool) -> list[dict[str, str]]:
     wake = (
         "The mission starts now. Plan the first tasks (recon / mapping first)."
         if first
-        else "Workers handed off (below). Decide the next tasks."
+        else view.wake or "Workers handed off (below). Decide the next tasks."
     )
     user = "\n\n".join(
         [
@@ -250,7 +261,10 @@ def planner_messages(view: MissionView, *, first: bool) -> list[dict[str, str]]:
         ]
     )
     return [
-        {"role": "system", "content": PLANNER_SYSTEM.format(max_new=MAX_NEW_TASKS)},
+        {
+            "role": "system",
+            "content": PLANNER_SYSTEM.format(max_new=MAX_NEW_TASKS, max_pending=MAX_PENDING),
+        },
         {"role": "user", "content": user},
     ]
 
@@ -274,6 +288,7 @@ class Plan:
     cancel: list[tuple[str, str]] = field(default_factory=list)
     escalate: dict[str, Any] | None = None
     finished: bool = False
+    stop_workers: bool = False
     cost_usd: float = 0.0
     source: str = "llm"  # llm | rules | fallback
     error: str | None = None
@@ -333,6 +348,7 @@ def parse_plan(data: dict[str, Any]) -> Plan:
         cancel=cancel,
         escalate=escalate,
         finished=bool(data.get("finished")),
+        stop_workers=bool(data.get("stop_workers")) and bool(data.get("finished")),
     )
 
 
