@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from senko.api.levels import RUN_LEVELS
-from senko.api.llm import litellm_model
+from senko.api.llm import engine_env
 
 
 if TYPE_CHECKING:
@@ -92,18 +92,16 @@ def build_run_spec(
         "--scan-mode",
         "deep",
     ]
+    budget = float(run.get("budget_usd") or 0)
+    if budget > 0:  # 0 = unlimited
+        argv += ["--max-budget", f"{budget:g}"]
     env = {
-        "STRIX_LLM": litellm_model(llm, run["model"]),
-        "STRIX_REASONING_EFFORT": str(llm.get("thinking_level") or "high"),
+        **engine_env(llm, run["model"]),
         "SENKO_GUARD_FILE": str(workdir / "guard.json"),
         "STRIX_TELEMETRY": "0",
         "NO_COLOR": "1",
         "PYTHONUNBUFFERED": "1",
     }
-    if llm.get("api_key"):
-        env["LLM_API_KEY"] = str(llm["api_key"])
-    if llm.get("gateway_url"):
-        env["LLM_API_BASE"] = str(llm["gateway_url"])
     return RunSpec(
         run_id=run["id"],
         workdir=workdir,

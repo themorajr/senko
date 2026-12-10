@@ -22,6 +22,8 @@ Senko keeps the Strix engine underneath and adds:
 - No email verification, no cloud upsell, and no telemetry to third parties
 - A Senko API and web app: targets with Scope / Exclude / Guard template / Run level / Model, and an LLM Settings page
 - A scope guard that blocks agent actions against hosts outside Scope or inside Exclude
+- An LLM budget in USD per target or per run (0 = unlimited), with the spend shown per run
+- OpenRouter as a first-class gateway: provider routing (`provider.only`, no fallbacks) per LLM profile, `reasoning.effort` from the thinking level, and each turn's `reasoning_details` sent back unmodified so reasoning and prompt caching carry across tool calls
 - Docker Compose deployment, with one container per run
 - A live view of every run on port 8080 (no viewer key): an agent-flow graph of which agent did what and who picked up the work next, each agent's live transcript, and steering of running agents
 - Tenants, so each client's targets, runs and findings stay separate, each with its own dashboard
@@ -38,10 +40,16 @@ Senko keeps the Strix engine underneath and adds:
 Runs the API and web UI in a container, and every scan in its own container.
 
 ```bash
-docker compose up -d --build   # http://localhost:8080
-docker compose logs -f api     # API log
-docker compose down            # stop (data stays in the senko-data volume)
+docker compose --profile build build   # build the api, worker and sandbox images
+docker compose up -d                   # http://localhost:8080 (only the api container runs)
+docker compose ps                      # api shows "healthy" once /api/health answers
+docker compose logs -f api             # API log
+docker compose down                    # stop (data stays in the senko-data volume)
 ```
+
+After `git pull`, run the same two commands again: the build step rebuilds the worker
+image too, which carries the engine. (`docker compose up -d --build` alone rebuilds only
+the api image.)
 
 | Image | What it does |
 |---|---|

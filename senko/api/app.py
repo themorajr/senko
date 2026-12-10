@@ -45,9 +45,10 @@ from senko.api.llm import (
     PROVIDERS,
     THINKING_LEVELS,
     FetchError,
-    fetch_models,
+    fetch_model_list,
     new_profile,
     public_settings,
+    routing_slugs,
 )
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
 from strix.core.operator_inbox import (
@@ -81,9 +82,10 @@ _ACTIVE = ACTIVE
 class LlmSettingsIn(BaseModel):
     gateway_url: str = ""
     api_key: str | None = Field(default=None, description="Omit to keep the stored key")
-    provider: Literal["openai", "anthropic"] = "openai"
+    provider: Literal["openai", "openrouter", "anthropic"] = "openai"
     thinking_level: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] = "high"
     default_model: str = ""
+    provider_routing: str = Field(default="", max_length=500)
 
 
 class LlmProfileIn(LlmSettingsIn):
@@ -93,7 +95,7 @@ class LlmProfileIn(LlmSettingsIn):
 class FetchModelsIn(BaseModel):
     gateway_url: str | None = None
     api_key: str | None = None
-    provider: Literal["openai", "anthropic"] | None = None
+    provider: Literal["openai", "openrouter", "anthropic"] | None = None
 
 
 class InstructionIn(BaseModel):
@@ -122,6 +124,18 @@ class TargetIn(BaseModel):
     notes: str | None = None
     bulk: bool = False
     llm_profile_id: str | None = None
+    budget_usd: float = Field(default=0, ge=0, le=100_000, allow_inf_nan=False)
+
+
+class RunStartIn(BaseModel):
+    budget_usd: float | None = Field(default=None, ge=0, le=100_000, allow_inf_nan=False)
+
+
+def run_cost(summary: dict[str, Any]) -> float | None:
+    """The engine's spend so far (USD) from run.json's ``llm_usage``."""
+    usage = summary.get("llm_usage")
+    cost = usage.get("cost") if isinstance(usage, dict) else None
+    return round(float(cost), 6) if isinstance(cost, int | float) else None
 
 
 def create_app(  # noqa: PLR0915 - one closure per route keeps state local
@@ -185,8 +199,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         update = body.model_dump()
         if body.api_key is None:
             update["api_key"] = current.get("api_key", "")
+        update["provider_routing"] = ", ".join(routing_slugs(body.provider_routing))
         if update["gateway_url"] != current.get("gateway_url"):
             update["models"] = []
+            update["model_limits"] = {}
             update["fetched_at"] = None
         return save_profile({**current, **update})
 
@@ -195,7 +211,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         key = body.api_key if body.api_key is not None else current["api_key"]
         provider = body.provider or current["provider"]
         try:
-            models = fetch_models(gateway, key, provider)
+            models, limits = fetch_model_list(gateway, key, provider)
         except FetchError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         merged = {
@@ -204,6 +220,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "api_key": key,
             "provider": provider,
             "models": models,
+            "model_limits": limits,
             "fetched_at": now(),
         }
         if merged["default_model"] not in models:
@@ -224,8 +241,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 if findings != run["findings"]:
                     updates["findings"] = findings
             code = runner.poll(run["handle"])
+            summary = read_run_summary(run_dir) if run_dir else {}
+            cost = run_cost(summary)
+            if cost is not None and cost != run.get("cost_usd"):
+                updates["cost_usd"] = cost
             if code is not None:
-                summary = read_run_summary(run_dir) if run_dir else {}
                 engine_status = str(summary.get("status") or "")
                 if run["status"] == "stopping":
                     status = "stopped"
@@ -257,7 +277,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             stop_event.set()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.6.1", lifespan=lifespan)
     app.state.store = store
     app.state.sync_runs = sync_runs
 
@@ -484,8 +504,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     # -- runs ---------------------------------------------------------------
 
     @app.post("/api/targets/{target_id}/runs", status_code=201)
-    def start_run(target_id: str) -> dict[str, Any]:
+    def start_run(target_id: str, body: RunStartIn | None = None) -> dict[str, Any]:
+        """Start a run. ``budget_usd`` overrides the target's budget (0 = unlimited)."""
         target = _target_or_404(target_id)
+        budget = body.budget_usd if body and body.budget_usd is not None else None
+        if budget is None:
+            budget = float(target.get("budget_usd") or 0)
         llm = get_profile(target.get("llm_profile_id")) or llm_settings()
         if not target["model"]:
             raise HTTPException(status_code=422, detail="the target has no model")
@@ -500,6 +524,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             max_turns=max_turns_for(target["run_level"]),
             model=target["model"],
             llm_profile=llm["name"],
+            budget_usd=budget,
         )
         spec = build_run_spec(target, run, llm, data, store.get_tenant(target["tenant_id"]))
         try:

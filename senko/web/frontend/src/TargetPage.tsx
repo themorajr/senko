@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Activity, ArrowLeft, Bug, History, Pencil, Play, ScrollText, Square, Trash2, Workflow, X } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type Target } from "./api";
 import RunLogDrawer from "./RunLog";
-import { TargetFields, draftFrom, formFrom, type TargetForm } from "./TargetForm";
+import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
 import AgentFlow, { FlowLegend } from "./AgentFlow";
 import LivePanel from "./LivePanel";
 import { SeverityBadge, SeverityChips } from "./charts";
-import { Button, Card, ErrorBox, StatusPill, cx } from "./ui";
+import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping"]);
 
@@ -28,6 +28,7 @@ export default function TargetPage({
   const [runId, setRunId] = useState<string | undefined>(undefined);
   const [open, setOpen] = useState<Finding | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [runBudget, setRunBudget] = useState(""); // "" = the target's budget
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
   const [tab, setTab] = useState<Tab>(autoStart ? "flow" : "findings");
@@ -61,7 +62,8 @@ export default function TargetPage({
     setBusy(true);
     setError(null);
     try {
-      await api.startRun(targetId);
+      await api.startRun(targetId, runBudget.trim() ? parseBudget(runBudget) : undefined);
+      setRunBudget("");
       setRunId(undefined);
       setFlowRunId(undefined);
       setTab("flow");
@@ -71,7 +73,7 @@ export default function TargetPage({
     } finally {
       setBusy(false);
     }
-  }, [targetId, load]);
+  }, [targetId, load, runBudget]);
 
   useEffect(() => {
     load();
@@ -101,8 +103,13 @@ export default function TargetPage({
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-semibold text-white">{target.name}</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Guard: {target.guard_template} · Level: {target.run_level} · Model: {target.model}
+            Guard: {target.guard_template} · Level: {target.run_level} · Model: {target.model} · Budget:{" "}
+            {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"}
             {target.bulk && " · Bulk"}
+            {(() => {
+              const live = target.runs?.find((r) => ACTIVE.has(r.status));
+              return live ? ` · Spent ${formatUsd(live.cost_usd ?? 0)}${live.budget_usd ? ` of ${formatUsd(live.budget_usd)}` : ""}` : "";
+            })()}
           </p>
         </div>
         <div className="flex gap-2">
@@ -120,6 +127,18 @@ export default function TargetPage({
           >
             <Trash2 className="h-4 w-4" /> Delete
           </Button>
+          <div className="relative w-28" title="Budget for this run only (USD). Empty = the target's budget, 0 = unlimited.">
+            <span className="pointer-events-none absolute left-2.5 top-2 text-sm text-slate-500">$</span>
+            <input
+              className={inputClass + " pl-6 font-mono"}
+              inputMode="decimal"
+              value={runBudget}
+              onChange={(e) => setRunBudget(e.target.value)}
+              placeholder={target.budget_usd ? String(target.budget_usd) : "no limit"}
+              disabled={busy || running}
+              aria-label="Budget for this run"
+            />
+          </div>
           <Button onClick={start} disabled={busy || running}>
             <Play className="h-4 w-4" /> Start run
           </Button>
@@ -287,6 +306,18 @@ export default function TargetPage({
                   <span className="text-xs text-slate-500">
                     {r.max_turns} turns · {r.model}
                     {r.llm_profile ? ` (${r.llm_profile})` : ""} · {r.finding_count ?? 0} findings
+                  </span>
+                  <span
+                    className={cx(
+                      "rounded border px-1.5 py-0.5 font-mono text-[11px]",
+                      r.budget_usd && (r.cost_usd ?? 0) >= r.budget_usd * 0.9
+                        ? "border-amber-500/40 text-amber-200"
+                        : "border-line text-slate-300"
+                    )}
+                    title="LLM spend reported by the engine (best effort)"
+                  >
+                    {formatUsd(r.cost_usd ?? (r.started_at ? 0 : null))}
+                    {r.budget_usd ? ` / ${formatUsd(r.budget_usd)}` : ""}
                   </span>
                   <span className="ml-auto text-xs text-slate-500">{new Date(r.created_at).toLocaleString()}</span>
                   <Button kind="ghost" onClick={() => setLogRun(r)}>

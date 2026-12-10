@@ -232,7 +232,16 @@ class DockerLauncher:
             stale = self._container(kwargs["name"])
             if stale is not None:  # a previous attempt with the same run id
                 stale.remove(force=True)
-            container = self.client.containers.run(**kwargs)
+            try:
+                container = self.client.containers.run(**kwargs)
+            except Exception as exc:
+                if type(exc).__name__ == "ImageNotFound":
+                    msg = (
+                        f"Worker image {kwargs.get('image')} not found. Build the images with: "
+                        "docker compose --profile build build"
+                    )
+                    raise RuntimeError(msg) from exc
+                raise
         logger.info("run %s started in container %s", spec.run_id, container.name)
         return f"{HANDLE_PREFIX}{container.name}"
 

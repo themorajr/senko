@@ -878,6 +878,7 @@ def _install_openrouter_stream_cost_capture() -> None:
         OpenrouterConfig,
     )
 
+    from strix.llm.reasoning_details import reasoning_details_store
     from strix.report.state import record_openrouter_provider, streamed_openrouter_costs
 
     class _StrixOpenRouterStreamingHandler(OpenRouterChatCompletionStreamingHandler):
@@ -887,6 +888,9 @@ def _install_openrouter_stream_cost_capture() -> None:
             request_log.record_upstream_provider(
                 chunk.get("provider"), _openrouter_error_type(chunk.get("error"))
             )
+            # Senko: LiteLLM drops ``reasoning_details``; keep them for the next turn.
+            with contextlib.suppress(Exception):
+                reasoning_details_store.observe_chunk(chunk)
             stream = super().chunk_parser(chunk)
             usage = chunk.get("usage")
             response_id = chunk.get("id") or getattr(stream, "id", None)
@@ -921,6 +925,7 @@ def _install_openrouter_stream_cost_capture() -> None:
             with contextlib.suppress(Exception):
                 body = raw_response.json()  # type: ignore[union-attr]
                 request_log.record_upstream_provider(body.get("provider"))
+                reasoning_details_store.observe_message(body["choices"][0]["message"])
                 if body.get("usage"):
                     record_openrouter_provider(body.get("provider"), body["usage"])
             return response
@@ -929,6 +934,11 @@ def _install_openrouter_stream_cost_capture() -> None:
             # Pin each agent's calls to one upstream provider so its prompt cache
             # survives between turns.
             body = super().transform_request(*args, **kwargs)
+            # Senko: hand each assistant turn's reasoning back unmodified, and let
+            # an explicit ``reasoning`` object (LLM_EXTRA_BODY) be the only effort.
+            reasoning_details_store.attach(body)
+            if isinstance(body.get("reasoning"), dict):
+                body.pop("reasoning_effort", None)
             agent_id = request_log.current_call_context().agent_id
             if agent_id and load_settings().llm.openrouter_sticky_sessions:
                 session_id = _OPENROUTER_SESSION_IDS.setdefault(agent_id, str(uuid.uuid4()))

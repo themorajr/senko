@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import requests
 
@@ -22,8 +25,17 @@ THINKING_LEVELS: tuple[ReasoningEffort, ...] = (
 )
 
 # How the gateway expects to be called. "openai" covers any OpenAI-compatible
-# gateway (OpenRouter, LiteLLM proxy, vLLM, Ollama, Azure AI Foundry ...).
-PROVIDERS = ("openai", "anthropic")
+# gateway (LiteLLM proxy, vLLM, Ollama, Azure AI Foundry ...). "openrouter" uses
+# the engine's OpenRouter route: real per-request cost (for the budget), provider
+# routing, the ``reasoning`` object and reasoning_details kept across turns. An
+# "openai" profile whose gateway is openrouter.ai is treated as "openrouter".
+PROVIDERS = ("openai", "openrouter", "anthropic")
+
+# Output-token cap per LLM request when the gateway is OpenRouter. Reasoning shares
+# the output budget, so it must leave room for the visible reply and tool calls;
+# without one OpenRouter reserves credit for the model's full output limit.
+DEFAULT_MAX_TOKENS = 16_000
+MIN_MAX_TOKENS = 2_000
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "gateway_url": "",
@@ -33,6 +45,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "models": [],
     "default_model": "",
     "fetched_at": None,
+    # OpenRouter provider slugs, e.g. "google-vertex/global, anthropic". Empty = auto.
+    "provider_routing": "",
+    # Max output tokens per model id, as the gateway's model list reports them.
+    "model_limits": {},
 }
 
 _TIMEOUT = 15
@@ -48,6 +64,8 @@ def public_settings(settings: dict[str, Any]) -> dict[str, Any]:
     key = data.pop("api_key") or ""
     data["api_key_set"] = bool(key)
     data["api_key_hint"] = f"…{key[-4:]}" if len(key) >= 8 else ""
+    data["api_style"] = api_style(data)
+    data.pop("model_limits", None)  # large and only used server-side
     return data
 
 
@@ -64,6 +82,20 @@ def _models_url(gateway_url: str) -> str:
 
 def fetch_models(gateway_url: str, api_key: str, provider: str) -> list[str]:
     """List the model ids the gateway serves (``GET /v1/models``)."""
+    return fetch_model_list(gateway_url, api_key, provider)[0]
+
+
+def _completion_limit(item: dict[str, Any]) -> int | None:
+    """OpenRouter reports ``top_provider.max_completion_tokens`` per model."""
+    top = item.get("top_provider")
+    value = top.get("max_completion_tokens") if isinstance(top, dict) else None
+    return value if isinstance(value, int) and value > 0 else None
+
+
+def fetch_model_list(
+    gateway_url: str, api_key: str, provider: str
+) -> tuple[list[str], dict[str, int]]:
+    """Model ids the gateway serves, and each one's max output tokens when known."""
     if not gateway_url.startswith(("http://", "https://")):
         raise FetchError("Gateway URL must start with http:// or https://")
     headers = {"Accept": "application/json"}
@@ -92,10 +124,70 @@ def fetch_models(gateway_url: str, api_key: str, provider: str) -> list[str]:
     )
     if not ids:
         raise FetchError("The gateway returned no models")
-    return ids
+    limits = {
+        str(item["id"]): limit
+        for item in items
+        if isinstance(item, dict) and item.get("id") and (limit := _completion_limit(item))
+    }
+    return ids, limits
+
+
+def is_openrouter_url(gateway_url: str | None) -> bool:
+    host = (urlparse(gateway_url or "").hostname or "").lower()
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
+def api_style(settings: dict[str, Any]) -> str:
+    """The provider route a profile really uses (OpenRouter is detected by URL)."""
+    provider = str(settings.get("provider") or "openai")
+    if provider == "openai" and is_openrouter_url(settings.get("gateway_url")):
+        return "openrouter"
+    return provider
 
 
 def litellm_model(settings: dict[str, Any], model: str) -> str:
     """The ``STRIX_LLM`` value for a model chosen from the gateway list."""
-    provider = settings.get("provider") or "openai"
+    provider = api_style(settings)
     return model if model.startswith(f"{provider}/") else f"{provider}/{model}"
+
+
+def routing_slugs(text: str | None) -> list[str]:
+    """Provider slugs from the free-text field: comma, space or newline separated."""
+    raw = (text or "").replace(",", " ").split()
+    return list(dict.fromkeys(item.strip() for item in raw if item.strip()))
+
+
+def max_output_tokens(settings: dict[str, Any], model: str) -> int:
+    """Hidden per-request output cap: the default, within the model's own limit."""
+    try:
+        wanted = int(os.environ.get("SENKO_LLM_MAX_TOKENS") or DEFAULT_MAX_TOKENS)
+    except ValueError:
+        wanted = DEFAULT_MAX_TOKENS
+    wanted = max(wanted, MIN_MAX_TOKENS)
+    limit = (settings.get("model_limits") or {}).get(model)
+    return min(wanted, limit) if isinstance(limit, int) and limit > 0 else wanted
+
+
+def engine_env(settings: dict[str, Any], model: str) -> dict[str, str]:
+    """Engine environment for one run on this profile and model."""
+    effort = str(settings.get("thinking_level") or "high")
+    env = {
+        "STRIX_LLM": litellm_model(settings, model),
+        "STRIX_REASONING_EFFORT": effort,
+    }
+    if settings.get("api_key"):
+        env["LLM_API_KEY"] = str(settings["api_key"])
+    if settings.get("gateway_url"):
+        env["LLM_API_BASE"] = str(settings["gateway_url"])
+    extra: dict[str, Any] = {}
+    slugs = routing_slugs(settings.get("provider_routing"))
+    if slugs:
+        # Pin the upstream provider (same cache every turn); never fall back.
+        extra["provider"] = {"only": slugs, "allow_fallbacks": False}
+    if api_style(settings) == "openrouter":
+        # OpenRouter's unified reasoning object, sent as is for every model.
+        extra["reasoning"] = {"effort": effort}
+        env["STRIX_LLM_MAX_TOKENS"] = str(max_output_tokens(settings, model))
+    if extra:
+        env["LLM_EXTRA_BODY"] = json.dumps(extra)
+    return env
