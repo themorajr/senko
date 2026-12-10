@@ -1,3 +1,4 @@
+import asyncio
 import atexit
 import contextlib
 import logging
@@ -15,6 +16,7 @@ from rich.text import Text
 from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
+from strix.core.operator_inbox import watch_operator_inbox
 from strix.core.runner import run_strix_scan
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
@@ -246,6 +248,10 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
 
             update_thread = threading.Thread(target=update_status, daemon=True)
             update_thread.start()
+            # Lets the Senko API steer this headless run's agents through files.
+            inbox_task = asyncio.create_task(
+                watch_operator_inbox(coordinator, report_state.get_run_dir())
+            )
 
             try:
                 logger.info(
@@ -267,6 +273,9 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                     coordinator=coordinator,
                 )
             finally:
+                inbox_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await inbox_task
                 stop_updates.set()
                 update_thread.join(timeout=1)
                 with contextlib.suppress(Exception):

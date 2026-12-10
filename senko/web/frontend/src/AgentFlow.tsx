@@ -1,0 +1,339 @@
+import { memo, useMemo, useRef, useState } from "react";
+import dagre from "@dagrejs/dagre";
+import {
+  Background,
+  Controls,
+  Handle,
+  MarkerType,
+  MiniMap,
+  Position,
+  ReactFlow,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { Bug, Flag, Lightbulb, MessageSquareText, PlayCircle, Target as TargetIcon, X, Zap } from "lucide-react";
+import type { Flow, FlowEdgeKind, FlowNode, FlowNodeType, LiveAgent } from "./api";
+import { SEV_COLOR, SeverityBadge } from "./charts";
+import { Button, cx } from "./ui";
+
+/** Node kinds: fixed colors, always shown with an icon and a text label. */
+export const NODE_STYLE: Record<FlowNodeType, { label: string; color: string; Icon: typeof Flag }> = {
+  start: { label: "Start", color: "#94a3b8", Icon: PlayCircle },
+  goal: { label: "Goal", color: "#34d399", Icon: TargetIcon },
+  intent: { label: "Intent", color: "#1fb6ff", Icon: Zap },
+  fact: { label: "Fact", color: "#fbbf24", Icon: Flag },
+  vuln: { label: "Vuln", color: "#ff4d6d", Icon: Bug },
+  hint: { label: "Hint", color: "#c084fc", Icon: Lightbulb },
+};
+
+export const EDGE_STYLE: Record<FlowEdgeKind, { label: string; color: string; dash?: string; animated?: boolean }> = {
+  spawn: { label: "Spawned", color: "#34d399" },
+  handoff: { label: "Picked up next", color: "#c084fc", dash: "6 4", animated: true },
+  message: { label: "Message", color: "#7df9ff", dash: "2 4" },
+  output: { label: "Produced", color: "#f5a524" },
+  steer: { label: "Operator steer", color: "#ff8ad8", dash: "6 4" },
+};
+
+const NODE_W = 250;
+const NODE_H = 92;
+
+const STATUS_DOT: Record<string, string> = {
+  running: "bg-bolt animate-pulse",
+  waiting: "bg-amber-300",
+  completed: "bg-emerald-400",
+  delivered: "bg-emerald-400",
+  queued: "bg-amber-300",
+  stopped: "bg-slate-400",
+  failed: "bg-red-400",
+  crashed: "bg-red-400",
+  rejected: "bg-red-400",
+};
+
+type CardData = { node: FlowNode; selected: boolean };
+
+const FlowCard = memo(function FlowCard({ data }: NodeProps<Node<CardData>>) {
+  const { node, selected } = data;
+  const style = NODE_STYLE[node.type];
+  const accent = node.type === "vuln" && node.severity ? SEV_COLOR[node.severity] : style.color;
+  const live = node.status === "running";
+  return (
+    <div
+      className={cx(
+        "rounded-lg border bg-[#0b0f16] px-3 py-2 text-left shadow-lg transition-colors",
+        selected ? "border-bolt-bright" : "border-line hover:border-slate-500"
+      )}
+      style={{ width: NODE_W, height: NODE_H, boxShadow: live ? `0 0 14px ${accent}55` : undefined }}
+    >
+      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0 !bg-slate-600" />
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide" style={{ color: accent }}>
+        <style.Icon className="h-3.5 w-3.5" />
+        {style.label}
+        {node.source === "operator" && <span className="normal-case text-slate-400">· operator</span>}
+        <span className="ml-auto flex items-center gap-1 normal-case tracking-normal text-slate-400">
+          {node.type === "vuln" && node.severity ? (
+            <span className="font-medium" style={{ color: accent }}>
+              {node.severity}
+              {node.cvss != null && ` ${node.cvss}`}
+            </span>
+          ) : (
+            node.status && (
+              <>
+                <span className={cx("h-1.5 w-1.5 rounded-full", STATUS_DOT[node.status] ?? "bg-slate-500")} />
+                {node.status}
+              </>
+            )
+          )}
+        </span>
+      </div>
+      <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-slate-100">{node.label}</p>
+      <div className="mt-1 flex items-center gap-2 truncate text-[11px] text-slate-500">
+        {node.type !== "goal" && node.type !== "intent" && node.agent_name && <span className="truncate">{node.agent_name}</span>}
+        {(node.type === "goal" || node.type === "intent") && (
+          <>
+            <span className="truncate">{node.type === "goal" ? node.agent_name : node.agent_id}</span>
+            {node.current_tool && live ? (
+              <span className="ml-auto truncate font-mono text-bolt-bright">{node.current_tool}…</span>
+            ) : (
+              node.tool_calls != null && <span className="ml-auto">{node.tool_calls} tools</span>
+            )}
+          </>
+        )}
+      </div>
+      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-0 !bg-slate-600" />
+    </div>
+  );
+});
+
+const nodeTypes = { card: FlowCard };
+
+type Layout = { nodes: Node<CardData>[]; edges: Edge[]; width: number; height: number };
+
+function layout(flow: Flow, selected: string | null): Layout {
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: "LR", nodesep: 18, ranksep: 64, marginx: 20, marginy: 20 });
+  g.setDefaultEdgeLabel(() => ({}));
+  for (const n of flow.nodes) g.setNode(n.id, { width: NODE_W, height: NODE_H });
+  const ids = new Set(flow.nodes.map((n) => n.id));
+  const edges = flow.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+  for (const e of edges) g.setEdge(e.source, e.target);
+  dagre.layout(g);
+  const box = g.graph();
+  return {
+    width: box.width ?? 0,
+    height: box.height ?? 0,
+    nodes: flow.nodes.map((n) => {
+      const p = g.node(n.id);
+      return {
+        id: n.id,
+        type: "card",
+        width: NODE_W,
+        height: NODE_H,
+        position: { x: p.x - NODE_W / 2, y: p.y - NODE_H / 2 },
+        data: { node: n, selected: n.id === selected },
+      };
+    }),
+    edges: edges.map((e) => {
+      const s = EDGE_STYLE[e.kind];
+      return {
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        animated: s.animated,
+        label: e.label,
+        labelStyle: { fill: "#cbd5e1", fontSize: 10 },
+        labelBgStyle: { fill: "#05070a" },
+        style: { stroke: s.color, strokeWidth: 1.6, strokeDasharray: s.dash },
+        markerEnd: { type: MarkerType.ArrowClosed, color: s.color, width: 16, height: 16 },
+      };
+    }),
+  };
+}
+
+export function FlowLegend() {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-400">
+      {(Object.keys(NODE_STYLE) as FlowNodeType[]).map((k) => {
+        const s = NODE_STYLE[k];
+        return (
+          <span key={k} className="inline-flex items-center gap-1">
+            <s.Icon className="h-3.5 w-3.5" style={{ color: s.color }} />
+            {s.label}
+          </span>
+        );
+      })}
+      <span className="mx-1 h-3 w-px bg-line" />
+      {(Object.keys(EDGE_STYLE) as FlowEdgeKind[]).map((k) => {
+        const s = EDGE_STYLE[k];
+        return (
+          <span key={k} className="inline-flex items-center gap-1.5">
+            <svg width="22" height="6" aria-hidden>
+              <line x1="0" y1="3" x2="22" y2="3" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash} />
+            </svg>
+            {s.label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function AgentFlow({
+  flow,
+  onOpenFinding,
+  onOpenAgent,
+}: {
+  flow: Flow;
+  onOpenFinding: (findingId: string) => void;
+  onOpenAgent: (agentId: string) => void;
+}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const graph = useMemo(() => layout(flow, selected), [flow, selected]);
+  const box = useRef<HTMLDivElement>(null);
+  const node = flow.nodes.find((n) => n.id === selected) ?? null;
+  const agent = node?.agent_id ? flow.agents.find((a) => a.id === node.agent_id) ?? null : null;
+
+  return (
+    <div ref={box} className="relative h-[640px] overflow-hidden rounded-xl border border-line bg-[#070a0f]">
+      <ReactFlow
+        nodes={graph.nodes}
+        edges={graph.edges}
+        nodeTypes={nodeTypes}
+        colorMode="dark"
+        onInit={(rf) => {
+          // Fit when it fits; otherwise stay readable and start from the left (the run's start).
+          const w = box.current?.clientWidth ?? 1000;
+          const h = box.current?.clientHeight ?? 640;
+          const zoom = Math.min(1, Math.max(0.8, Math.min((w - 40) / graph.width, (h - 40) / graph.height)));
+          const x = graph.width * zoom < w ? (w - graph.width * zoom) / 2 : 10;
+          const y = Math.max(10, (h - graph.height * zoom) / 2);
+          void rf.setViewport({ x, y, zoom });
+        }}
+        minZoom={0.15}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        onNodeClick={(_, n) => setSelected(n.id)}
+        onPaneClick={() => setSelected(null)}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background color="#1a2230" gap={22} />
+        <Controls showInteractive={false} />
+        <MiniMap
+          pannable
+          zoomable
+          maskColor="rgba(5,7,10,0.7)"
+          style={{ background: "#0b0f16" }}
+          nodeColor={(n) => {
+            const d = (n.data as CardData).node;
+            return d.type === "vuln" && d.severity ? SEV_COLOR[d.severity] : NODE_STYLE[d.type].color;
+          }}
+        />
+      </ReactFlow>
+      {node && (
+        <NodeDetail
+          node={node}
+          agent={agent}
+          onClose={() => setSelected(null)}
+          onOpenFinding={onOpenFinding}
+          onOpenAgent={onOpenAgent}
+        />
+      )}
+    </div>
+  );
+}
+
+function NodeDetail({
+  node,
+  agent,
+  onClose,
+  onOpenFinding,
+  onOpenAgent,
+}: {
+  node: FlowNode;
+  agent: LiveAgent | null;
+  onClose: () => void;
+  onOpenFinding: (findingId: string) => void;
+  onOpenAgent: (agentId: string) => void;
+}) {
+  const style = NODE_STYLE[node.type];
+  const isAgent = node.type === "goal" || node.type === "intent";
+  return (
+    <aside className="absolute right-3 top-3 bottom-3 z-10 flex w-[360px] flex-col overflow-hidden rounded-xl border border-line bg-ink/95 shadow-2xl backdrop-blur">
+      <div className="flex items-start gap-2 border-b border-line p-4">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide" style={{ color: style.color }}>
+            <style.Icon className="h-3.5 w-3.5" /> {style.label}
+            {node.source === "operator" && <span className="normal-case text-slate-400">· from operator</span>}
+          </p>
+          <h3 className="mt-1 text-sm font-semibold text-white">{isAgent ? node.agent_name : node.label}</h3>
+        </div>
+        <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
+        {node.type === "vuln" && node.severity && <SeverityBadge severity={node.severity} />}
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+          {[
+            ["Status", node.status],
+            ["Agent", !isAgent ? node.agent_name : null],
+            ["Agent id", node.agent_id],
+            ["Tool calls", isAgent ? agent?.tool_calls : null],
+            ["Now running", agent?.current_tool],
+            ["Findings", isAgent ? agent?.finding_count : null],
+            ["CVSS", node.cvss],
+            ["Endpoint", node.endpoint],
+            ["Time", node.at ? new Date(node.at).toLocaleString() : null],
+          ]
+            .filter(([, v]) => v != null && v !== "")
+            .map(([k, v]) => (
+              <div key={String(k)}>
+                <dt className="text-slate-500">{k}</dt>
+                <dd className="break-all text-slate-200">{String(v)}</dd>
+              </div>
+            ))}
+        </dl>
+        {node.error && <p className="text-xs text-red-300">{node.error}</p>}
+        {node.detail && (
+          <section>
+            <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-bolt">
+              {isAgent ? "Task" : node.type === "fact" ? "Report" : "Detail"}
+            </h4>
+            <pre className="whitespace-pre-wrap break-words rounded-lg border border-line bg-panel p-3 font-sans text-[13px] text-slate-200">
+              {node.detail}
+            </pre>
+          </section>
+        )}
+        {!!node.items?.length && node.type === "fact" && (
+          <section>
+            <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-bolt">Observations</h4>
+            <ul className="list-disc space-y-1 pl-5 text-[13px] text-slate-300">
+              {node.items.map((i, k) => (
+                <li key={k}>{i}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {isAgent && agent?.last_message && (
+          <section>
+            <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-bolt">Last said</h4>
+            <p className="whitespace-pre-wrap text-[13px] text-slate-300">{agent.last_message}</p>
+          </section>
+        )}
+      </div>
+      <div className="flex gap-2 border-t border-line p-3">
+        {node.type === "vuln" && node.finding_id && (
+          <Button onClick={() => onOpenFinding(node.finding_id!)}>
+            <Bug className="h-4 w-4" /> Open finding
+          </Button>
+        )}
+        {node.agent_id && (
+          <Button kind={node.type === "vuln" ? "ghost" : "primary"} onClick={() => onOpenAgent(node.agent_id!)}>
+            <MessageSquareText className="h-4 w-4" /> Live transcript
+          </Button>
+        )}
+      </div>
+    </aside>
+  );
+}
