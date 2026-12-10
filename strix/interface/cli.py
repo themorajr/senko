@@ -21,6 +21,7 @@ from strix.core.operator_inbox import watch_operator_inbox
 from strix.core.runner import run_strix_scan
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
+from strix.tools.blackboard import worker_scan_kwargs, worker_tools
 from strix.tools.operator import operator_tools
 
 from .utils import (
@@ -253,6 +254,10 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             # Lets the Senko API steer this headless run's agents through files,
             # and the agents answer back (Thunderline, operator input, TOTP).
             register_agent_tools(*operator_tools())
+            # Senko blackboard mode: this run is one worker doing one task.
+            worker_kwargs = worker_scan_kwargs() or {}
+            if worker_kwargs:
+                register_agent_tools(*worker_tools())
             inbox_task = asyncio.create_task(
                 watch_operator_inbox(coordinator, report_state.get_run_dir())
             )
@@ -275,6 +280,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                     max_turns=getattr(args, "max_turns", DEFAULT_MAX_TURNS),
                     status_sink=_note_startup_phase,
                     coordinator=coordinator,
+                    **worker_kwargs,
                 )
             finally:
                 inbox_task.cancel()

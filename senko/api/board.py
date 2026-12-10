@@ -1,0 +1,670 @@
+"""The Blackboard of a run in blackboard mode (STEP 7A).
+
+The board is the only thing workers, the planner and the operator share:
+
+- **tasks**: one unit of work for one worker. ``pending`` until its prerequisites
+  are met, then ``in_progress`` while a worker runs it, then ``done`` / ``partial``
+  (ran out of turns, more to do) / ``blocked`` (needs a decision or a human:
+  2FA, WAF, approval) / ``cancelled``.
+- **handoffs**: every task that ran ends with exactly one handoff, written by the
+  worker (``finish_task``) or, when the worker could not (crash, stop, turn limit),
+  by the API from what the worker left behind (``source = "auto"``).
+- **facts**: what is known about the target (endpoints, parameters, tech stack,
+  accounts), deduplicated by kind + key. The planner plans from facts.
+- **findings**: vulnerabilities, deduplicated by endpoint + parameter + class.
+  ``suspected`` (a lead), ``reported`` (filed with Strix's report tool and its
+  Safe PoC); 7C's verifier adds ``verified`` / ``false_positive``.
+- **artifacts**: raw worker logs kept as files on disk, indexed for full-text
+  search (PostgreSQL ``tsvector`` / SQLite FTS5) so workers can search each
+  other's logs by keyword without loading them into their context.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+from senko.api.db import new_id
+
+
+if TYPE_CHECKING:
+    from senko.api.db import Store
+
+
+TASK_STATUSES = ("pending", "in_progress", "done", "partial", "blocked", "cancelled")
+OPEN_TASK = ("pending", "in_progress")
+HANDOFF_STATUSES = ("done", "partial", "blocked")
+FINDING_STATUSES = ("suspected", "reported", "verified", "false_positive")
+ROLES = ("recon", "mapping", "vuln", "exploit", "verify", "general")
+FACT_KINDS = (
+    "endpoint",
+    "parameter",
+    "tech",
+    "host",
+    "service",
+    "account",
+    "credential",
+    "auth",
+    "file",
+    "note",
+)
+SEVERITIES = ("critical", "high", "medium", "low", "info")
+_SEVERITY_RANK = {s: i for i, s in enumerate(reversed(SEVERITIES))}
+
+MAX_TEXT = 4000
+MAX_LIST = 30
+MAX_INDEXED_CHARS = 400_000  # PostgreSQL tsvector limit is 1 MB; keep well below
+
+
+def now() -> str:
+    """Microsecond timestamps: board rows written in the same second keep their order."""
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def _clip(value: Any, limit: int = MAX_TEXT) -> str:
+    text = str(value or "").strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _strings(value: Any, limit: int = MAX_LIST) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    return [_clip(v, 1000) for v in value if str(v or "").strip()][:limit]
+
+
+def _loads(value: Any, default: Any) -> Any:
+    if not isinstance(value, str):
+        return default
+    try:
+        return json.loads(value)
+    except ValueError:
+        return default
+
+
+def norm_severity(value: Any) -> str:
+    text = str(value or "").lower().strip()
+    return text if text in SEVERITIES else "info"
+
+
+# -- dedup keys ---------------------------------------------------------------
+
+_ID_SEGMENT = re.compile(r"^(\d+|[0-9a-f]{8,}|[0-9a-f-]{32,36})$", re.IGNORECASE)
+_CWE = re.compile(r"cwe[-_ ]?(\d+)", re.IGNORECASE)
+_CLASS_WORDS = {
+    "sqli": ("sql injection", "sqli"),
+    "xss": ("cross-site scripting", "cross site scripting", "xss"),
+    "ssrf": ("server-side request forgery", "ssrf"),
+    "idor": ("idor", "insecure direct object", "broken object level", "bola"),
+    "csrf": ("csrf", "cross-site request forgery"),
+    "rce": ("remote code execution", "command injection", "rce", "os command"),
+    "lfi": ("path traversal", "directory traversal", "local file inclusion", "lfi"),
+    "xxe": ("xxe", "xml external entit"),
+    "ssti": ("template injection", "ssti"),
+    "open_redirect": ("open redirect",),
+    "auth_bypass": ("authentication bypass", "auth bypass", "login bypass"),
+    "info_disclosure": ("information disclosure", "information exposure", "sensitive data"),
+}
+
+
+def norm_endpoint(value: Any) -> str:
+    """``https://Host/a/123/b?x=1`` -> ``host/a/{id}/b``: one key for one route."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parts = urlsplit(text if "://" in text else f"//{text}" if "." in text.split("/")[0] else text)
+    host = (parts.hostname or "").lower()
+    path = parts.path or ""
+    segments = ["{id}" if _ID_SEGMENT.match(s) else s.lower() for s in path.split("/") if s]
+    return f"{host}/{'/'.join(segments)}".strip("/")
+
+
+def vuln_class(title: Any = "", cwe: Any = None, given: Any = None) -> str:
+    """A short class for dedup: explicit value, else CWE, else keywords of the title."""
+    explicit = str(given or "").strip().lower()
+    if explicit:
+        return re.sub(r"[^a-z0-9]+", "_", explicit).strip("_")[:40] or "other"
+    match = _CWE.search(str(cwe or ""))
+    if match:
+        return f"cwe-{match.group(1)}"
+    lower = str(title or "").lower()
+    for name, words in _CLASS_WORDS.items():
+        if any(w in lower for w in words):
+            return name
+    return re.sub(r"[^a-z0-9]+", "_", lower).strip("_")[:40] or "other"
+
+
+def finding_key(endpoint: Any, parameter: Any, klass: str) -> str:
+    param = str(parameter or "").strip().lower()
+    return f"{norm_endpoint(endpoint)}|{param}|{klass}"
+
+
+_METHOD = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+", re.IGNORECASE)
+
+
+def fact_key(kind: str, value: str) -> str:
+    text = value.strip()
+    if kind == "endpoint":
+        method = _METHOD.match(text)
+        rest = text[method.end() :] if method else text
+        route = norm_endpoint(rest) or rest.lower()
+        return f"{method.group(1).upper()} {route}" if method else route
+    return re.sub(r"\s+", " ", text.lower())[:300]
+
+
+class Board:
+    """Reads and writes one store's blackboard tables."""
+
+    def __init__(self, store: Store) -> None:
+        self.store = store
+        self.db = store.db
+
+    # -- tasks ------------------------------------------------------------------
+
+    @staticmethod
+    def _task(row: dict[str, Any]) -> dict[str, Any]:
+        data = dict(row)
+        data["prerequisites"] = _loads(data.get("prerequisites"), [])
+        data.pop("token", None)
+        return data
+
+    def add_task(
+        self,
+        run_id: str,
+        *,
+        title: str,
+        objective: str,
+        role: str = "general",
+        prerequisites: list[str] | None = None,
+        priority: int = 50,
+        turn_budget: int = 60,
+        created_by: str = "operator",
+        parent_id: str | None = None,
+        from_handoff_id: str | None = None,
+    ) -> dict[str, Any]:
+        task_id = new_id("tsk")
+        role = role if role in ROLES else "general"
+        with self.db.transaction():
+            self.db.execute(
+                "INSERT INTO bb_tasks(id, run_id, parent_id, from_handoff_id, role, title,"
+                " objective, prerequisites, status, priority, turn_budget, created_by, created_at)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+                (
+                    task_id,
+                    run_id,
+                    parent_id,
+                    from_handoff_id,
+                    role,
+                    _clip(title, 200),
+                    _clip(objective),
+                    json.dumps(list(prerequisites or [])),
+                    int(priority),
+                    max(1, int(turn_budget)),
+                    created_by,
+                    now(),
+                ),
+            )
+        task = self.get_task(task_id)
+        assert task is not None
+        return task
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        row = self.db.one("SELECT * FROM bb_tasks WHERE id = ?", (task_id,))
+        return self._task(row) if row else None
+
+    def tasks(self, run_id: str) -> list[dict[str, Any]]:
+        rows = self.db.all(
+            "SELECT * FROM bb_tasks WHERE run_id = ? ORDER BY created_at, id", (run_id,)
+        )
+        return [self._task(r) for r in rows]
+
+    def update_task(self, task_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        if "prerequisites" in fields:
+            fields["prerequisites"] = json.dumps(fields["prerequisites"])
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.db.execute(
+            f"UPDATE bb_tasks SET {cols} WHERE id = ?",  # nosec B608
+            (*fields.values(), task_id),
+        )
+
+    def claim(self, task_id: str) -> str | None:
+        """Move a pending task to in_progress; returns the worker's token (None if taken)."""
+        token = secrets.token_urlsafe(24)
+        changed = self.db.execute(
+            "UPDATE bb_tasks SET status = 'in_progress', token = ?, started_at = ?"
+            " WHERE id = ? AND status = 'pending'",
+            (token, now(), task_id),
+        )
+        return token if changed else None
+
+    def task_for_token(self, task_id: str, token: str) -> dict[str, Any] | None:
+        row = self.db.one("SELECT * FROM bb_tasks WHERE id = ?", (task_id,))
+        if row is None or not row.get("token") or not token:
+            return None
+        if not secrets.compare_digest(str(row["token"]), token):
+            return None
+        return self._task(row)
+
+    def ready_tasks(self, run_id: str) -> list[dict[str, Any]]:
+        """Pending tasks whose prerequisites all ended done/partial, best first."""
+        tasks = self.tasks(run_id)
+        status = {t["id"]: t["status"] for t in tasks}
+        ready = [
+            t
+            for t in tasks
+            if t["status"] == "pending"
+            and all(status.get(p) in ("done", "partial") for p in t["prerequisites"])
+        ]
+        return sorted(ready, key=lambda t: (-int(t["priority"]), t["created_at"]))
+
+    def dead_tasks(self, run_id: str) -> list[dict[str, Any]]:
+        """Pending tasks that can never start: a prerequisite was blocked or cancelled."""
+        tasks = self.tasks(run_id)
+        status = {t["id"]: t["status"] for t in tasks}
+        return [
+            t
+            for t in tasks
+            if t["status"] == "pending"
+            and any(
+                status.get(p, "cancelled") in ("blocked", "cancelled") for p in t["prerequisites"]
+            )
+        ]
+
+    # -- handoffs -----------------------------------------------------------------
+
+    @staticmethod
+    def _handoff(row: dict[str, Any]) -> dict[str, Any]:
+        data = dict(row)
+        for key in ("tried", "next_steps", "facts", "findings", "artifact_ids"):
+            data[key] = _loads(data.get(key), [])
+        return data
+
+    def write_handoff(
+        self,
+        task: dict[str, Any],
+        *,
+        status: str,
+        summary: str,
+        tried: Any = None,
+        next_steps: Any = None,
+        blocker: str | None = None,
+        source: str = "worker",
+    ) -> dict[str, Any]:
+        """The task's handoff. A worker's own handoff wins; an auto one never replaces it."""
+        existing = self.handoff_for(task["id"])
+        if existing is not None and (source == "auto" or existing["source"] == "worker"):
+            return existing
+        status = status if status in HANDOFF_STATUSES else "partial"
+        facts = [
+            r["id"] for r in self.db.all("SELECT id FROM bb_facts WHERE task_id = ?", (task["id"],))
+        ]
+        findings = [
+            r["id"]
+            for r in self.db.all("SELECT id FROM bb_findings WHERE task_id = ?", (task["id"],))
+        ]
+        values = (
+            status,
+            _clip(summary) or "(no summary)",
+            json.dumps(_strings(tried)),
+            json.dumps(_strings(next_steps)),
+            _clip(blocker, 1000) or None,
+            json.dumps(facts),
+            json.dumps(findings),
+            source,
+        )
+        with self.db.transaction():
+            if existing is None:
+                handoff_id = new_id("hof")
+                self.db.execute(
+                    "INSERT INTO bb_handoffs(id, run_id, task_id, status, summary, tried,"
+                    " next_steps, blocker, facts, findings, source, created_at)"
+                    " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (handoff_id, task["run_id"], task["id"], *values, now()),
+                )
+            else:
+                handoff_id = existing["id"]
+                self.db.execute(
+                    "UPDATE bb_handoffs SET status = ?, summary = ?, tried = ?, next_steps = ?,"
+                    " blocker = ?, facts = ?, findings = ?, source = ? WHERE id = ?",
+                    (*values, handoff_id),
+                )
+        handoff = self.handoff_for(task["id"])
+        assert handoff is not None
+        return handoff
+
+    def refresh_handoff_links(self, task_id: str, artifact_ids: list[str]) -> None:
+        """After the worker ended: attach its artifacts and every fact/finding it left."""
+        handoff = self.handoff_for(task_id)
+        if handoff is None:
+            return
+        facts = [
+            r["id"] for r in self.db.all("SELECT id FROM bb_facts WHERE task_id = ?", (task_id,))
+        ]
+        findings = [
+            r["id"] for r in self.db.all("SELECT id FROM bb_findings WHERE task_id = ?", (task_id,))
+        ]
+        self.db.execute(
+            "UPDATE bb_handoffs SET facts = ?, findings = ?, artifact_ids = ? WHERE id = ?",
+            (json.dumps(facts), json.dumps(findings), json.dumps(artifact_ids), handoff["id"]),
+        )
+
+    def handoff_for(self, task_id: str) -> dict[str, Any] | None:
+        row = self.db.one("SELECT * FROM bb_handoffs WHERE task_id = ?", (task_id,))
+        return self._handoff(row) if row else None
+
+    def get_handoff(self, handoff_id: str) -> dict[str, Any] | None:
+        row = self.db.one("SELECT * FROM bb_handoffs WHERE id = ?", (handoff_id,))
+        return self._handoff(row) if row else None
+
+    def handoffs(self, run_id: str) -> list[dict[str, Any]]:
+        rows = self.db.all(
+            "SELECT * FROM bb_handoffs WHERE run_id = ? ORDER BY created_at, id", (run_id,)
+        )
+        return [self._handoff(r) for r in rows]
+
+    # -- facts ----------------------------------------------------------------------
+
+    def add_fact(
+        self,
+        run_id: str,
+        task_id: str | None,
+        *,
+        kind: str,
+        value: str,
+        detail: str | None = None,
+    ) -> dict[str, Any]:
+        """Record a fact; a fact already on the board only gets its ``seen`` count bumped."""
+        kind = kind if kind in FACT_KINDS else "note"
+        value = _clip(value, 1000)
+        key = fact_key(kind, value)
+        existing = self.db.one(
+            "SELECT * FROM bb_facts WHERE run_id = ? AND kind = ? AND key = ?",
+            (run_id, kind, key),
+        )
+        if existing is not None:
+            self.db.execute("UPDATE bb_facts SET seen = seen + 1 WHERE id = ?", (existing["id"],))
+            return {**existing, "seen": int(existing["seen"]) + 1, "duplicate": True}
+        fact_id = new_id("fct")
+        self.db.execute(
+            "INSERT INTO bb_facts(id, run_id, task_id, kind, key, value, detail, created_at)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+            (fact_id, run_id, task_id, kind, key, value, _clip(detail, 2000) or None, now()),
+        )
+        row = self.db.one("SELECT * FROM bb_facts WHERE id = ?", (fact_id,))
+        assert row is not None
+        return {**row, "duplicate": False}
+
+    def facts(self, run_id: str) -> list[dict[str, Any]]:
+        return self.db.all(
+            "SELECT * FROM bb_facts WHERE run_id = ? ORDER BY kind, created_at", (run_id,)
+        )
+
+    # -- findings ---------------------------------------------------------------------
+
+    def add_finding(
+        self,
+        run_id: str,
+        task_id: str | None,
+        *,
+        title: str,
+        endpoint: str | None = None,
+        parameter: str | None = None,
+        method: str | None = None,
+        severity: str = "info",
+        klass: str | None = None,
+        cwe: str | None = None,
+        status: str = "suspected",
+        summary: str | None = None,
+        report_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Record a finding, merged with the one of the same endpoint + parameter + class.
+
+        A merge keeps the highest severity and the strongest status (a lead that
+        is then filed with a Safe PoC becomes ``reported``).
+        """
+        klass = vuln_class(title, cwe, klass)
+        key = finding_key(endpoint, parameter, klass)
+        severity = norm_severity(severity)
+        status = status if status in FINDING_STATUSES else "suspected"
+        existing = self.db.one(
+            "SELECT * FROM bb_findings WHERE run_id = ? AND dedup_key = ?", (run_id, key)
+        )
+        if existing is not None:
+            order = FINDING_STATUSES.index
+            fields: dict[str, Any] = {"seen": int(existing["seen"]) + 1, "updated_at": now()}
+            if order(status) > order(existing["status"]) and existing["status"] != "false_positive":
+                fields.update(status=status, title=_clip(title, 300))
+                if summary:
+                    fields["summary"] = _clip(summary)
+            refs = str(existing.get("report_ref") or "").split()
+            if report_ref and report_ref not in refs:
+                fields["report_ref"] = " ".join([*refs, report_ref])
+            if _SEVERITY_RANK[severity] > _SEVERITY_RANK.get(existing["severity"], 0):
+                fields["severity"] = severity
+            cols = ", ".join(f"{k} = ?" for k in fields)
+            self.db.execute(
+                f"UPDATE bb_findings SET {cols} WHERE id = ?",  # nosec B608
+                (*fields.values(), existing["id"]),
+            )
+            row = self.db.one("SELECT * FROM bb_findings WHERE id = ?", (existing["id"],))
+            assert row is not None
+            return {**row, "duplicate": True}
+        finding_id = new_id("fnd")
+        stamp = now()
+        self.db.execute(
+            "INSERT INTO bb_findings(id, run_id, task_id, dedup_key, title, vuln_class, endpoint,"
+            " parameter, method, severity, status, summary, report_ref, created_at, updated_at)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                finding_id,
+                run_id,
+                task_id,
+                key,
+                _clip(title, 300),
+                klass,
+                _clip(endpoint, 1000) or None,
+                _clip(parameter, 200) or None,
+                (str(method or "").upper()[:10] or None),
+                severity,
+                status,
+                _clip(summary) or None,
+                report_ref,
+                stamp,
+                stamp,
+            ),
+        )
+        row = self.db.one("SELECT * FROM bb_findings WHERE id = ?", (finding_id,))
+        assert row is not None
+        return {**row, "duplicate": False}
+
+    def findings(self, run_id: str) -> list[dict[str, Any]]:
+        return self.db.all(
+            "SELECT * FROM bb_findings WHERE run_id = ? ORDER BY created_at", (run_id,)
+        )
+
+    # -- artifacts ----------------------------------------------------------------------
+
+    def add_artifact(
+        self,
+        run_id: str,
+        task_id: str | None,
+        *,
+        kind: str,
+        title: str,
+        path: str,
+        content: str,
+        size: int,
+    ) -> dict[str, Any]:
+        art = {
+            "id": new_id("art"),
+            "run_id": run_id,
+            "task_id": task_id,
+            "kind": kind,
+            "title": _clip(title, 300),
+            "path": path,
+            "size": int(size),
+            "content": content[:MAX_INDEXED_CHARS].replace("\x00", ""),
+            "created_at": now(),
+        }
+        with self.db.transaction():
+            self.db.execute(
+                "INSERT INTO bb_artifacts(id, run_id, task_id, kind, title, path, size, content,"
+                " created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                tuple(art.values()),
+            )
+            self.store.index_artifact(art)
+            self.db.execute(
+                "UPDATE bb_facts SET artifact_id = ? WHERE task_id = ? AND artifact_id IS NULL",
+                (art["id"], task_id),
+            )
+            self.db.execute(
+                "UPDATE bb_findings SET artifact_id = ? WHERE task_id = ? AND artifact_id IS NULL",
+                (art["id"], task_id),
+            )
+        return {k: v for k, v in art.items() if k != "content"}
+
+    def artifacts(self, run_id: str) -> list[dict[str, Any]]:
+        return self.db.all(
+            "SELECT id, run_id, task_id, kind, title, path, size, created_at FROM bb_artifacts"
+            " WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        )
+
+    def get_artifact(self, artifact_id: str) -> dict[str, Any] | None:
+        return self.db.one(
+            "SELECT id, run_id, task_id, kind, title, path, size, created_at FROM bb_artifacts"
+            " WHERE id = ?",
+            (artifact_id,),
+        )
+
+    def search(self, run_ids: list[str], query: str, limit: int = 8) -> list[dict[str, Any]]:
+        """Full-text search over the raw logs of ``run_ids``, with short snippets."""
+        query = query.strip()[:200]
+        if not query or not run_ids:
+            return []
+        marks = ", ".join("?" for _ in run_ids)
+        limit = max(1, min(limit, 25))
+        if self.db.postgres:
+            plain = re.sub(r"[/._:=?&#@-]+", " ", query).strip() or query
+            return self.db.all(
+                "SELECT id, run_id, task_id, kind, title, created_at,"
+                " ts_headline('simple', content, q, 'MaxFragments=3, MaxWords=25, MinWords=8,"
+                " StartSel=«, StopSel=»') AS snippet"
+                " FROM bb_artifacts, websearch_to_tsquery('simple', ?) AS q"
+                f" WHERE run_id IN ({marks}) AND tsv @@ q"  # nosec B608
+                " ORDER BY ts_rank(tsv, q) DESC LIMIT ?",
+                (plain, *run_ids, limit),
+            )
+        if self.store.fts:
+            words = [w for w in re.findall(r"[\w./:-]+", query) if w][:12]
+            if words:
+                match = " ".join('"' + w.replace('"', "") + '"' for w in words)
+                return self.db.all(
+                    "SELECT a.id, a.run_id, a.task_id, a.kind, a.title, a.created_at,"
+                    " snippet(bb_artifacts_fts, 1, '«', '»', ' … ', 25) AS snippet"
+                    " FROM bb_artifacts_fts"
+                    " JOIN bb_artifacts a ON a.id = bb_artifacts_fts.artifact_id"
+                    f" WHERE bb_artifacts_fts MATCH ? AND a.run_id IN ({marks})"  # nosec B608
+                    " ORDER BY rank LIMIT ?",
+                    (match, *run_ids, limit),
+                )
+        rows = self.db.all(
+            "SELECT id, run_id, task_id, kind, title, created_at, content FROM bb_artifacts"
+            f" WHERE run_id IN ({marks}) AND content LIKE ? LIMIT ?",  # nosec B608
+            (*run_ids, f"%{query}%", limit),
+        )
+        for row in rows:
+            content = str(row.pop("content"))
+            at = content.lower().find(query.lower())
+            row["snippet"] = content[max(0, at - 120) : at + 200]
+        return rows
+
+    def search_board(self, run_ids: list[str], query: str, limit: int = 10) -> dict[str, Any]:
+        """Facts and findings whose text contains ``query``."""
+        query = query.strip()[:200]
+        if not query or not run_ids:
+            return {"facts": [], "findings": []}
+        marks = ", ".join("?" for _ in run_ids)
+        like = f"%{query.lower()}%"
+        facts = self.db.all(
+            "SELECT id, run_id, task_id, kind, value, detail, artifact_id FROM bb_facts"
+            f" WHERE run_id IN ({marks}) AND (lower(value) LIKE ?"  # nosec B608
+            " OR lower(coalesce(detail, '')) LIKE ?) ORDER BY created_at DESC LIMIT ?",
+            (*run_ids, like, like, limit),
+        )
+        findings = self.db.all(
+            "SELECT id, run_id, task_id, title, endpoint, parameter, severity, status, artifact_id"
+            f" FROM bb_findings WHERE run_id IN ({marks}) AND (lower(title) LIKE ?"  # nosec B608
+            " OR lower(coalesce(endpoint, '')) LIKE ? OR lower(coalesce(summary, '')) LIKE ?)"
+            " ORDER BY created_at DESC LIMIT ?",
+            (*run_ids, like, like, like, limit),
+        )
+        return {"facts": facts, "findings": findings}
+
+    # -- whole board ------------------------------------------------------------------------
+
+    def snapshot(self, run_id: str) -> dict[str, Any]:
+        tasks = self.tasks(run_id)
+        counts = dict.fromkeys(TASK_STATUSES, 0)
+        for task in tasks:
+            counts[task["status"]] = counts.get(task["status"], 0) + 1
+        return {
+            "run_id": run_id,
+            "counts": counts,
+            "turns_used": sum(int(t["turns_used"] or 0) for t in tasks),
+            "tasks": tasks,
+            "handoffs": self.handoffs(run_id),
+            "facts": self.facts(run_id),
+            "findings": self.findings(run_id),
+            "artifacts": self.artifacts(run_id),
+        }
+
+    def brief(self, run_id: str, *, max_facts: int = 80, max_findings: int = 40) -> str:
+        """The board as short text: what a new worker is told is already known."""
+        lines: list[str] = []
+        facts = self.facts(run_id)
+        if facts:
+            lines.append("Known facts:")
+            lines.extend(f"- [{f['kind']}] {f['value']}" for f in facts[:max_facts])
+            if len(facts) > max_facts:
+                lines.append(f"- … {len(facts) - max_facts} more (search_blackboard)")
+        findings = self.findings(run_id)
+        if findings:
+            lines.append("Findings already on the board (do not re-report):")
+            for f in findings[:max_findings]:
+                where = " ".join(x for x in (f["method"], f["endpoint"]) if x)
+                param = f" param={f['parameter']}" if f["parameter"] else ""
+                lines.append(
+                    f"- [{f['severity']}/{f['status']}] {f['title']} {where}{param}".rstrip()
+                )
+        closed = [
+            (t, self.handoff_for(t["id"]))
+            for t in self.tasks(run_id)
+            if t["status"] in ("done", "partial", "blocked", "cancelled")
+        ]
+        if closed:
+            lines.append("Tasks already handled:")
+            for task, handoff in closed[-20:]:
+                outcome = f" — {_clip(handoff['summary'], 200)}" if handoff else ""
+                lines.append(f"- ({task['status']}) {task['title']}{outcome}")
+        return "\n".join(lines)
+
+
+__all__ = [
+    "FACT_KINDS",
+    "FINDING_STATUSES",
+    "HANDOFF_STATUSES",
+    "ROLES",
+    "TASK_STATUSES",
+    "Board",
+    "finding_key",
+    "norm_endpoint",
+    "vuln_class",
+]

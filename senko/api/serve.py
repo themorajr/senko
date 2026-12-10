@@ -29,6 +29,8 @@ def run_serve(argv: list[str]) -> int:
     from senko.api.app import create_app  # noqa: PLC0415
     from senko.api.docker_launcher import launcher_from_env  # noqa: PLC0415
 
+    # Blackboard-mode workers call back into this API (senko/api/mission.py).
+    os.environ.setdefault("SENKO_INTERNAL_URL", f"http://127.0.0.1:{args.port}")
     launcher = launcher_from_env(args.data_dir)  # SENKO_LAUNCHER=docker: one container per run
     app = create_app(args.data_dir, launcher=launcher, static_dir=web_bundle_dir())
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")

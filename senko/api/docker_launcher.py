@@ -254,8 +254,9 @@ class DockerLauncher:
 
     def environment(self, spec: RunSpec) -> dict[str, str]:
         env = {**self.passthrough, **spec.env}
-        if env.get("LLM_API_BASE"):
-            env["LLM_API_BASE"] = reach_host(env["LLM_API_BASE"])
+        for key in ("LLM_API_BASE", "SENKO_BLACKBOARD_URL"):
+            if env.get(key):  # a loopback address means this machine, not the worker
+                env[key] = reach_host(env[key])
         env.update(
             STRIX_IMAGE=self.sandbox_image,
             STRIX_DOCKER_SANDBOX_NETWORK=self.network,

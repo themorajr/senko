@@ -6,7 +6,10 @@ contribute to this repository.
 
 ## Layout
 
-- `senko/api` — Senko API (FastAPI + SQLite): LLM settings, tenants, targets, runs, dashboards (`insights.py`), agent-flow graph and live view (`flow.py`), run launcher, Discord
+- `senko/api` — Senko API (FastAPI + PostgreSQL, or SQLite without `SENKO_DATABASE_URL`;
+  `database.py`): LLM settings, tenants, targets, runs, the Blackboard of blackboard-mode runs
+  (`board.py`: tasks, handoffs, facts, findings, searchable worker logs) and its dispatcher
+  (`mission.py`: one Strix worker per task, planner seam for STEP 7B), dashboards (`insights.py`), agent-flow graph and live view (`flow.py`), run launcher, Discord
   webhook alerts (`notify.py`: new Critical findings, finished/failed runs; webhook URL is write-only).
 - `senko/web/frontend` — Senko web app source (React + Vite + Tailwind). Build output is
   committed at `senko/web/static` and served by `senko serve`.
@@ -21,6 +24,10 @@ contribute to this repository.
     hides skills switched off on Senko's Skills page; custom skills come from
     `<data>/skills` through `STRIX_SKILLS_DIR` (`senko/api/skills.py`). Both apply to every run.
   - `strix/interface/viewer` — run viewer without email verification, upsell or analytics.
+  - `strix/tools/blackboard/` — worker mode: with `SENKO_BLACKBOARD_URL`/`_TOKEN` set, the engine
+    runs one Blackboard task (root prompted as a hands-on agent via `run_strix_scan(root_as_worker=True)`,
+    no spawn tools, `finish_task` writes the handoff; tools `record_facts`, `record_lead`,
+    `search_blackboard`). Hooked in `strix/interface/cli.py`.
 - `containers/` — sandbox image (Kali) used for each run; `containers/sandbox.Dockerfile` names it
   `senko-sandbox`.
 - `Dockerfile` (targets `api`, `worker`) + `docker-compose.yml` — Docker deployment.

@@ -83,6 +83,17 @@ const STATUS_STYLES: Record<string, string> = {
   completed: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
   stopped: "bg-slate-500/10 text-slate-300 border-slate-500/30",
   failed: "bg-red-500/10 text-red-300 border-red-500/30",
+  // Blackboard task / handoff / finding states
+  pending: "bg-slate-500/10 text-slate-300 border-slate-500/30",
+  in_progress: "bg-bolt/15 text-bolt-bright border-bolt/40",
+  done: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
+  partial: "bg-amber-500/10 text-amber-300 border-amber-500/30",
+  blocked: "bg-red-500/10 text-red-300 border-red-500/30",
+  cancelled: "bg-slate-500/10 text-slate-500 border-slate-600/30",
+  suspected: "bg-amber-500/10 text-amber-300 border-amber-500/30",
+  reported: "bg-red-500/10 text-red-300 border-red-500/30",
+  verified: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
+  false_positive: "bg-slate-500/10 text-slate-500 border-slate-600/30",
 };
 
 export function StatusPill({ status }: { status: string }) {
@@ -93,7 +104,7 @@ export function StatusPill({ status }: { status: string }) {
         STATUS_STYLES[status] ?? STATUS_STYLES.queued
       )}
     >
-      {status}
+      {status.replace("_", " ")}
     </span>
   );
 }

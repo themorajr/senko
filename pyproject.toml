@@ -57,6 +57,8 @@ dependencies = [
   "uvicorn>=0.30",
   # Upload parsing for the whitebox source upload (kept current for security fixes).
   "python-multipart>=0.0.34",
+  # PostgreSQL for the Senko API (Docker Compose; SQLite stays the default without it).
+  "psycopg[binary]>=3.2.10",
 ]
 
 [project.scripts]
@@ -245,6 +247,8 @@ ignore = [
 "tests/test_codex_auth.py" = ["S105", "S106", "SLF001"]
 # Hatchling loads the build hook by path, not as an importable package.
 "scripts/tui_sidecar_hook.py" = ["INP001"]
+# Blackboard queries build "IN (?, ?, ...)" placeholder lists; values are always bound.
+"senko/api/board.py" = ["S608"]
 # Stdlib HTTP handler overrides (do_GET/do_POST).
 "strix/interface/auth_cli.py" = ["N802"]
 "tests/test_codex_streaming.py" = ["N802"]

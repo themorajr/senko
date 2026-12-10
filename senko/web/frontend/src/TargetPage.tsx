@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Bug, History, KeyRound, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
-import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type Target } from "./api";
+import { Activity, ArrowLeft, Bug, ClipboardList, History, KeyRound, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
+import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
+import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
 import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
 import AgentFlow, { FlowLegend } from "./AgentFlow";
@@ -11,7 +12,9 @@ import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping"]);
 
-export type Tab = "findings" | "flow" | "live" | "thunderline" | "runs";
+export type Tab = "findings" | "board" | "flow" | "live" | "thunderline" | "runs";
+
+const MODE_LABELS: Record<RunMode, string> = { strix: "Classic (Strix)", blackboard: "Blackboard (beta)" };
 
 export default function TargetPage({
   meta,
@@ -41,6 +44,9 @@ export default function TargetPage({
   const [flowFinding, setFlowFinding] = useState<{ runId: string; finding: Finding } | null>(null);
   const [logRun, setLogRun] = useState<Run | null>(null);
   const [editing, setEditing] = useState(false);
+  const modeKey = `senko.runMode.${targetId}`;
+  const [runMode, setRunMode] = useState<RunMode>(() => (localStorage.getItem(modeKey) === "blackboard" ? "blackboard" : "strix"));
+  const [boardRunId, setBoardRunId] = useState<string | undefined>(undefined);
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -65,18 +71,19 @@ export default function TargetPage({
     setBusy(true);
     setError(null);
     try {
-      await api.startRun(targetId, runBudget.trim() ? parseBudget(runBudget) : undefined);
+      await api.startRun(targetId, runBudget.trim() ? parseBudget(runBudget) : undefined, runMode);
       setRunBudget("");
       setRunId(undefined);
       setFlowRunId(undefined);
-      setTab("flow");
+      setBoardRunId(undefined);
+      setTab(runMode === "blackboard" ? "board" : "flow");
       load();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, [targetId, load, runBudget]);
+  }, [targetId, load, runBudget, runMode]);
 
   useEffect(() => {
     load();
@@ -122,7 +129,7 @@ export default function TargetPage({
             })()}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button kind="ghost" onClick={() => setEditing(true)} disabled={busy}>
             <Pencil className="h-4 w-4" /> Edit
           </Button>
@@ -137,7 +144,7 @@ export default function TargetPage({
           >
             <Trash2 className="h-4 w-4" /> Delete
           </Button>
-          <div className="relative w-28" title="Budget for this run only (USD). Empty = the target's budget, 0 = unlimited.">
+          <div className="relative w-28 shrink-0" title="Budget for this run only (USD). Empty = the target's budget, 0 = unlimited.">
             <span className="pointer-events-none absolute left-2.5 top-2 text-sm text-slate-500">$</span>
             <input
               className={inputClass + " pl-6 font-mono"}
@@ -149,8 +156,26 @@ export default function TargetPage({
               aria-label="Budget for this run"
             />
           </div>
+          <select
+            className={inputClass + " !w-44 shrink-0"}
+            value={runMode}
+            onChange={(e) => {
+              const mode = e.target.value as RunMode;
+              setRunMode(mode);
+              localStorage.setItem(modeKey, mode);
+            }}
+            disabled={busy || running}
+            aria-label="Run mode"
+            title="Classic: one Strix root agent that spawns sub-agents. Blackboard: a board of tasks, one Strix worker per task, each ending with a handoff."
+          >
+            {(meta?.run_modes ?? ["strix", "blackboard"]).map((m) => (
+              <option key={m} value={m}>
+                {MODE_LABELS[m] ?? m}
+              </option>
+            ))}
+          </select>
           <Button onClick={start} disabled={busy || running}>
-            <Play className="h-4 w-4" /> Start run
+            <Play className="h-4 w-4" /> <span className="whitespace-nowrap">Start run</span>
           </Button>
         </div>
       </div>
@@ -160,6 +185,7 @@ export default function TargetPage({
         {(
           [
             ["findings", "Findings", Bug],
+            ["board", "Board", ClipboardList],
             ["flow", "Agent flow", Workflow],
             ["live", "Live agents", Activity],
             ["thunderline", "Thunderline", Zap],
@@ -175,7 +201,7 @@ export default function TargetPage({
             )}
           >
             <Icon className="h-4 w-4" /> {label}
-            {(id === "flow" || id === "live" || id === "thunderline") && running && (
+            {(id === "flow" || id === "live" || id === "thunderline" || id === "board") && running && (
               <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
               </span>
@@ -302,6 +328,19 @@ export default function TargetPage({
         <ThunderlinePanel runId={flow.run_id} agents={flow.agents} active={!!flow.active} />
       )}
 
+      {tab === "board" &&
+        (() => {
+          const shown = boardRunId ?? target.runs?.find((r) => r.mode === "blackboard")?.id;
+          if (!shown)
+            return (
+              <Card className="text-sm text-slate-500">
+                No blackboard run yet. Pick <b className="text-slate-300">Blackboard (beta)</b> next to Start run: the run becomes a board of
+                tasks, one Strix worker per task, and each worker hands its results back on the board.
+              </Card>
+            );
+          return <BoardPanel key={shown} runId={shown} roles={meta?.board_roles} />;
+        })()}
+
       {tab === "runs" && (
         <div className="space-y-2">
           <section className="space-y-2">
@@ -319,6 +358,9 @@ export default function TargetPage({
                 <div className="flex flex-wrap items-center gap-3" onClick={(e) => (e.target as HTMLElement).closest("button") && e.stopPropagation()}>
                   <StatusPill status={r.status} />
                   <span className="font-mono text-xs text-slate-400">{r.run_name ?? r.id}</span>
+                  {r.mode === "blackboard" && (
+                    <span className="rounded border border-bolt/40 px-1.5 py-0.5 text-[11px] uppercase text-bolt-bright">blackboard</span>
+                  )}
                   <span className="text-xs text-slate-500">
                     {r.max_turns} turns · {r.model}
                     {r.llm_profile ? ` (${r.llm_profile})` : ""} · {r.finding_count ?? 0} findings
@@ -342,6 +384,17 @@ export default function TargetPage({
                   {findings?.run_id !== r.id && (r.finding_count ?? 0) > 0 && (
                     <Button kind="ghost" onClick={() => setRunId(r.id)}>
                       View findings
+                    </Button>
+                  )}
+                  {r.mode === "blackboard" && (
+                    <Button
+                      kind="ghost"
+                      onClick={() => {
+                        setBoardRunId(r.id);
+                        setTab("board");
+                      }}
+                    >
+                      <ClipboardList className="h-3.5 w-3.5" /> Board
                     </Button>
                   )}
                   <Button

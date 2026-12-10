@@ -37,7 +37,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -52,8 +52,10 @@ from senko.api.auth import (
     save_redactions,
     secret_values,
 )
+from senko.api.board import ROLES, Board
 from senko.api.channel import pending_requests, queue_item, read_chat, read_requests
-from senko.api.db import Store, compact_findings, new_id, now
+from senko.api.database import database_url
+from senko.api.db import compact_findings, new_id, now, open_store
 from senko.api.flow import FlowCache, agent_events, read_steering, run_log
 from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
 from senko.api.instruction import parse_instruction, validate_target
@@ -68,6 +70,7 @@ from senko.api.llm import (
     public_settings,
     routing_slugs,
 )
+from senko.api.mission import MODES, Missions, PlannedTask, apply_worker_write
 from senko.api.notify import (
     MIN_SEVERITIES,
     Notifier,
@@ -235,6 +238,41 @@ class NotifyTestIn(BaseModel):
 
 class RunStartIn(BaseModel):
     budget_usd: float | None = Field(default=None, ge=0, le=100_000, allow_inf_nan=False)
+    # "strix": the classic engine run (one root agent spawning sub-agents);
+    # "blackboard": tasks on a shared board, one Strix worker per task (STEP 7A).
+    mode: Literal["strix", "blackboard"] = "strix"
+
+
+class BoardTaskIn(BaseModel):
+    """A task the operator puts on a blackboard run's board."""
+
+    title: str = Field(min_length=1, max_length=200)
+    objective: str = Field(min_length=1, max_length=4000)
+    role: Literal["recon", "mapping", "vuln", "exploit", "verify", "general"] = "general"
+    prerequisites: list[str] = Field(default=[], max_length=20)
+    priority: int = Field(default=60, ge=0, le=100)
+
+
+class WorkerFactsIn(BaseModel):
+    facts: list[dict[str, Any]] = Field(max_length=40)
+
+
+class WorkerLeadIn(BaseModel):
+    title: str = Field(max_length=300)
+    endpoint: str | None = Field(default=None, max_length=1000)
+    parameter: str | None = Field(default=None, max_length=200)
+    method: str | None = Field(default=None, max_length=10)
+    vuln_class: str | None = Field(default=None, max_length=60)
+    severity: str | None = Field(default=None, max_length=20)
+    summary: str | None = Field(default=None, max_length=8000)
+
+
+class WorkerHandoffIn(BaseModel):
+    status: Literal["done", "partial", "blocked"]
+    summary: str = Field(max_length=8000)
+    tried: list[str] = Field(default=[], max_length=60)
+    next_steps: list[str] = Field(default=[], max_length=60)
+    blocker: str | None = Field(default=None, max_length=4000)
 
 
 def run_cost(summary: dict[str, Any]) -> float | None:
@@ -262,7 +300,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         src_root = data / "sources"
     with suppress(OSError):
         src_root.mkdir(parents=True, exist_ok=True)
-    store = Store(data / "senko.db")
+    store = open_store(data, database_url())
+    board = Board(store)
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
     flows = FlowCache()
@@ -343,9 +382,39 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             merged["default_model"] = models[0]
         return save_profile(merged)
 
-    def sync_runs() -> None:
+    def mission_context(run: dict[str, Any]) -> dict[str, Any] | None:
+        """What a blackboard run's next worker is started with, read fresh each time."""
+        target = store.get_target(run["target_id"])
+        if target is None:
+            return None
+        try:
+            source = whitebox_source(target)
+        except HTTPException:
+            return None
+        return {
+            "target": target,
+            "llm": get_profile(target.get("llm_profile_id")) or llm_settings(),
+            "tenant": store.get_tenant(target["tenant_id"]),
+            "auth": store.get_target_auth(target["id"]),
+            "source": source,
+        }
+
+    missions = Missions(
+        store,
+        data,
+        runner,
+        context=mission_context,
+        spec_extras=lambda spec: spec.env.update(skills_env(data, disabled_skills())),
+    )
+
+    def sync_runs() -> None:  # noqa: PLR0912
         for run in store.list_runs():
             if run["status"] not in _ACTIVE or not run["handle"]:
+                continue
+            if run["mode"] == "blackboard":
+                board_updates = missions.tick(run)
+                store.update_run(run["id"], **board_updates)
+                notifier.run_changed(run, board_updates)
                 continue
             workdir = data / "runs" / run["id"]
             updates: dict[str, Any] = {}
@@ -395,8 +464,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.6.5", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.7.0", lifespan=lifespan)
     app.state.store = store
+    app.state.missions = missions
     app.state.sync_runs = sync_runs
     app.state.notifier = notifier
 
@@ -411,6 +481,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "providers": list(PROVIDERS),
             "otp_modes": list(OTP_MODES),
             "notify_min_severities": list(MIN_SEVERITIES),
+            "run_modes": list(MODES),
+            "board_roles": list(ROLES),
+            "database": store.db.kind,
             "sources": {
                 "root": str(src_root),
                 # How the operator knows the folder (the host path behind /sources).
@@ -864,14 +937,26 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if any(r["status"] in _ACTIVE for r in store.list_runs(target_id=target_id)):
             raise HTTPException(status_code=409, detail="this target already has a run in progress")
         source = whitebox_source(target)
+        mode = body.mode if body else "strix"
         run = store.create_run(
             target_id,
             max_turns=max_turns_for(target["run_level"]),
             model=target["model"],
             llm_profile=llm["name"],
             budget_usd=budget,
+            mode=mode,
         )
         auth = store.get_target_auth(target_id)
+        if mode == "blackboard":
+            save_redactions(data / "runs" / run["id"], secret_values(auth))
+            try:
+                return missions.start(run, target)
+            except Exception as exc:
+                logger.exception("blackboard run %s could not start", run["id"])
+                failed = {"status": "failed", "error": str(exc), "ended_at": now()}
+                store.update_run(run["id"], **failed)
+                notifier.run_changed(run, failed)
+                raise HTTPException(status_code=500, detail="the run could not start") from exc
         spec = build_run_spec(
             target,
             run,
@@ -917,7 +1002,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if run["status"] not in _ACTIVE:
             raise HTTPException(status_code=409, detail=f"run is already {run['status']}")
         store.update_run(run_id, status="stopping")
-        if run["handle"]:
+        if run["mode"] == "blackboard":
+            stopping = {**run, "status": "stopping"}
+            threading.Thread(target=missions.stop, args=(stopping,), daemon=True).start()
+        elif run["handle"]:
             threading.Thread(target=runner.stop, args=(run["handle"],), daemon=True).start()
         return _run_or_404(run_id)
 
@@ -928,7 +1016,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/runs/{run_id}/data/{kind}")
     def run_data(run_id: str, kind: str) -> Any:
         _run_or_404(run_id)
-        run_dir = find_run_dir(data / "runs" / run_id)
+        run_dir = _run_dir_of(run_id)
         if run_dir is None:
             return {"ready": False}
         if kind == "summary":
@@ -943,8 +1031,17 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     @app.get("/api/runs/{run_id}/findings/{finding_id}")
     def run_finding(run_id: str, finding_id: str) -> dict[str, Any]:
-        _run_or_404(run_id)
+        run = _run_or_404(run_id)
         run_dir = find_run_dir(data / "runs" / run_id)
+        if run["mode"] == "blackboard":
+            # Blackboard findings are "<task id>:<report id>" (one report file per worker).
+            task_id, _, finding_id = finding_id.partition(":")
+            task = board.get_task(task_id)
+            run_dir = (
+                missions.worker_run_dir(run_id, task_id)
+                if task and task["run_id"] == run_id
+                else None
+            )
         vulns = read_vulnerabilities(run_dir) if run_dir else []
         for vuln in vulns:
             if isinstance(vuln, dict) and str(vuln.get("id")) == finding_id:
@@ -954,6 +1051,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     # -- live view, agent flow, steering -------------------------------------
 
     def _run_dir_of(run_id: str) -> Path | None:
+        """The engine run dir; for a blackboard run, its running (or latest) worker's."""
+        run = store.get_run(run_id)
+        if run is not None and run["mode"] == "blackboard":
+            return missions.run_dir(run_id)
         return find_run_dir(data / "runs" / run_id)
 
     def _flow_payload(run: dict[str, Any]) -> dict[str, Any]:
@@ -1006,7 +1107,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "run_status": run["status"],
             "active": run["status"] in _ACTIVE,
             "error": run["error"],
-            "engine_log": log_tail(data / "runs" / run_id, 60),
+            "engine_log": log_tail(
+                missions.workdir(run_id) if run["mode"] == "blackboard" else data / "runs" / run_id,
+                60,
+            ),
         }
         if run_dir is None:
             return dict(masked(run_id, {**base, "agents": [], "events": [], "truncated": False}))
@@ -1109,6 +1213,142 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "status": result.get("status"),
             "error": result.get("error"),
         }
+
+    # -- Blackboard (blackboard-mode runs) -------------------------------------
+
+    def _board_run(run_id: str) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        if run["mode"] != "blackboard":
+            raise HTTPException(status_code=409, detail="this run is not in blackboard mode")
+        return run
+
+    @app.get("/api/runs/{run_id}/board")
+    def run_board(run_id: str) -> dict[str, Any]:
+        run = _board_run(run_id)
+        snap = board.snapshot(run_id)
+        snap["current_task_id"] = (missions.current_task(run_id) or {}).get("id")
+        snap["run_status"] = run["status"]
+        snap["active"] = run["status"] in _ACTIVE
+        return dict(masked(run_id, snap))
+
+    @app.post("/api/runs/{run_id}/board/tasks", status_code=201)
+    def add_board_task(run_id: str, body: BoardTaskIn) -> dict[str, Any]:
+        run = _board_run(run_id)
+        if run["status"] != "running":
+            raise HTTPException(status_code=409, detail=f"run is {run['status']}")
+        known = {t["id"] for t in board.tasks(run_id)}
+        unknown = [p for p in body.prerequisites if p not in known]
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"unknown prerequisite {unknown[0]}")
+        planned = PlannedTask(
+            title=body.title.strip(),
+            objective=body.objective.strip(),
+            role=body.role,
+            prerequisites=tuple(body.prerequisites),
+            priority=body.priority,
+        )
+        task = missions.add_operator_task(run, planned)
+        missions.dispatch(run)
+        return board.get_task(task["id"]) or task
+
+    @app.post("/api/runs/{run_id}/board/tasks/{task_id}/cancel")
+    def cancel_board_task(run_id: str, task_id: str) -> dict[str, Any]:
+        _board_run(run_id)
+        task = board.get_task(task_id)
+        if task is None or task["run_id"] != run_id:
+            raise HTTPException(status_code=404, detail="task not found")
+        if task["status"] == "pending":
+            board.update_task(task_id, status="cancelled", note="cancelled by the operator")
+        elif task["status"] == "in_progress" and task.get("handle"):
+            threading.Thread(target=runner.stop, args=(task["handle"],), daemon=True).start()
+        else:
+            raise HTTPException(status_code=409, detail=f"task is {task['status']}")
+        return board.get_task(task_id) or task
+
+    @app.get("/api/runs/{run_id}/board/search")
+    def search_board(run_id: str, q: str = "") -> dict[str, Any]:
+        _board_run(run_id)
+        return dict(
+            masked(
+                run_id,
+                {"logs": board.search([run_id], q), **board.search_board([run_id], q)},
+            )
+        )
+
+    @app.get("/api/runs/{run_id}/board/artifacts/{artifact_id}")
+    def board_artifact(run_id: str, artifact_id: str, tail: int = 200_000) -> dict[str, Any]:
+        _board_run(run_id)
+        art = board.get_artifact(artifact_id)
+        if art is None or art["run_id"] != run_id:
+            raise HTTPException(status_code=404, detail="artifact not found")
+        path = (data / art["path"]).resolve()
+        if not path.is_relative_to(data):
+            raise HTTPException(status_code=404, detail="artifact not found")
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        limit = max(1000, min(tail, 1_000_000))
+        art["truncated"] = len(text) > limit
+        art["content"] = text[-limit:]
+        return dict(masked(run_id, art))
+
+    # Worker endpoints: called by the engine in worker mode (strix/tools/blackboard),
+    # authorised by the task's token, which exists only while the task runs.
+
+    def _worker_task(task_id: str, token: str | None) -> dict[str, Any]:
+        task = board.task_for_token(task_id, token or "")
+        if task is None or task["status"] != "in_progress":
+            raise HTTPException(status_code=403, detail="not this task's worker")
+        return task
+
+    @app.post("/api/worker/{task_id}/facts")
+    def worker_facts(
+        task_id: str,
+        body: WorkerFactsIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        return apply_worker_write(board, task, "facts", body.model_dump())
+
+    @app.post("/api/worker/{task_id}/findings")
+    def worker_lead(
+        task_id: str,
+        body: WorkerLeadIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        return apply_worker_write(board, task, "findings", body.model_dump())
+
+    @app.post("/api/worker/{task_id}/handoff")
+    def worker_handoff(
+        task_id: str,
+        body: WorkerHandoffIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        return apply_worker_write(board, task, "handoff", body.model_dump())
+
+    @app.get("/api/worker/{task_id}/search")
+    def worker_search(
+        task_id: str,
+        q: str = "",
+        scope: Literal["run", "target"] = "run",
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        run_ids = [task["run_id"]]
+        if scope == "target":
+            run = store.get_run(task["run_id"])
+            if run is not None:
+                run_ids = [r["id"] for r in store.list_runs(target_id=run["target_id"])]
+        result = {
+            "success": True,
+            "query": q,
+            "logs": board.search(run_ids, q),
+            **board.search_board(run_ids, q),
+        }
+        return dict(masked(task["run_id"], result))
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

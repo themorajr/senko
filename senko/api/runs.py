@@ -62,6 +62,8 @@ def _instruction_text(
     tenant: dict[str, Any] | None = None,
     auth: dict[str, Any] | None = None,
     source_path: Path | None = None,
+    *,
+    worker: bool = False,
 ) -> str:
     level = RUN_LEVELS[target["run_level"]]
     lines = [f"# Senko target: {target['name']}"]
@@ -84,8 +86,13 @@ def _instruction_text(
     if target.get("exclude"):
         lines += ["", "## Exclude (never touch)", *[f"- {item}" for item in target["exclude"]]]
     lines += ["", f"## Guard template: {target['guard_template']}"]
-    lines += ["", f"## Run level: {level['label']} ({level['max_turns']} turns per agent)"]
-    if level["needs_goal"]:
+    if worker:
+        # Blackboard mode: the task brief sets the work and the turn budget.
+        if str(target.get("goal") or "").strip():
+            lines += ["", "## Mission goal (context for your task)", str(target["goal"]).strip()]
+    else:
+        lines += ["", f"## Run level: {level['label']} ({level['max_turns']} turns per agent)"]
+    if level["needs_goal"] and not worker:
         lines += [
             "",
             "## Goal",
@@ -131,9 +138,16 @@ def build_run_spec(
     *,
     auth: dict[str, Any] | None = None,
     source_path: Path | None = None,
+    workdir: Path | None = None,
+    worker: bool = False,
 ) -> RunSpec:
-    """The engine command for one run. ``source_path`` makes it a whitebox run."""
-    workdir = data_dir / "runs" / run["id"]
+    """The engine command for one run. ``source_path`` makes it a whitebox run.
+
+    ``worker``: one Blackboard task of a blackboard-mode run (``senko/api/mission.py``),
+    started in ``workdir`` (``<data>/runs/<run>/workers/<task>``); ``run["id"]`` is
+    then the task id.
+    """
+    workdir = workdir or data_dir / "runs" / run["id"]
     guard = {
         "template": target["guard_template"],
         "scope": target["scope"],
@@ -177,7 +191,7 @@ def build_run_spec(
         argv=argv,
         env=env,
         files={
-            "instruction.md": _instruction_text(target, tenant, auth, source_path),
+            "instruction.md": _instruction_text(target, tenant, auth, source_path, worker=worker),
             "guard.json": json.dumps(guard, indent=2),
         },
         sources=[str(source_path)] if source_path is not None else [],
