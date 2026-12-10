@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BrainCircuit, ChevronDown, ChevronRight, Crown, FileText, Plus, Search, UserRound, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Plus, Search, X } from "lucide-react";
+import { roleStyle } from "./roles";
 import { api, ApiError, type Board, type BoardArtifact, type BoardDecision, type BoardEvent, type BoardSearch, type BoardTask } from "./api";
 import { SeverityBadge } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
@@ -199,12 +200,6 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
   );
 }
 
-const ACTORS: Record<string, { label: string; icon: typeof Crown; className: string }> = {
-  main: { label: "Main", icon: Crown, className: "text-amber-300" },
-  planner: { label: "Planner", icon: BrainCircuit, className: "text-bolt-bright" },
-  operator: { label: "You", icon: UserRound, className: "text-emerald-300" },
-};
-
 function MissionLog({
   runId,
   events,
@@ -218,7 +213,6 @@ function MissionLog({
   active: boolean;
   onAnswered: () => void;
 }) {
-  const [showAll, setShowAll] = useState(false);
   const [report, setReport] = useState<string | null>(null);
   const [openReport, setOpenReport] = useState(false);
   const hasReport = events.some((e) => e.kind === "report");
@@ -230,13 +224,15 @@ function MissionLog({
       .catch(() => setReport(null));
   }, [runId, hasReport]);
   const open = decisions.filter((d) => d.status === "pending" || d.status === "main");
-  const shown = [...events].reverse().slice(0, showAll ? undefined : 12);
   const cost = events.reduce((sum, e) => sum + (e.cost_usd ?? 0), 0);
+  // Main's stack also carries the operator's answers (they answer Main's questions).
+  const mainEvents = events.filter((e) => e.actor !== "planner");
+  const plannerEvents = events.filter((e) => e.actor === "planner");
   if (!events.length && !open.length) return null;
   return (
     <section className="space-y-2">
       <h3 className="flex items-center gap-3 text-sm font-semibold uppercase tracking-wide text-slate-400">
-        Main and Planner
+        {roleStyle("main").label} and {roleStyle("planner").label}
         {cost > 0 && <span className="font-mono text-xs normal-case text-slate-500">${cost.toFixed(3)} on planning</span>}
         {report && (
           <Button kind="ghost" onClick={() => setOpenReport((v) => !v)}>
@@ -250,28 +246,78 @@ function MissionLog({
       {openReport && report && (
         <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-black/40 p-4 text-sm text-slate-200">{report}</pre>
       )}
-      <div className="overflow-hidden rounded-xl border border-line">
-        {shown.map((e) => {
-          const actor = ACTORS[e.actor] ?? { label: e.actor, icon: BrainCircuit, className: "text-slate-400" };
-          const Icon = actor.icon;
-          return (
-            <div key={e.id} className="flex items-start gap-2 border-b border-line bg-panel px-3 py-2 text-sm last:border-b-0">
-              <Icon className={cx("mt-0.5 h-4 w-4 shrink-0", actor.className)} />
-              <span className={cx("w-16 shrink-0 text-xs font-semibold uppercase", actor.className)}>{actor.label}</span>
-              <span className="min-w-0 flex-1 whitespace-pre-wrap text-slate-200">{e.summary}</span>
-              <span className="shrink-0 font-mono text-xs text-slate-500" title={e.created_at}>
-                {new Date(e.created_at).toLocaleTimeString()}
-              </span>
-            </div>
-          );
-        })}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <LogStack role="main" events={mainEvents} />
+        <LogStack role="planner" events={plannerEvents} />
       </div>
-      {events.length > 12 && (
-        <button className="text-xs text-bolt hover:underline" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? "Show the latest only" : `Show all ${events.length} entries`}
-        </button>
-      )}
     </section>
+  );
+}
+
+/** A role's log as a stack of cards: the newest on top, older ones peeking behind; click to open all. */
+function LogStack({ role, events }: { role: string; events: BoardEvent[] }) {
+  const [open, setOpen] = useState(false);
+  const style = roleStyle(role);
+  const Icon = style.icon;
+  const newest = [...events].reverse();
+  if (!newest.length) {
+    return (
+      <div className={cx("rounded-xl border bg-panel px-4 py-3 text-sm text-slate-500", style.border)}>
+        <span className={cx("font-semibold uppercase", style.text)}>{style.label}</span> has not spoken yet.
+      </div>
+    );
+  }
+  const top = newest[0];
+  const behind = Math.min(newest.length - 1, 2);
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="relative block w-full text-left"
+        style={{ paddingBottom: open ? 0 : behind * 6 }}
+        title={open ? "Close the stack" : `Open all ${newest.length} entries`}
+      >
+        {!open &&
+          Array.from({ length: behind }, (_, i) => (
+            <span
+              key={i}
+              aria-hidden
+              className={cx("absolute inset-x-0 rounded-xl border bg-panel", style.border)}
+              style={{ top: (i + 1) * 6, bottom: -(i + 1) * 0, left: (i + 1) * 8, right: (i + 1) * 8, zIndex: 2 - i, opacity: 0.6 - i * 0.2 }}
+            />
+          ))}
+        <div className={cx("relative z-10 rounded-xl border bg-panel px-4 py-3 shadow-lg shadow-black/40", style.border)}>
+          <div className="mb-1 flex items-center gap-2 text-xs">
+            <Icon className={cx("h-4 w-4", style.text)} />
+            <span className={cx("font-semibold uppercase", style.text)}>{style.label}</span>
+            <span className="text-slate-500">{top.kind}</span>
+            <span className="ml-auto font-mono text-slate-500">{new Date(top.created_at).toLocaleTimeString()}</span>
+            <span className="text-slate-500">{newest.length > 1 ? `${newest.length} entries` : ""}</span>
+            {open ? <ChevronDown className="h-4 w-4 text-slate-500" /> : <ChevronRight className="h-4 w-4 text-slate-500" />}
+          </div>
+          <p className={cx("whitespace-pre-wrap text-sm text-slate-100", !open && "line-clamp-3")}>{top.summary}</p>
+        </div>
+      </button>
+      {open && (
+        <div className={cx("max-h-[28rem] overflow-auto rounded-xl border", style.border)}>
+          {newest.slice(1).map((e) => {
+            const actor = roleStyle(e.actor);
+            return (
+              <div key={e.id} className="border-b border-line bg-panel px-4 py-2 text-sm last:border-b-0">
+                <div className="mb-0.5 flex items-center gap-2 text-xs text-slate-500">
+                  {e.actor !== role && <span className={cx("font-semibold uppercase", actor.text)}>{actor.label}</span>}
+                  <span>{e.kind}</span>
+                  {e.cost_usd ? <span className="font-mono">${e.cost_usd.toFixed(3)}</span> : null}
+                  <span className="ml-auto font-mono">{new Date(e.created_at).toLocaleTimeString()}</span>
+                </div>
+                <p className="whitespace-pre-wrap text-slate-200">{e.summary}</p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -304,7 +350,7 @@ function DecisionCard({
   return (
     <Card className="space-y-3 border-amber-400/40">
       <p className="text-xs uppercase tracking-wide text-amber-200">
-        {decision.status === "main" ? "Main is looking at this" : "Main asks you"}
+        {decision.status === "main" ? `${roleStyle("main").label} is looking at this` : `${roleStyle("main").label} asks you`}
       </p>
       <p className="whitespace-pre-wrap text-sm text-slate-100">{decision.question}</p>
       {decision.status === "pending" && active && (
