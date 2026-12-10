@@ -148,6 +148,8 @@ class MissionView:
     guidance: list[str] = field(default_factory=list)
     decisions: list[dict[str, Any]] = field(default_factory=list)
     wake: str = ""  # why the planner woke, when it is not a plain handoff
+    memo: str = ""  # the planner's own notes from its last wake
+    history: list[str] = field(default_factory=list)  # its last plan summaries, oldest first
 
     def task_lines(self) -> str:
         lines: list[str] = []
@@ -198,7 +200,10 @@ takes ONE task, works it for its turn budget, records facts and findings on the 
 Blackboard, and stops with a handoff (done / partial / blocked, what it tried, what \
 it suggests next).
 
-Your job on each wake: read the Blackboard and decide the next tasks.
+Your job on each wake: read the Blackboard and decide the next tasks. You are ONE \
+planner across the whole mission: every wake starts a fresh session, so read your memo \
+and recent plans first and continue that strategy unless the board shows a reason to \
+change it. Main is your lead: its directives are orders, and it reviews your plans.
 Rules:
 - The OPERATOR INSTRUCTIONS in the charter come first and override everything else. \
 Honour every stop condition in them (e.g. "stop after one finding": once a finding is \
@@ -226,6 +231,8 @@ target, or a choice between costly directions. Not for routine planning.
 - Set "finished" true when the goal is met or nothing worth testing is left. Also set \
 "stop_workers" true when the running workers should stop now (a stop condition is met).
 - At most {max_new} new tasks per answer. Write task text in English.
+- Write "memo": your working notes for your next wake (strategy, what is covered, what \
+is next and why, open questions), at most 1200 characters. It is all you will remember.
 
 Answer with ONE JSON object and nothing else:
 {{
@@ -238,7 +245,8 @@ Answer with ONE JSON object and nothing else:
   "cancel": [{{"task_id": "...", "reason": "..."}}],
   "escalate": null or {{"question": "...", "options": ["...", "..."], "recommended": "..."}},
   "finished": false,
-  "stop_workers": false
+  "stop_workers": false,
+  "memo": "..."
 }}"""
 
 
@@ -252,7 +260,11 @@ def planner_messages(view: MissionView, *, first: bool) -> list[dict[str, str]]:
         [
             f"# Charter\n{view.charter}",
             f"# Budget\n{view.budget}",
-            "# Guidance from Main\n" + ("\n".join(f"- {g}" for g in view.guidance) or "(none)"),
+            "# Directives from Main and the operator (you must follow them)\n"
+            + ("\n".join(f"- {g}" for g in view.guidance) or "(none)"),
+            "# Your memo from your last wake (continue from it)\n" + (view.memo or "(none yet)"),
+            "# Your recent plans (oldest first)\n"
+            + ("\n".join(f"- {h}" for h in view.history) or "(none yet)"),
             f"# Decisions answered since your last wake\n{view.decision_lines()}",
             f"# Tasks\n{view.task_lines()}",
             f"# New handoffs\n{view.handoff_blocks()}",
@@ -289,6 +301,7 @@ class Plan:
     escalate: dict[str, Any] | None = None
     finished: bool = False
     stop_workers: bool = False
+    memo: str = ""
     cost_usd: float = 0.0
     source: str = "llm"  # llm | rules | fallback
     error: str | None = None
@@ -349,6 +362,7 @@ def parse_plan(data: dict[str, Any]) -> Plan:
         escalate=escalate,
         finished=bool(data.get("finished")),
         stop_workers=bool(data.get("stop_workers")) and bool(data.get("finished")),
+        memo=_clip(data.get("memo") or "", 1500),
     )
 
 
@@ -380,6 +394,49 @@ def main_fork_messages(view: MissionView, escalation: dict[str, Any]) -> list[di
         ]
     )
     return [{"role": "system", "content": MAIN_SYSTEM}, {"role": "user", "content": user}]
+
+
+MAIN_REVIEW = """# Your checkpoint
+{reason}
+You lead this mission. Review the Planner's latest plan and the operator's new \
+instructions, then act. You can cancel pending tasks, stop running workers, give a \
+directive (the Planner and every worker must follow it), ask the Planner to re-plan, or \
+finish the mission. Operator instructions come first: carry them out and answer the \
+operator in one or two sentences. If the plan is fine, approve it with no changes. Answer:
+{{"reply": "to the operator, or empty when there is no new operator instruction",
+ "directive": "an order for the Planner and workers, or empty",
+ "cancel": ["<pending task id>"], "stop": ["<running task id>"],
+ "replan": false, "finish": false, "note": "one line for the log"}}"""
+
+
+def main_review_messages(
+    view: MissionView, *, plan: dict[str, Any] | None, instructions: list[str]
+) -> list[dict[str, str]]:
+    parts = [
+        f"# Charter\n{view.charter}",
+        f"# Budget\n{view.budget}",
+        "# Your standing directives\n" + ("\n".join(f"- {g}" for g in view.guidance) or "(none)"),
+        f"# Tasks\n{view.task_lines()}",
+        f"# Findings and facts\n{view.brief or '(none)'}",
+    ]
+    reasons = []
+    if instructions:
+        parts.append(
+            "# New operator instructions (Thunderline)\n"
+            + "\n".join(f"- {i}" for i in instructions)
+        )
+        reasons.append("The operator wrote to you.")
+    if plan:
+        parts.append(
+            "# The Planner's latest plan\n"
+            + json.dumps(plan, ensure_ascii=False, indent=1, default=str)
+        )
+        reasons.append("The Planner just planned.")
+    parts.append(MAIN_REVIEW.format(reason=" ".join(reasons)))
+    return [
+        {"role": "system", "content": MAIN_SYSTEM},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
 
 
 def main_critical_messages(view: MissionView, finding: dict[str, Any]) -> list[dict[str, str]]:
@@ -528,6 +585,20 @@ class Brain:
             "answer": answer,
             "ask_operator": bool(data.get("ask_operator")),
             "guidance": _clip(data.get("guidance") or "", 600),
+        }, cost
+
+    def review(
+        self, view: MissionView, *, plan: dict[str, Any] | None, instructions: list[str]
+    ) -> tuple[dict[str, Any], float]:
+        data, cost = self._json(main_review_messages(view, plan=plan, instructions=instructions))
+        return {
+            "reply": _clip(data.get("reply") or "", 1500),
+            "directive": _clip(data.get("directive") or "", 1000),
+            "cancel": _strings(data.get("cancel"), 40, 60),
+            "stop": _strings(data.get("stop"), 16, 60),
+            "replan": bool(data.get("replan")),
+            "finish": bool(data.get("finish")),
+            "note": _clip(data.get("note") or "", 400),
         }, cost
 
     def critical(self, view: MissionView, finding: dict[str, Any]) -> tuple[str, float]:

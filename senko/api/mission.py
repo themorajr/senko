@@ -93,6 +93,7 @@ EXTEND_OPTION = "Extend by {turns} turns"
 FINISH_OPTION = "Finish now and write the report"
 REPORT_FILE = "report.md"
 STOPPED_NOTE = "the planner stopped it"
+NOTED_REPLY = "Noted. Your instruction is on the board for the Planner and every worker."
 
 
 def internal_url() -> str:
@@ -245,7 +246,7 @@ def _chain_length(board: Board, task: dict[str, Any]) -> int:
 # -- task brief and worker run ------------------------------------------------------
 
 
-def task_brief(board: Board, run: dict[str, Any], task: dict[str, Any]) -> str:
+def task_brief(board: Board, run: dict[str, Any], task: dict[str, Any]) -> str:  # noqa: PLR0912
     """The Markdown a worker gets as its task (rules come from the engine)."""
     lines = [
         "## Your task",
@@ -274,22 +275,56 @@ def task_brief(board: Board, run: dict[str, Any], task: dict[str, Any]) -> str:
                     + ", ".join(handoff["artifact_ids"])
                     + ")."
                 ]
+    skip = task.get("from_handoff_id")
+    prereqs: list[dict[str, Any]] = []
+    for pre in task.get("prerequisites") or []:
+        found = board.handoff_for(pre)
+        if found is not None and found["id"] != skip:
+            prereqs.append(found)
+    if prereqs:
+        lines += ["", "## Work this task builds on (handoffs of its prerequisites)"]
+        for handoff in prereqs:
+            summary = _clip(handoff["summary"], 1200)
+            lines.append(f"- {handoff['task_id']} ({handoff['status']}): {summary}")
+            lines += [f"    next: {n}" for n in handoff["next_steps"][:5]]
+    seen = {h["id"] for h in prereqs} | {skip}
+    others = [
+        h for h in board.handoffs(run["id"]) if h["task_id"] != task["id"] and h["id"] not in seen
+    ][-4:]
+    if others:
+        lines += ["", "## Latest handoffs from other workers"]
+        lines += [f"- {h['task_id']} ({h['status']}): {_clip(h['summary'], 400)}" for h in others]
     guidance = main_guidance(board, run["id"])
     if guidance:
-        lines += ["", "## Guidance from Main", *[f"- {g}" for g in guidance]]
+        lines += [
+            "",
+            "## Orders from Main and the operator (follow them)",
+            *[f"- {g}" for g in guidance],
+        ]
+    lines += [
+        "",
+        "Other workers read the Blackboard while you work: record what they need as facts "
+        "as soon as you learn it (kind 'note' for anything that is not an endpoint, "
+        "credential, tech or parameter), and use search_blackboard before repeating work.",
+    ]
     brief = board.brief(run["id"])
     if brief:
         lines += ["", "## The Blackboard so far", brief]
     return "\n".join(lines) + "\n"
 
 
-def main_guidance(board: Board, run_id: str, limit: int = 8) -> list[str]:
-    """Main's standing guidance for the Planner and workers (newest last)."""
-    return [
-        e["summary"]
-        for e in board.events(run_id, actor="main")
-        if e["kind"] in ("guidance", "decision") and e["summary"]
-    ][-limit:]
+def main_guidance(board: Board, run_id: str, limit: int = 10) -> list[str]:
+    """Standing orders for the Planner and workers: Main's directives and the operator's
+    Thunderline instructions (newest last)."""
+    out: list[str] = []
+    for e in board.events(run_id):
+        if not e["summary"]:
+            continue
+        if e["actor"] == "main" and e["kind"] in ("guidance", "decision", "directive"):
+            out.append(f"Main: {e['summary']}")
+        elif e["actor"] == "operator" and e["kind"] == "instruction":
+            out.append(f"Operator: {e['summary']}")
+    return out[-limit:]
 
 
 def charter_text(target: dict[str, Any], run: dict[str, Any]) -> str:
@@ -767,6 +802,7 @@ class Missions:
         decisions: list[dict[str, Any]] | None = None,
     ) -> MissionView:
         """What a Planner / Main call reads, rebuilt from the board each time."""
+        plans = [e for e in self.board.events(run["id"], actor="planner") if e["kind"] == "plan"]
         ctx = self.context_for(run)
         target = ctx["target"] if ctx else {}
         run = self.store.get_run(run["id"]) or run
@@ -793,6 +829,8 @@ class Missions:
             findings=[f for f in self.board.findings(run["id"]) if f["status"] != "false_positive"],
             guidance=main_guidance(self.board, run["id"]),
             decisions=decisions or [],
+            memo=str(plans[-1]["detail"].get("memo") or "") if plans else "",
+            history=[_clip(e["summary"], 300) for e in plans[-5:]],
         )
 
     def _submit(self, run: dict[str, Any], kind: str, fn: Callable[[], Any], **meta: Any) -> None:
@@ -818,7 +856,7 @@ class Missions:
         handler = getattr(self, f"_after_{job.kind}")
         handler(run, result, error, **job.meta)
 
-    def _wake(self, run: dict[str, Any]) -> None:
+    def _wake(self, run: dict[str, Any]) -> None:  # noqa: PLR0911
         """Start the next Planner / Main step the mission needs (one at a time per run)."""
         if run["id"] in self._jobs or run["status"] != "running":
             return
@@ -839,6 +877,9 @@ class Missions:
                 partial(brain.fork, view, _escalation(decision)),
                 decision_id=decision["id"],
             )
+            return
+        if brain is not None and self._review_needed(run):
+            self._review(run, brain)
             return
         if self._plan_needed(run):
             self._plan(run, brain)
@@ -869,7 +910,18 @@ class Missions:
             or bool(self.board.unplanned_handoffs(run["id"]))
             or any(d["kind"] == "escalation" for d in self.board.unhandled_decisions(run["id"]))
             or self._reported_count(run["id"]) > self._reported_seen(run["id"])
+            or self._replan_requested(run["id"])
         )
+
+    def _last(self, run_id: str, actor: str, kind: str) -> dict[str, Any] | None:
+        found = [e for e in self.board.events(run_id, actor=actor) if e["kind"] == kind]
+        return found[-1] if found else None
+
+    def _replan_requested(self, run_id: str) -> bool:
+        """Main asked the Planner to plan again after its last plan."""
+        ask = self._last(run_id, "main", "replan")
+        last = self._last(run_id, "planner", "plan")
+        return ask is not None and (last is None or ask["created_at"] > last["created_at"])
 
     def _reported_count(self, run_id: str) -> int:
         """Findings a worker proved and filed (not just suspected leads)."""
@@ -893,6 +945,7 @@ class Missions:
             "decision_ids": [d["id"] for d in decisions],
             "first": first,
             "reported": reported,
+            "replan": self._replan_requested(run["id"]),
         }
         if brain is None:
             self._after_plan(run, None, None, rules=True, **meta)
@@ -916,6 +969,7 @@ class Missions:
         decision_ids: list[str],
         first: bool,
         reported: int = 0,
+        replan: bool = False,
         rules: bool = False,
     ) -> None:
         if plan is None:
@@ -949,6 +1003,9 @@ class Missions:
                 "handoffs": handoff_ids,
                 "reported": reported,
                 "stop_workers": plan.stop_workers,
+                "memo": plan.memo,
+                "replan": replan,
+                "summary_full": plan.summary,
             },
             cost_usd=plan.cost_usd or None,
         )
@@ -1066,6 +1123,140 @@ class Missions:
                 status="main",
             )
         return added, cancelled
+
+    # -- main: review (Main leads: it checks every plan and every operator instruction) --
+
+    def operator_message(self, run: dict[str, Any], text: str) -> dict[str, Any]:
+        """A Thunderline message in a blackboard run: a standing instruction for Main."""
+        return self.board.add_event(
+            run["id"], actor="operator", kind="instruction", summary=_clip(text, 2000)
+        )
+
+    def _review_items(self, run_id: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        last = self._last(run_id, "main", "review")
+        upto = str(last["detail"].get("upto") or "") if last else ""
+        instructions = [
+            e
+            for e in self.board.events(run_id, actor="operator")
+            if e["kind"] == "instruction" and e["created_at"] > upto
+        ]
+        plans = [
+            e
+            for e in self.board.events(run_id, actor="planner")
+            if e["kind"] == "plan"
+            and e["created_at"] > upto
+            and e["detail"].get("source") != "rules"
+            and (
+                e["detail"].get("added")
+                or e["detail"].get("cancelled")
+                or e["detail"].get("finished")
+            )
+        ]
+        return instructions, plans[-1] if plans else None
+
+    def _review_needed(self, run: dict[str, Any]) -> bool:
+        if self.closing(run["id"]):
+            return False
+        instructions, plan = self._review_items(run["id"])
+        return bool(instructions or plan)
+
+    def _review(self, run: dict[str, Any], brain: Brain) -> None:
+        instructions, plan_event = self._review_items(run["id"])
+        stamps = [e["created_at"] for e in instructions] + (
+            [plan_event["created_at"]] if plan_event else []
+        )
+        plan = None
+        if plan_event is not None:
+            detail = plan_event["detail"]
+            plan = {
+                "summary": detail.get("summary_full") or plan_event["summary"],
+                "added": detail.get("added"),
+                "cancelled": detail.get("cancelled"),
+                "finished": detail.get("finished"),
+                "memo": detail.get("memo"),
+            }
+        view = self.view(run)
+        self._submit(
+            run,
+            "review",
+            partial(
+                brain.review, view, plan=plan, instructions=[e["summary"] for e in instructions]
+            ),
+            upto=max(stamps),
+            operator=bool(instructions),
+            replan_ok=bool(instructions) or not (plan_event and plan_event["detail"].get("replan")),
+        )
+
+    def _after_review(
+        self,
+        run: dict[str, Any],
+        result: Any,
+        error: str | None,
+        *,
+        upto: str,
+        operator: bool,
+        replan_ok: bool,
+    ) -> None:
+        run_id = run["id"]
+        if result is None:
+            note = f"Main could not review ({_clip(error, 200)}); the plan stands."
+            self.board.add_event(
+                run_id, actor="main", kind="review", summary=note, detail={"upto": upto}
+            )
+            if operator:
+                self.board.add_event(
+                    run_id,
+                    actor="main",
+                    kind="reply",
+                    summary=NOTED_REPLY,
+                )
+            return
+        answer, cost = result
+        actions: list[str] = []
+        tasks = {t["id"]: t for t in self.board.tasks(run_id)}
+        for task_id in answer["cancel"]:
+            task = tasks.get(task_id)
+            if task and task["status"] == "pending":
+                self.board.update_task(task_id, status="cancelled", note="cancelled by Main")
+                actions.append(f"cancelled {task_id}")
+        for task_id in answer["stop"]:
+            task = tasks.get(task_id)
+            if task and task["status"] == "in_progress" and task.get("handle"):
+                self.board.update_task(task_id, note=f"{STOPPED_NOTE}: Main stopped it")
+                with contextlib.suppress(Exception):
+                    self.launcher.stop(task["handle"])
+                actions.append(f"stopped {task_id}")
+        summary = answer["note"] or ("Plan approved." if not actions else "Changed the plan.")
+        if actions:
+            summary += f" ({', '.join(actions)})"
+        self.board.add_event(
+            run_id,
+            actor="main",
+            kind="review",
+            summary=summary,
+            detail={"upto": upto, "actions": actions},
+            cost_usd=cost or None,
+        )
+        if answer["reply"] or operator:
+            self.board.add_event(
+                run_id,
+                actor="main",
+                kind="reply",
+                summary=answer["reply"]
+                or "Noted; it is on the board for the Planner and every worker.",
+            )
+        if answer["directive"]:
+            self.board.add_event(
+                run_id, actor="main", kind="directive", summary=answer["directive"]
+            )
+        if answer["finish"]:
+            self._stop_workers(run, f"{STOPPED_NOTE}: Main finished the mission")
+            self._close(run, f"Finishing: Main ended the mission. {answer['note']}".strip())
+            return
+        if (answer["replan"] or (operator and (answer["directive"] or actions))) and replan_ok:
+            self.board.add_event(
+                run_id, actor="main", kind="replan", summary="Asked the Planner to plan again."
+            )
 
     # -- main: forks --
 
@@ -1328,12 +1519,16 @@ class Missions:
 
     # -- main: end of mission --
 
-    def _finished(self, run: dict[str, Any]) -> bool:
+    def _finished(self, run: dict[str, Any]) -> bool:  # noqa: PLR0911
         """Nothing left to run, plan or ask (the report may still be missing)."""
         run_id = run["id"]
         if any(t["status"] == "in_progress" for t in self.board.tasks(run_id)):
             return False
         if self.board.unplanned_handoffs(run_id) and not self.closing(run_id):
+            return False
+        if self._replan_requested(run_id) and not self.closing(run_id):
+            return False
+        if self._brain(run) is not None and self._review_needed(run):
             return False
         if any(
             not d["handled"] or d["status"] in ("pending", "main")
