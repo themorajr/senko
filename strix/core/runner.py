@@ -267,6 +267,7 @@ async def run_strix_scan(
     subagent_turn_limits: Mapping[str, int] | None = None,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
     root_as_worker: bool = False,
+    agent_policy: Any | None = None,
 ) -> RunResultBase | None:
     """Run or resume one Strix scan against a sandbox.
 
@@ -315,6 +316,10 @@ async def run_strix_scan(
     spawned with that skill (the largest applies). Agents are warned 10 turns
     before it and reminded past it, but never stopped.
     ``select_tools`` picks each agent's tools; see ``build_strix_agent``.
+    ``agent_policy`` (Senko mission mode) shapes the agent tree: it wraps the child
+    factories (``wrap_factory``), may refuse or rewrite a ``create_agent`` call
+    (``before_spawn``) and hears when an agent's context was compacted
+    (``on_compacted``).
     ``root_as_worker`` (Senko worker mode) renders the root agent's prompt as a
     hands-on agent's instead of an orchestrator's; pass it with
     ``root_instructions_override`` and a ``select_tools`` without the spawn tools.
@@ -671,26 +676,33 @@ async def run_strix_scan(
         # route. The main model gets an entry too, so a sub-agent given it by
         # effort is saved with it and stays on it when a resume changes the main model.
         # Each entry is the factory, the run config and the context values for it.
+        if agent_policy is not None:
+            child_agent_builder = agent_policy.wrap_factory(child_agent_builder)
         child_models: dict[str, tuple[Any, RunConfig, dict[str, Any]]] = {}
         for effort_model in resolved_effort_models:
             if effort_model in child_models:
                 continue
             effort_supports_images = model_supports_images(effort_model)
-            child_models[effort_model] = (
-                child_factory_for(
-                    chat_completions_tools=uses_chat_completions_tool_schema(
-                        effort_model, settings
-                    ),
-                    strict_tool_schemas=supports_strict_tool_schemas(
-                        effort_model, settings.llm.api_base
-                    ),
-                    supports_images=effort_supports_images,
+            effort_factory = child_factory_for(
+                chat_completions_tools=uses_chat_completions_tool_schema(effort_model, settings),
+                strict_tool_schemas=supports_strict_tool_schemas(
+                    effort_model, settings.llm.api_base
                 ),
+                supports_images=effort_supports_images,
+            )
+            if agent_policy is not None:
+                effort_factory = agent_policy.wrap_factory(effort_factory)
+            child_models[effort_model] = (
+                effort_factory,
                 run_config_for(effort_model),
                 {LLM_MODEL_KEY: effort_model, "supports_images": effort_supports_images},
             )
 
         async def spawn_child_agent(*, effort: int | None = None, **kwargs: Any) -> dict[str, Any]:
+            if agent_policy is not None:
+                refusal = await agent_policy.before_spawn(kwargs)
+                if refusal is not None:
+                    return dict(refusal)
             if resolved_effort_models:
                 kwargs["model"] = _effort_model(resolved_effort_models, effort)
                 kwargs["effort"] = 1 if len(resolved_effort_models) == 1 else effort
@@ -725,6 +737,8 @@ async def run_strix_scan(
             "coverage_tools": coverage_tools,
             SUBAGENT_TURN_LIMITS_KEY: dict(subagent_turn_limits or {}),
         }
+        if agent_policy is not None:
+            context["on_compacted"] = agent_policy.on_compacted
 
         root_session = open_agent_session(root_id, agents_db)
         sessions_to_close.append(root_session)

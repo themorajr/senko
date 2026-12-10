@@ -836,9 +836,17 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     except Exception:
                         logger.exception("image-budget enforcement failed for %s", agent_id)
                 try:
-                    await _compact_session(agent, session, run_config, force=False)
+                    compacted = await _compact_session(agent, session, run_config, force=False)
                 except Exception:
                     logger.exception("proactive compaction failed for %s", agent_id)
+                    compacted = False
+                on_compacted = context.get("on_compacted")
+                if compacted and callable(on_compacted):
+                    # Senko mission mode: a compacted Planner is told to hand over.
+                    try:
+                        await on_compacted(context)
+                    except Exception:
+                        logger.exception("on_compacted hook failed for %s", agent_id)
                 with contextlib.suppress(Exception):
                     pre_run_items = list(await session.get_items())
             stream = Runner.run_streamed(
@@ -929,6 +937,12 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     compacted = False
                 if compacted:
                     compactions += 1
+                    on_compacted = context.get("on_compacted")
+                    if callable(on_compacted):
+                        try:
+                            await on_compacted(context)
+                        except Exception:
+                            logger.exception("on_compacted hook failed for %s", agent_id)
                     logger.info(
                         "Compacted %s session after context overflow; retrying (%d)",
                         agent_id,
