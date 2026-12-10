@@ -31,6 +31,9 @@ services:
       # Whitebox targets: the folder the Browse button shows (see volumes below).
       SENKO_SOURCES_DIR: /sources
       SENKO_SOURCES_LABEL: ${SENKO_SOURCES:-./sources}
+      # Discord alerts link back to the web UI at this address (or set it on the
+      # Notifications page), e.g. http://senko.lan:8080
+      SENKO_PUBLIC_URL: ${SENKO_PUBLIC_URL:-}
       # Optional caps per run (worker / tool sandbox), e.g. 4g and 2:
       SENKO_WORKER_MEM_LIMIT: ${SENKO_WORKER_MEM_LIMIT:-}
       SENKO_WORKER_CPUS: ${SENKO_WORKER_CPUS:-}

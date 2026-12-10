@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Building2, Settings, Zap } from "lucide-react";
+import { Bell, BookOpen, Building2, Settings, Zap } from "lucide-react";
 import { api, type Meta } from "./api";
 import LlmSettingsPage from "./LlmSettingsPage";
 import NewTargetPage from "./NewTargetPage";
+import NotificationsPage from "./NotificationsPage";
 import OperatorRequests from "./OperatorRequests";
 import SkillsPage from "./SkillsPage";
-import TargetPage from "./TargetPage";
+import TargetPage, { type Tab as TargetTab } from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
 import TenantsPage from "./TenantsPage";
 import { cx } from "./ui";
@@ -14,19 +15,24 @@ type Route =
   | { page: "tenants" }
   | { page: "tenant"; id: string; tab: TenantTab }
   | { page: "new-target"; tenantId: string }
-  | { page: "target"; id: string; autoStart?: boolean; tab?: "thunderline" }
+  | { page: "target"; id: string; autoStart?: boolean; tab?: TargetTab }
   | { page: "settings" }
+  | { page: "notifications" }
   | { page: "skills" };
+
+// Tabs a link can open (Discord alerts link to findings / runs).
+const TARGET_TABS: TargetTab[] = ["findings", "flow", "live", "thunderline", "runs"];
 
 function parseHash(): Route {
   const [page, id, sub] = window.location.hash.replace(/^#\/?/, "").split("/");
   if (page === "settings") return { page: "settings" };
   if (page === "skills") return { page: "skills" };
+  if (page === "notifications") return { page: "notifications" };
   if (page === "tenant" && id) {
     if (sub === "new-target") return { page: "new-target", tenantId: id };
     return { page: "tenant", id, tab: sub === "targets" ? "targets" : "dashboard" };
   }
-  if (page === "target" && id) return { page: "target", id, tab: sub === "thunderline" ? "thunderline" : undefined };
+  if (page === "target" && id) return { page: "target", id, tab: TARGET_TABS.find((t) => t === sub) };
   return { page: "tenants" };
 }
 
@@ -66,9 +72,10 @@ export default function App() {
       id: "tenants",
       label: "Tenants",
       icon: Building2,
-      active: route.page !== "settings" && route.page !== "skills",
+      active: !["settings", "skills", "notifications"].includes(route.page),
     },
     { id: "skills", label: "Skills", icon: BookOpen, active: route.page === "skills" },
+    { id: "notifications", label: "Notifications", icon: Bell, active: route.page === "notifications" },
     { id: "settings", label: "LLM Settings", icon: Settings, active: route.page === "settings" },
   ] as const;
 
@@ -145,6 +152,7 @@ export default function App() {
           )}
           {route.page === "settings" && <LlmSettingsPage meta={meta} />}
           {route.page === "skills" && <SkillsPage />}
+          {route.page === "notifications" && <NotificationsPage />}
         </div>
       </main>
       <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />

@@ -6,7 +6,8 @@ contribute to this repository.
 
 ## Layout
 
-- `senko/api` — Senko API (FastAPI + SQLite): LLM settings, tenants, targets, runs, dashboards (`insights.py`), agent-flow graph and live view (`flow.py`), run launcher.
+- `senko/api` — Senko API (FastAPI + SQLite): LLM settings, tenants, targets, runs, dashboards (`insights.py`), agent-flow graph and live view (`flow.py`), run launcher, Discord
+  webhook alerts (`notify.py`: new Critical findings, finished/failed runs; webhook URL is write-only).
 - `senko/web/frontend` — Senko web app source (React + Vite + Tailwind). Build output is
   committed at `senko/web/static` and served by `senko serve`.
 - `strix/` — the pentest engine (kept under its upstream module name so upstream fixes merge

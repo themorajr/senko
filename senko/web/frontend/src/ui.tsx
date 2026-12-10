@@ -98,6 +98,29 @@ export function StatusPill({ status }: { status: string }) {
   );
 }
 
+export function Toggle({ on, disabled, onChange }: { on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className={cx(
+        "relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        on ? "border-bolt bg-bolt/70" : "border-line bg-ink"
+      )}
+    >
+      <span
+        className={cx(
+          "absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white transition-all",
+          on ? "left-[18px]" : "left-0.5"
+        )}
+      />
+    </button>
+  );
+}
+
 export function ErrorBox({ message }: { message: string | null }) {
   if (!message) return null;
   return (

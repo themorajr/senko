@@ -11,7 +11,7 @@ import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping"]);
 
-type Tab = "findings" | "flow" | "live" | "thunderline" | "runs";
+export type Tab = "findings" | "flow" | "live" | "thunderline" | "runs";
 
 export default function TargetPage({
   meta,
