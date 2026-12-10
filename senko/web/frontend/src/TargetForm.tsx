@@ -19,6 +19,7 @@ export interface TargetForm {
   whitebox: boolean;
   sourceDir: string; // relative to the server's sources folder
   sourceReadOnly: boolean;
+  workers: string; // mission runs: workers at once (1-8)
   auth: AuthForm;
 }
 
@@ -85,6 +86,7 @@ export const emptyForm: TargetForm = {
   whitebox: false,
   sourceDir: "",
   sourceReadOnly: true,
+  workers: "3",
 };
 
 /** "" / 0 / invalid -> 0 (unlimited). */
@@ -116,6 +118,7 @@ export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth
     whitebox: !!draft.whitebox,
     sourceDir: draft.source_dir ?? "",
     sourceReadOnly: draft.source_read_only ?? true,
+    workers: String(draft.max_workers ?? 3),
   };
 }
 
@@ -164,6 +167,7 @@ export function draftFrom(f: TargetForm): TargetDraft {
     whitebox: f.whitebox,
     source_dir: f.sourceDir.trim(),
     source_read_only: f.sourceReadOnly,
+    max_workers: Math.min(8, Math.max(1, Math.round(Number(f.workers)) || 3)),
   };
 }
 
@@ -265,7 +269,7 @@ export function TargetFields({
         <input className={inputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Customer portal" />
       </Field>
 
-      <div className="grid gap-5 md:grid-cols-[1fr_1fr_200px]">
+      <div className="grid gap-5 md:grid-cols-[1fr_1fr_170px_150px]">
         <Field label="Guard template" hint={guardInfo?.description} problems={problems} name="guard_template">
           <select className={inputClass} value={form.guard} onChange={(e) => set({ guard: e.target.value })}>
             {meta?.guard_templates.map((g) => (
@@ -312,6 +316,21 @@ export function TargetFields({
               placeholder="0"
             />
           </div>
+        </Field>
+        <Field
+          label="Workers at once"
+          hint="Mission runs: how many workers the Planner may run at the same time (1-8)."
+          problems={problems}
+          name="max_workers"
+        >
+          <select className={inputClass} value={form.workers} onChange={(e) => set({ workers: e.target.value })}>
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <option key={n} value={String(n)}>
+                {n}
+                {n === 3 ? " (default)" : ""}
+              </option>
+            ))}
+          </select>
         </Field>
       </div>
 

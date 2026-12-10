@@ -14,7 +14,15 @@ const ACTIVE = new Set(["queued", "running", "stopping"]);
 
 export type Tab = "findings" | "board" | "flow" | "live" | "thunderline" | "runs";
 
-const MODE_LABELS: Record<RunMode, string> = { strix: "Classic (Strix)", blackboard: "Blackboard (beta)" };
+const MODE_LABELS: Record<RunMode, string> = {
+  mission: "Mission (Main → Planner → Workers)",
+  strix: "Classic (Strix)",
+  blackboard: "Blackboard (beta)",
+};
+
+function storedMode(value: string | null): RunMode {
+  return value === "strix" || value === "blackboard" || value === "mission" ? value : "mission";
+}
 
 export default function TargetPage({
   meta,
@@ -45,7 +53,7 @@ export default function TargetPage({
   const [logRun, setLogRun] = useState<Run | null>(null);
   const [editing, setEditing] = useState(false);
   const modeKey = `senko.runMode.${targetId}`;
-  const [runMode, setRunMode] = useState<RunMode>(() => (localStorage.getItem(modeKey) === "blackboard" ? "blackboard" : "strix"));
+  const [runMode, setRunMode] = useState<RunMode>(() => storedMode(localStorage.getItem(modeKey)));
   const [boardRunId, setBoardRunId] = useState<string | undefined>(undefined);
 
   const loadFlow = useCallback(() => {
@@ -114,7 +122,7 @@ export default function TargetPage({
           <h1 className="truncate text-2xl font-semibold text-white">{target.name}</h1>
           <p className="mt-1 text-sm text-slate-400">
             Guard: {target.guard_template} · Level: {target.run_level} · Model: {target.model} · Budget:{" "}
-            {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"}
+            {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"} · Workers: {target.max_workers ?? 3}
             {target.bulk && " · Bulk"}
             {target.auth?.enabled && (
               <span className="ml-1 inline-flex items-center gap-1 text-bolt-bright" title="Agents log in with the test account">
@@ -157,7 +165,7 @@ export default function TargetPage({
             />
           </div>
           <select
-            className={inputClass + " !w-44 shrink-0"}
+            className={inputClass + " !w-56 shrink-0"}
             value={runMode}
             onChange={(e) => {
               const mode = e.target.value as RunMode;
@@ -166,9 +174,9 @@ export default function TargetPage({
             }}
             disabled={busy || running}
             aria-label="Run mode"
-            title="Classic: one Strix root agent that spawns sub-agents. Blackboard: a board of tasks, one Strix worker per task, each ending with a handoff."
+            title="Mission: one Strix session where Main leads, one Planner plans and runs up to the target's worker limit (default 3). Classic: one Strix root agent that spawns sub-agents. Blackboard: a board of tasks, one Strix worker per task, each ending with a handoff."
           >
-            {(meta?.run_modes ?? ["strix", "blackboard"]).map((m) => (
+            {(meta?.run_modes ?? ["mission", "strix", "blackboard"]).map((m) => (
               <option key={m} value={m}>
                 {MODE_LABELS[m] ?? m}
               </option>
@@ -358,8 +366,8 @@ export default function TargetPage({
                 <div className="flex flex-wrap items-center gap-3" onClick={(e) => (e.target as HTMLElement).closest("button") && e.stopPropagation()}>
                   <StatusPill status={r.status} />
                   <span className="font-mono text-xs text-slate-400">{r.run_name ?? r.id}</span>
-                  {r.mode === "blackboard" && (
-                    <span className="rounded border border-bolt/40 px-1.5 py-0.5 text-[11px] uppercase text-bolt-bright">blackboard</span>
+                  {(r.mode === "blackboard" || r.mode === "mission") && (
+                    <span className="rounded border border-bolt/40 px-1.5 py-0.5 text-[11px] uppercase text-bolt-bright">{r.mode}</span>
                   )}
                   <span className="text-xs text-slate-500">
                     {r.max_turns} turns · {r.model}

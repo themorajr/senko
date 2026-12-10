@@ -1,7 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, ChevronRight, Send, User, Wrench } from "lucide-react";
 import { api, ApiError, type AgentEvent, type Flow, type LiveAgent, type Steering } from "./api";
+import { roleStyle } from "./roles";
 import { Button, Card, ErrorBox, cx, inputClass } from "./ui";
+
+/** Mission runs: the agent's role (Main, Planner, Worker) as a small badge. */
+function RoleBadge({ role }: { role: string }) {
+  const style = roleStyle(role);
+  const Icon = style.icon;
+  return (
+    <span className={cx("inline-flex shrink-0 items-center gap-1 rounded border px-1 text-[10px] uppercase", style.text, style.border)}>
+      <Icon className="h-3 w-3" />
+      {style.label}
+    </span>
+  );
+}
 
 const DOT: Record<string, string> = {
   running: "bg-bolt animate-pulse",
@@ -106,7 +119,10 @@ export default function LivePanel({
             {depth > 0 && <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" />}
             <span className={cx("mt-1.5 h-2 w-2 shrink-0 rounded-full", DOT[agent.status] ?? "bg-slate-500")} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-slate-100">{agent.name}</span>
+              <span className="flex items-center gap-1.5 truncate text-sm text-slate-100">
+                {agent.role && <RoleBadge role={agent.role} />}
+                <span className="truncate">{agent.name}</span>
+              </span>
               <span className="block truncate text-xs text-slate-500">
                 {agent.status}
                 {agent.current_tool && LIVE.has(agent.status) ? ` · ${agent.current_tool}` : ` · ${agent.tool_calls} tools`}

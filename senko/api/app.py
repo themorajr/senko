@@ -119,6 +119,7 @@ from strix.interface.viewer.transcript import (
     read_run_summary,
     read_vulnerabilities,
 )
+from strix.tools.blackboard.mission import role_for_name
 
 
 if TYPE_CHECKING:
@@ -189,6 +190,29 @@ class AuthIn(BaseModel):
     totp_secret: str | None = Field(default=None, max_length=200)
 
 
+def with_mission_roles(payload: dict[str, Any]) -> dict[str, Any]:
+    """Mission runs: the root agent is Main, "Planner..." agents plan, the rest work."""
+    agents = [dict(a) for a in payload.get("agents") or [] if isinstance(a, dict)]
+    roles: dict[str, str] = {}
+    for agent in agents:
+        if not agent.get("parent_id"):
+            roles[agent["id"]] = "main"
+            agent["name"] = "Main"
+        else:
+            roles[agent["id"]] = role_for_name(str(agent.get("name") or ""))
+        agent["role"] = roles[agent["id"]]
+    nodes = []
+    for raw in payload.get("nodes") or []:
+        item = dict(raw)
+        role = roles.get(str(item.get("agent_id") or ""))
+        if role:
+            item["role"] = role
+            if role == "main":
+                item["agent_name"] = "Main"
+        nodes.append(item)
+    return {**payload, "agents": agents, "nodes": nodes}
+
+
 class TargetIn(BaseModel):
     name: str = Field(default="", max_length=120)
     scope: list[str]
@@ -206,6 +230,8 @@ class TargetIn(BaseModel):
     whitebox: bool = False
     source_dir: str = Field(default="", max_length=1000)
     source_read_only: bool = True
+    # Workers the Planner may run at once in a mission run (STEP 7B-2).
+    max_workers: int = Field(default=3, ge=1, le=8)
 
 
 class SkillIn(BaseModel):
@@ -242,8 +268,9 @@ class NotifyTestIn(BaseModel):
 class RunStartIn(BaseModel):
     budget_usd: float | None = Field(default=None, ge=0, le=100_000, allow_inf_nan=False)
     # "strix": the classic engine run (one root agent spawning sub-agents);
-    # "blackboard": tasks on a shared board, one Strix worker per task (STEP 7A).
-    mode: Literal["strix", "blackboard"] = "strix"
+    # "blackboard": tasks on a shared board, one Strix worker per task (STEP 7A);
+    # "mission": one Strix session, Main -> one Planner -> a few workers (STEP 7B-2).
+    mode: Literal["mission", "strix", "blackboard"] = "strix"
 
 
 class BoardTaskIn(BaseModel):
@@ -433,6 +460,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             cost = run_cost(summary)
             if cost is not None and cost != run.get("cost_usd"):
                 updates["cost_usd"] = cost
+            status = None
             if code is not None:
                 engine_status = str(summary.get("status") or "")
                 if run["status"] == "stopping":
@@ -446,6 +474,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                     updates["error"] = log_tail(workdir)
             elif run["status"] == "queued":
                 updates["status"] = "running"
+            if run["mode"] == "mission":
+                # Filed reports join the board (search, dedup); close the session task.
+                try:
+                    missions.sync_session(run, run_dir, status)
+                except Exception:
+                    logger.exception("mission board sync failed for %s", run["id"])
             store.update_run(run["id"], **updates)
             notifier.run_changed(run, updates)
 
@@ -467,7 +501,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.7.2", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.7.3", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -972,6 +1006,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         save_redactions(spec.workdir, secret_values(auth))
         spec.env.update(skills_env(data, disabled_skills()))
         try:
+            if mode == "mission":
+                missions.start_session(run, target, spec)
             handle = runner.start(spec)
         except Exception as exc:
             failed = {"status": "failed", "error": str(exc), "ended_at": now()}
@@ -1083,7 +1119,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         }
         if run_dir is None:
             return {**base, "ready": False, "nodes": [], "edges": [], "agents": [], "steering": []}
-        return {**base, **masked(run["id"], flows.get(run_dir))}
+        payload = flows.get(run_dir)
+        if run["mode"] == "mission":
+            payload = with_mission_roles(payload)
+        return {**base, "mode": run["mode"], **masked(run["id"], payload)}
 
     @app.get("/api/runs/{run_id}/flow")
     def run_flow(run_id: str) -> dict[str, Any]:

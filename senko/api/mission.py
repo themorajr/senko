@@ -62,6 +62,18 @@ from strix.tools.blackboard.client import (
     URL_ENV,
     spool_dir,
 )
+from strix.tools.blackboard.mission import (
+    CHARTER_ENV as MISSION_CHARTER_ENV,
+)
+from strix.tools.blackboard.mission import (
+    DEFAULT_WORKERS as DEFAULT_MISSION_WORKERS,
+)
+from strix.tools.blackboard.mission import (
+    MISSION_ENV,
+)
+from strix.tools.blackboard.mission import (
+    WORKERS_ENV as MISSION_WORKERS_ENV,
+)
 
 
 if TYPE_CHECKING:
@@ -78,7 +90,10 @@ INTERNAL_URL_ENV = "SENKO_INTERNAL_URL"
 WORKERS_ENV = "SENKO_MAX_WORKERS"
 DEFAULT_INTERNAL_URL = "http://127.0.0.1:8080"
 WORKERS_DIR = "workers"
-MODES = ("strix", "blackboard")
+# "mission" (STEP 7B-2): one Strix session, Main -> one Planner -> a few workers.
+MODES = ("mission", "strix", "blackboard")
+SESSION_TITLE = "Mission session (Main -> Planner -> workers)"
+CHARTER_FILE = "charter.md"
 
 # Budgets (defaults; Main can extend the turn budget with the operator's OK).
 TASK_TURNS = 60  # turn budget of one worker
@@ -616,6 +631,49 @@ class Missions:
                 summary=_clip(vuln.get("description"), 2000),
                 report_ref=ref,
             )
+
+    # -- mission mode (one Strix session; STEP 7B-2) --------------------------------
+
+    def start_session(self, run: dict[str, Any], target: dict[str, Any], spec: Any) -> None:
+        """Give a mission run's engine its Blackboard task, charter and agent limits.
+
+        The whole session is one board task: its token lets every agent of the
+        session record facts and leads and search the board.
+        """
+        task = self.board.add_task(
+            run["id"],
+            title=SESSION_TITLE,
+            objective=str(target.get("goal") or "Find and prove the target's vulnerabilities."),
+            turn_budget=max(int(run.get("max_turns") or 0), 1),
+            created_by="main",
+        )
+        token = self.board.claim(task["id"])
+        if token is None:  # a fresh task is always claimable
+            raise RuntimeError("could not claim the mission session task")
+        spec.files[CHARTER_FILE] = charter_text(target, run)
+        spec.env.update(
+            {
+                MISSION_ENV: "1",
+                MISSION_WORKERS_ENV: str(target.get("max_workers") or DEFAULT_MISSION_WORKERS),
+                MISSION_CHARTER_ENV: str(spec.workdir / CHARTER_FILE),
+                URL_ENV: f"{internal_url()}/api/worker/{task['id']}",
+                TOKEN_ENV: token,
+            }
+        )
+
+    def session_task(self, run_id: str) -> dict[str, Any] | None:
+        return next(iter(self.board.tasks(run_id)), None)
+
+    def sync_session(self, run: dict[str, Any], run_dir: Path | None, status: str | None) -> None:
+        """Filed reports -> the board; close the session task when the run ended."""
+        task = self.session_task(run["id"])
+        if task is None:
+            return
+        if run_dir is not None:
+            self._ingest_reports(run, task, run_dir)
+        if status is not None and task["status"] == "in_progress":
+            ended = "done" if status == "completed" else "blocked"
+            self.board.update_task(task["id"], status=ended, ended_at=now(), token=None)
 
     def run_findings(self, run_id: str) -> list[dict[str, Any]]:
         """The run's findings cache: every worker's filed reports, one per dedup key."""
