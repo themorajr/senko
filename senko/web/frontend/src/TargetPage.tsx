@@ -325,7 +325,7 @@ export default function TargetPage({
       )}
 
       {tab === "thunderline" && flow?.ready && flow.run_id && (
-        <ThunderlinePanel runId={flow.run_id} agents={flow.agents} active={!!flow.active} />
+        <ThunderlinePanel runId={flow.run_id} agents={flow.agents} active={!!flow.active} board={flow.mode === "blackboard"} />
       )}
 
       {tab === "board" &&

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, KeyRound, Send, Timer, User, Zap } from "lucide-react";
 import { api, ApiError, type Chat, type ChatEntry, type InputRequest, type LiveAgent } from "./api";
+import { roleStyle } from "./roles";
 import { Button, Card, cx, inputClass } from "./ui";
 
 const LIVE = new Set(["running", "waiting"]);
@@ -168,7 +169,7 @@ function Bubble({ entry, names }: { entry: ChatEntry; names: Map<string, string>
   );
 }
 
-export default function ThunderlinePanel({ runId, agents, active }: { runId: string; agents: LiveAgent[]; active: boolean }) {
+export default function ThunderlinePanel({ runId, agents, active, board }: { runId: string; agents: LiveAgent[]; active: boolean; board?: boolean }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [text, setText] = useState("");
   const [agentId, setAgentId] = useState<string>(""); // "" = root agent
@@ -221,16 +222,22 @@ export default function ThunderlinePanel({ runId, agents, active }: { runId: str
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
         <Zap className="h-4 w-4 text-bolt" />
         <span className="font-semibold text-white">Thunderline</span>
-        <span className="text-xs text-slate-500">Talk to the agents while they work. They answer after their current step.</span>
+        <span className="text-xs text-slate-500">
+          {board
+            ? `Talk to ${roleStyle("main").label}: your message stays on the board as an order for the ${roleStyle("planner").label} and every worker.`
+            : "Talk to the agents while they work. They answer after their current step."}
+        </span>
         <select
           className="ml-auto max-w-[240px] rounded-lg border border-line bg-black/40 px-2 py-1 text-xs text-slate-200 focus:border-bolt focus:outline-none"
           value={agentId}
           onChange={(e) => setAgentId(e.target.value)}
           aria-label="Talk to"
         >
-          <option value="">{root ? `${root.name} (main agent)` : "Main agent"}</option>
+          <option value="">
+            {board ? `${roleStyle("main").label} (the whole mission)` : root ? `${root.name} (main agent)` : "Main agent"}
+          </option>
           {agents
-            .filter((a) => a.parent_id && LIVE.has(a.status))
+            .filter((a) => (board || a.parent_id) && LIVE.has(a.status))
             .map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}

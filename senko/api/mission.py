@@ -1184,6 +1184,7 @@ class Missions:
             ),
             upto=max(stamps),
             operator=bool(instructions),
+            reply_to=instructions[-1]["id"] if instructions else None,
             replan_ok=bool(instructions) or not (plan_event and plan_event["detail"].get("replan")),
         )
 
@@ -1196,6 +1197,7 @@ class Missions:
         upto: str,
         operator: bool,
         replan_ok: bool,
+        reply_to: str | None = None,
     ) -> None:
         run_id = run["id"]
         if result is None:
@@ -1209,6 +1211,7 @@ class Missions:
                     actor="main",
                     kind="reply",
                     summary=NOTED_REPLY,
+                    detail={"reply_to": reply_to},
                 )
             return
         answer, cost = result
@@ -1242,8 +1245,8 @@ class Missions:
                 run_id,
                 actor="main",
                 kind="reply",
-                summary=answer["reply"]
-                or "Noted; it is on the board for the Planner and every worker.",
+                summary=answer["reply"] or NOTED_REPLY,
+                detail={"reply_to": reply_to},
             )
         if answer["directive"]:
             self.board.add_event(
