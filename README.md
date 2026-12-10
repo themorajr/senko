@@ -131,6 +131,12 @@ Pick the mode next to **Start run**:
   share facts, leads and search through the run's Blackboard and can message each other. When
   the Planner's context fills up it writes a handover memo and Main starts the next Planner from
   it; the old Planner stays in Agent flow for review. Live agents shows each agent's role.
+  **Pause / Resume** (Runs tab) stops the engine but keeps the session; Resume continues where
+  it stopped. A target's **Test window** (e.g. 23:00-03:00 in your time zone) pauses its run when
+  the window closes and resumes it when it opens; a run started outside the window waits for it.
+  With a USD budget, Main logs checkpoints at 25/50/75/90% and tells the team. When a mission
+  stops at its turn or budget limit before Main finished, a popup asks whether to extend it
+  (more turns, budget +50%) or finish; no answer in 10 minutes = finish.
 - **Classic (Strix)**: one Strix root agent plans the test and spawns sub-agents itself.
 - **Blackboard (beta)**: the run is a board of tasks. Each task runs as its own Strix *worker*
   (one task, fresh context, no sub-agents), which records facts (endpoints, tech, accounts) and
