@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -239,7 +239,7 @@ class Board:
         token = secrets.token_urlsafe(24)
         changed = self.db.execute(
             "UPDATE bb_tasks SET status = 'in_progress', token = ?, started_at = ?"
-            " WHERE id = ? AND status = 'pending'",
+            " WHERE id = ? AND status IN ('pending', 'main')",
             (token, now(), task_id),
         )
         return token if changed else None
@@ -608,6 +608,186 @@ class Board:
         )
         return {"facts": facts, "findings": findings}
 
+    def unplanned_handoffs(self, run_id: str) -> list[dict[str, Any]]:
+        """Handoffs the planner has not read yet (oldest first)."""
+        rows = self.db.all(
+            "SELECT * FROM bb_handoffs WHERE run_id = ? AND planned = 0 ORDER BY created_at, id",
+            (run_id,),
+        )
+        return [self._handoff(r) for r in rows]
+
+    def mark_planned(self, handoff_ids: list[str]) -> None:
+        for handoff_id in handoff_ids:
+            self.db.execute("UPDATE bb_handoffs SET planned = 1 WHERE id = ?", (handoff_id,))
+
+    # -- planner / main log ---------------------------------------------------------------
+
+    def add_event(
+        self,
+        run_id: str,
+        *,
+        actor: str,
+        kind: str,
+        summary: str,
+        detail: dict[str, Any] | None = None,
+        cost_usd: float | None = None,
+    ) -> dict[str, Any]:
+        """One line of the run's log: what the planner, Main, the operator or Senko decided."""
+        event = {
+            "id": new_id("evt"),
+            "run_id": run_id,
+            "actor": actor,
+            "kind": kind,
+            "summary": _clip(summary, 2000),
+            "detail": json.dumps(detail or {}, ensure_ascii=False, default=str),
+            "cost_usd": cost_usd,
+            "created_at": now(),
+        }
+        self.db.execute(
+            "INSERT INTO bb_events(id, run_id, actor, kind, summary, detail, cost_usd, created_at)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+            tuple(event.values()),
+        )
+        return {**event, "detail": detail or {}}
+
+    def events(self, run_id: str, *, actor: str | None = None) -> list[dict[str, Any]]:
+        if actor is None:
+            rows = self.db.all(
+                "SELECT * FROM bb_events WHERE run_id = ? ORDER BY created_at, id", (run_id,)
+            )
+        else:
+            rows = self.db.all(
+                "SELECT * FROM bb_events WHERE run_id = ? AND actor = ? ORDER BY created_at, id",
+                (run_id, actor),
+            )
+        return [{**r, "detail": _loads(r.get("detail"), {})} for r in rows]
+
+    def brain_cost(self, run_id: str) -> float:
+        row = self.db.one(
+            "SELECT coalesce(sum(cost_usd), 0) AS total FROM bb_events WHERE run_id = ?", (run_id,)
+        )
+        return float(row["total"]) if row else 0.0
+
+    # -- decisions (questions to the operator) ----------------------------------------------
+
+    @staticmethod
+    def _decision(row: dict[str, Any]) -> dict[str, Any]:
+        data = dict(row)
+        data["options"] = _loads(data.get("options"), [])
+        data["detail"] = _loads(data.get("detail"), {})
+        data["handled"] = bool(data.get("handled"))
+        return data
+
+    def add_decision(
+        self,
+        run_id: str,
+        *,
+        kind: str,
+        question: str,
+        options: list[str],
+        default_option: str,
+        timeout_seconds: int,
+        detail: dict[str, Any] | None = None,
+        status: str = "pending",
+    ) -> dict[str, Any]:
+        """A question for the operator (``pending``) or for Main first (``main``)."""
+        decision_id = new_id("dec")
+        created = datetime.now(UTC)
+        expires = created + timedelta(seconds=max(30, timeout_seconds))
+        self.db.execute(
+            "INSERT INTO bb_decisions(id, run_id, kind, question, options, default_option,"
+            " status, detail, expires_at, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                decision_id,
+                run_id,
+                kind,
+                _clip(question, 2000),
+                json.dumps([_clip(o, 200) for o in options][:6]),
+                _clip(default_option, 200),
+                status,
+                json.dumps(detail or {}, ensure_ascii=False, default=str),
+                expires.isoformat(timespec="seconds"),
+                created.isoformat(timespec="microseconds"),
+            ),
+        )
+        decision = self.get_decision(decision_id)
+        assert decision is not None
+        return decision
+
+    def get_decision(self, decision_id: str) -> dict[str, Any] | None:
+        row = self.db.one("SELECT * FROM bb_decisions WHERE id = ?", (decision_id,))
+        return self._decision(row) if row else None
+
+    def decisions(self, run_id: str, *, status: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM bb_decisions WHERE run_id = ?"
+        args: tuple[Any, ...] = (run_id,)
+        if status is not None:
+            sql += " AND status = ?"
+            args = (run_id, status)
+        return [self._decision(r) for r in self.db.all(sql + " ORDER BY created_at", args)]
+
+    def answer_decision(self, decision_id: str, answer: str, *, by: str) -> bool:
+        """Record an answer (``by`` operator / timeout / main); False if it was not pending."""
+        changed = self.db.execute(
+            "UPDATE bb_decisions SET status = ?, answer = ?, answered_by = ?, answered_at = ?"
+            " WHERE id = ? AND status IN ('pending', 'main')",
+            (
+                "timeout" if by == "timeout" else "answered",
+                _clip(answer, 2000),
+                by,
+                now(),
+                decision_id,
+            ),
+        )
+        return changed > 0
+
+    def ask_operator(
+        self,
+        decision_id: str,
+        *,
+        default_option: str,
+        timeout_seconds: int,
+        detail: dict[str, Any] | None = None,
+        question: str | None = None,
+    ) -> None:
+        """Hand a decision Main looked at to the operator (it becomes ``pending``)."""
+        current = self.get_decision(decision_id)
+        if current is None:
+            return
+        expires = datetime.now(UTC) + timedelta(seconds=max(30, timeout_seconds))
+        self.db.execute(
+            "UPDATE bb_decisions SET status = 'pending', default_option = ?, detail = ?,"
+            " question = ?, expires_at = ? WHERE id = ?",
+            (
+                _clip(default_option, 200),
+                json.dumps(
+                    {**current["detail"], **(detail or {})}, ensure_ascii=False, default=str
+                ),
+                _clip(question or current["question"], 2000),
+                expires.isoformat(timespec="seconds"),
+                decision_id,
+            ),
+        )
+
+    def expired_decisions(self, run_id: str) -> list[dict[str, Any]]:
+        stamp = datetime.now(UTC).isoformat(timespec="seconds")
+        rows = self.db.all(
+            "SELECT * FROM bb_decisions WHERE run_id = ? AND status = 'pending' AND expires_at < ?",
+            (run_id, stamp),
+        )
+        return [self._decision(r) for r in rows]
+
+    def unhandled_decisions(self, run_id: str) -> list[dict[str, Any]]:
+        rows = self.db.all(
+            "SELECT * FROM bb_decisions WHERE run_id = ? AND status <> 'pending' AND handled = 0"
+            " ORDER BY created_at",
+            (run_id,),
+        )
+        return [self._decision(r) for r in rows]
+
+    def mark_handled(self, decision_id: str) -> None:
+        self.db.execute("UPDATE bb_decisions SET handled = 1 WHERE id = ?", (decision_id,))
+
     # -- whole board ------------------------------------------------------------------------
 
     def snapshot(self, run_id: str) -> dict[str, Any]:
@@ -624,6 +804,8 @@ class Board:
             "facts": self.facts(run_id),
             "findings": self.findings(run_id),
             "artifacts": self.artifacts(run_id),
+            "events": self.events(run_id),
+            "decisions": self.decisions(run_id),
         }
 
     def brief(self, run_id: str, *, max_facts: int = 80, max_findings: int = 40) -> str:
