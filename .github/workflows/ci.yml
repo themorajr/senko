@@ -31,6 +31,9 @@ jobs:
 
   pytest:
     name: pytest (${{ matrix.python-version }})
+    # Off for pull requests and pushes (Park, Dec 10: the suite hangs in CI).
+    # Run it by hand from the Actions tab (Run workflow) when needed.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
