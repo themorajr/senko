@@ -58,7 +58,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
         <span className="text-slate-300"><b className="text-white">{board.facts.length}</b> facts</span>
         <span className="text-slate-300"><b className="text-white">{board.findings.length}</b> findings</span>
         <span className="text-slate-300"><b className="text-white">{board.turns_used}</b> turns used</span>
-        {active && (
+        {active && board.mode !== "mission" && (
           <Button kind="ghost" onClick={() => setAdding((v) => !v)}>
             <Plus className="h-3.5 w-3.5" /> Add task
           </Button>
