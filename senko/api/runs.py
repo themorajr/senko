@@ -34,6 +34,8 @@ class RunSpec:
     argv: list[str]
     env: dict[str, str]
     files: dict[str, str] = field(default_factory=dict)
+    # Whitebox: source folders (as this process sees them) the engine scans.
+    sources: list[str] = field(default_factory=list)
 
 
 OPERATOR_CHANNEL = [
@@ -49,20 +51,36 @@ OPERATOR_CHANNEL = [
 ]
 
 
+def _workspace_name(source_path: Path) -> str:
+    from strix.interface.utils import derive_local_base_name  # noqa: PLC0415 - heavy import
+
+    return derive_local_base_name(str(source_path))
+
+
 def _instruction_text(
     target: dict[str, Any],
     tenant: dict[str, Any] | None = None,
     auth: dict[str, Any] | None = None,
+    source_path: Path | None = None,
 ) -> str:
     level = RUN_LEVELS[target["run_level"]]
     lines = [f"# Senko target: {target['name']}"]
     if tenant:
         lines += ["", f"Client: {tenant['name']}"]
-    lines += [
-        "",
-        "## Scope (authorized targets)",
-        *[f"- {item}" for item in target["scope"]],
-    ]
+    if target["scope"]:
+        lines += [
+            "",
+            "## Scope (authorized targets)",
+            *[f"- {item}" for item in target["scope"]],
+        ]
+    else:
+        lines += [
+            "",
+            "## Scope: source code only",
+            "There is no live target. Review the source code only, as a whitebox code scan.",
+            "Do not send requests to hosts, URLs or IPs found in the code or its config;",
+            "you may run the code locally inside the sandbox (localhost) to confirm issues.",
+        ]
     if target.get("exclude"):
         lines += ["", "## Exclude (never touch)", *[f"- {item}" for item in target["exclude"]]]
     lines += ["", f"## Guard template: {target['guard_template']}"]
@@ -76,6 +94,22 @@ def _instruction_text(
             "Keep working until this goal is achieved. Do not call finish_scan before the",
             "goal is met unless every in-scope avenue is exhausted; then explain why.",
         ]
+    if source_path is not None:
+        mount = f"/workspace/{_workspace_name(source_path)}"
+        lines += [
+            "",
+            "## Source code (whitebox)",
+            f"The source code of this target is mounted at {mount}"
+            + (" (read-only)." if target.get("source_read_only", True) else "."),
+        ]
+        if target["scope"]:
+            lines += [
+                "Combine code review with live testing: read the code to find routes, inputs,",
+                "auth checks and dangerous sinks, then confirm each suspected issue against",
+                "the in-scope URL above. Report the file and line for every finding.",
+            ]
+        else:
+            lines.append("Report the file and line for every finding.")
     if target.get("notes"):
         lines += ["", "## Notes from the operator", str(target["notes"]).strip()]
     lines += instruction_section(auth or {})
@@ -96,16 +130,24 @@ def build_run_spec(
     tenant: dict[str, Any] | None = None,
     *,
     auth: dict[str, Any] | None = None,
+    source_path: Path | None = None,
 ) -> RunSpec:
+    """The engine command for one run. ``source_path`` makes it a whitebox run."""
     workdir = data_dir / "runs" / run["id"]
     guard = {
         "template": target["guard_template"],
         "scope": target["scope"],
         "exclude": target.get("exclude") or [],
     }
+    if not target["scope"]:
+        # Code-only whitebox scan: no live target, so only localhost (and the
+        # guard's package-registry allow list) is reachable.
+        guard.update(template="strict", scope=["localhost"])
     argv = [sys.executable, "-c", "from strix.interface.main import main; main()", "-n"]
     for item in engine_targets(target["scope"]):
         argv += ["--target", item]
+    if source_path is not None:
+        argv += ["--target", str(source_path)]
     argv += [
         "--instruction-file",
         str(workdir / "instruction.md"),
@@ -127,15 +169,18 @@ def build_run_spec(
     if auth and auth.get("otp_mode") == "totp" and auth.get("totp_secret"):
         # Only the generate_totp tool reads it; it never enters the conversation.
         env["SENKO_TOTP_SECRET"] = str(auth["totp_secret"])
+    if source_path is not None and target.get("source_read_only", True):
+        env["STRIX_SOURCE_READ_ONLY"] = "1"
     return RunSpec(
         run_id=run["id"],
         workdir=workdir,
         argv=argv,
         env=env,
         files={
-            "instruction.md": _instruction_text(target, tenant, auth),
+            "instruction.md": _instruction_text(target, tenant, auth, source_path),
             "guard.json": json.dumps(guard, indent=2),
         },
+        sources=[str(source_path)] if source_path is not None else [],
     )
 
 

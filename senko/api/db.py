@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -51,7 +51,10 @@ CREATE TABLE IF NOT EXISTS targets (
     created_at     TEXT NOT NULL,
     llm_profile_id TEXT,
     budget_usd     REAL NOT NULL DEFAULT 0,
-    auth           TEXT NOT NULL DEFAULT '{}'
+    auth           TEXT NOT NULL DEFAULT '{}',
+    whitebox       INTEGER NOT NULL DEFAULT 0,
+    source_dir     TEXT NOT NULL DEFAULT '',
+    source_read_only INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS targets_tenant ON targets(tenant_id);
 CREATE TABLE IF NOT EXISTS runs (
@@ -96,6 +99,14 @@ def compact_findings(vulns: list[Any]) -> list[dict[str, Any]]:
             item["severity"] = str(item["severity"] or "info").lower().strip()
             out.append(item)
     return out
+
+
+def _whitebox_values(data: dict[str, Any]) -> tuple[int, str, int]:
+    return (
+        int(bool(data.get("whitebox"))),
+        str(data.get("source_dir") or ""),
+        int(bool(data.get("source_read_only", True))),
+    )
 
 
 class Store:
@@ -183,6 +194,10 @@ class Store:
             ("runs", "budget_usd", "REAL NOT NULL DEFAULT 0"),
             ("runs", "cost_usd", "REAL"),
             ("targets", "auth", "TEXT NOT NULL DEFAULT '{}'"),
+            # v7 (STEP 6D): whitebox targets scan a source folder too.
+            ("targets", "whitebox", "INTEGER NOT NULL DEFAULT 0"),
+            ("targets", "source_dir", "TEXT NOT NULL DEFAULT ''"),
+            ("targets", "source_read_only", "INTEGER NOT NULL DEFAULT 1"),
         ):
             cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
@@ -250,6 +265,8 @@ class Store:
         data["bulk"] = bool(data["bulk"])
         # Secrets stay in the database: read them with get_target_auth().
         data["auth"] = public_auth(load_auth(data.get("auth")))
+        data["whitebox"] = bool(data.get("whitebox"))
+        data["source_read_only"] = bool(data.get("source_read_only", 1))
         return data
 
     def create_target(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -257,8 +274,9 @@ class Store:
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
-                " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd,"
+                " whitebox, source_dir, source_read_only)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -274,6 +292,7 @@ class Store:
                     now(),
                     data.get("llm_profile_id"),
                     float(data.get("budget_usd") or 0),
+                    *_whitebox_values(data),
                 ),
             )
         target = self.get_target(target_id)
@@ -285,7 +304,8 @@ class Store:
             self._conn.execute(
                 "UPDATE targets SET name = ?, scope = ?, exclude_list = ?, guard_template = ?,"
                 " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
-                " budget_usd = ? WHERE id = ?",
+                " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?"
+                " WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),
@@ -298,6 +318,7 @@ class Store:
                     int(bool(data.get("bulk"))),
                     data.get("llm_profile_id"),
                     float(data.get("budget_usd") or 0),
+                    *_whitebox_values(data),
                     target_id,
                 ),
             )

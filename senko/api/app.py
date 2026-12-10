@@ -24,17 +24,20 @@ The browser app (SPA) is served from ``/`` when a built bundle is present.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from senko.api.auth import (
     OTP_MODES,
@@ -62,6 +65,18 @@ from senko.api.llm import (
     routing_slugs,
 )
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
+from senko.api.sources import (
+    ROOT_ENV,
+    SourceError,
+    browse,
+    check_source,
+    clean_rel,
+    save_files,
+    save_zip,
+    sources_root,
+    upload_limits,
+    zip_folder,
+)
 from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
 from strix.core.scope_guard import TEMPLATES
 from strix.interface.viewer.transcript import (
@@ -154,6 +169,9 @@ class TargetIn(BaseModel):
     budget_usd: float = Field(default=0, ge=0, le=100_000, allow_inf_nan=False)
     auth: AuthIn | None = None
     auth_clear: list[Literal["password", "cookies", "headers", "totp_secret"]] = []
+    whitebox: bool = False
+    source_dir: str = Field(default="", max_length=1000)
+    source_read_only: bool = True
 
 
 class RunStartIn(BaseModel):
@@ -174,8 +192,17 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     static_dir: Path | None = None,
     poll_seconds: float = 2.0,
     steer_wait_seconds: float = 4.0,
+    sources_dir: Path | str | None = None,
 ) -> FastAPI:
     data = Path(data_dir).resolve()
+    if sources_dir is not None:
+        src_root = Path(sources_dir).resolve()
+    elif os.environ.get(ROOT_ENV, "").strip():
+        src_root = sources_root()
+    else:  # `senko serve` without SENKO_SOURCES_DIR: keep uploads with the data
+        src_root = data / "sources"
+    with suppress(OSError):
+        src_root.mkdir(parents=True, exist_ok=True)
     store = Store(data / "senko.db")
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
@@ -320,7 +347,75 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "thinking_levels": list(THINKING_LEVELS),
             "providers": list(PROVIDERS),
             "otp_modes": list(OTP_MODES),
+            "sources": {
+                "root": str(src_root),
+                # How the operator knows the folder (the host path behind /sources).
+                "label": os.environ.get("SENKO_SOURCES_LABEL", "").strip() or str(src_root),
+                "exists": src_root.is_dir(),
+            },
         }
+
+    @app.get("/api/sources")
+    def list_sources(path: str = "") -> dict[str, Any]:
+        """Sub-folders of the sources folder, for the whitebox Browse dialog."""
+        try:
+            return browse(path, src_root)
+        except SourceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/sources/upload", status_code=201)
+    async def upload_source(request: Request) -> dict[str, Any]:
+        """Store uploaded source code under ``<sources>/<tenant>/<name>``.
+
+        multipart form: ``kind`` = ``zip`` (one ``file``) or ``folder`` (``files`` +
+        ``paths``, the browser's relative path of each file, in the same order),
+        optional ``tenant_id`` and ``name``.
+        """
+        _, max_files = upload_limits()
+        form = await request.form(max_files=max_files + 1, max_fields=max_files + 10)
+        try:
+            tenant_id = str(form.get("tenant_id") or "")
+            tenant = store.get_tenant(tenant_id) if tenant_id else None
+            tenant_name = tenant["name"] if tenant else None
+            name = str(form.get("name") or "").strip() or None
+            kind = str(form.get("kind") or "zip")
+            if kind == "zip":
+                upload = form.get("file")
+                if upload is None or isinstance(upload, str):
+                    raise HTTPException(status_code=422, detail="Choose a ZIP file.")
+                if name is None and upload.filename:
+                    name = Path(upload.filename.replace("\\", "/")).stem
+                rel, count = await asyncio.to_thread(
+                    save_zip, upload.file, src_root, tenant_name, name
+                )
+            elif kind == "folder":
+                files = [f for f in form.getlist("files") if not isinstance(f, str)]
+                paths = [str(p) for p in form.getlist("paths")]
+                if len(paths) != len(files):
+                    raise HTTPException(status_code=422, detail="paths must match files")
+                items = [(p, f.file) for p, f in zip(paths, files, strict=True)]
+                rel, count = await asyncio.to_thread(save_files, items, src_root, tenant_name, name)
+            else:
+                raise HTTPException(status_code=422, detail="kind must be zip or folder")
+        except SourceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            await form.close()
+        return {"path": rel, "files": count}
+
+    @app.get("/api/sources/download")
+    def download_source(path: str) -> FileResponse:
+        """A source folder as a ZIP."""
+        try:
+            archive, filename = zip_folder(path, src_root)
+        except SourceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return FileResponse(
+            archive,
+            media_type="application/zip",
+            filename=filename,
+            background=BackgroundTask(archive.unlink, missing_ok=True),
+        )
 
     @app.get("/api/settings/llm")
     def get_llm() -> dict[str, Any]:
@@ -492,9 +587,25 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             list(body.auth_clear),
         )
         problems += auth_problems
+        try:
+            data["source_dir"] = clean_rel(data["source_dir"])
+            if data["whitebox"]:
+                check_source(data["source_dir"], src_root)
+        except SourceError as exc:
+            problems.append({"field": "source_dir", "message": str(exc)})
+        if data["whitebox"] and not data["name"]:  # code-only: name it after the folder
+            data["name"] = data["source_dir"].rsplit("/", 1)[-1]
         if problems:
             raise HTTPException(status_code=422, detail=problems)
         return data, auth
+
+    def whitebox_source(target: dict[str, Any]) -> Path | None:
+        if not target.get("whitebox"):
+            return None
+        try:
+            return check_source(target.get("source_dir"), src_root)
+        except SourceError as exc:
+            raise HTTPException(status_code=422, detail=f"Whitebox: {exc}") from exc
 
     @app.post("/api/tenants/{tenant_id}/targets", status_code=201)
     def create_target(tenant_id: str, body: TargetIn) -> dict[str, Any]:
@@ -565,6 +676,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             )
         if any(r["status"] in _ACTIVE for r in store.list_runs(target_id=target_id)):
             raise HTTPException(status_code=409, detail="this target already has a run in progress")
+        source = whitebox_source(target)
         run = store.create_run(
             target_id,
             max_turns=max_turns_for(target["run_level"]),
@@ -574,7 +686,13 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         )
         auth = store.get_target_auth(target_id)
         spec = build_run_spec(
-            target, run, llm, data, store.get_tenant(target["tenant_id"]), auth=auth
+            target,
+            run,
+            llm,
+            data,
+            store.get_tenant(target["tenant_id"]),
+            auth=auth,
+            source_path=source,
         )
         save_redactions(spec.workdir, secret_values(auth))
         try:

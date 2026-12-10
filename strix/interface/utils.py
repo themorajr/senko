@@ -1315,6 +1315,11 @@ def is_whitebox_scan(targets_info: list[dict[str, Any]]) -> bool:
     return any(t.get("type") == "local_code" for t in targets_info or [])
 
 
+def _sources_read_only() -> bool:
+    """Senko: ``STRIX_SOURCE_READ_ONLY=1`` mounts local source trees read-only."""
+    return os.environ.get("STRIX_SOURCE_READ_ONLY", "").strip().lower() in ("1", "true", "yes")
+
+
 def collect_local_sources(targets_info: list[dict[str, Any]]) -> list[dict[str, Any]]:
     local_sources: list[dict[str, Any]] = []
 
@@ -1328,7 +1333,7 @@ def collect_local_sources(targets_info: list[dict[str, Any]]) -> list[dict[str, 
                     "source_path": details["target_path"],
                     "workspace_subdir": workspace_subdir,
                     "protect_metadata": True,
-                    "read_only": bool(details.get("read_only")),
+                    "read_only": bool(details.get("read_only")) or _sources_read_only(),
                 }
             )
 

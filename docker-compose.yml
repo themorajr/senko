@@ -28,6 +28,9 @@ services:
       SENKO_WORKER_IMAGE: senko-worker:${SENKO_TAG:-latest}
       SENKO_SANDBOX_IMAGE: senko-sandbox:${SENKO_TAG:-latest}
       SENKO_RUN_NETWORK: senko-runs
+      # Whitebox targets: the folder the Browse button shows (see volumes below).
+      SENKO_SOURCES_DIR: /sources
+      SENKO_SOURCES_LABEL: ${SENKO_SOURCES:-./sources}
       # Optional caps per run (worker / tool sandbox), e.g. 4g and 2:
       SENKO_WORKER_MEM_LIMIT: ${SENKO_WORKER_MEM_LIMIT:-}
       SENKO_WORKER_CPUS: ${SENKO_WORKER_CPUS:-}
@@ -36,6 +39,11 @@ services:
     volumes:
       - senko-data:/data
       - /var/run/docker.sock:/var/run/docker.sock
+      # Whitebox source code. Default: the "sources" folder next to this file.
+      # Point it elsewhere in .env, e.g. SENKO_SOURCES=C:\Users\me\code (Windows)
+      # or SENKO_SOURCES=/home/me/code. Uploads from the web UI land here as
+      # <client>/<name>. Each run mounts only its target's folder (read-only by default).
+      - ${SENKO_SOURCES:-./sources}:/sources
     extra_hosts:
       # An LLM gateway running on this machine: use http://host.docker.internal:<port>
       - "host.docker.internal:host-gateway"

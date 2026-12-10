@@ -25,6 +25,7 @@ Senko keeps the Strix engine underneath and adds:
 - An LLM budget in USD per target or per run (0 = unlimited), with the spend shown per run
 - OpenRouter as a first-class gateway: provider routing (`provider.only`, no fallbacks) per LLM profile, `reasoning.effort` from the thinking level, and each turn's `reasoning_details` sent back unmodified so reasoning and prompt caching carry across tool calls
 - Docker Compose deployment, with one container per run
+- Whitebox targets: a URL plus its source-code folder (picked with a Browse button), tested with the engine's source-aware scan
 - A live view of every run on port 8080 (no viewer key): an agent-flow graph of which agent did what and who picked up the work next, each agent's live transcript, and steering of running agents
 - Tenants, so each client's targets, runs and findings stay separate, each with its own dashboard
 - Report export as HTML and Markdown (planned)
@@ -67,6 +68,17 @@ container restarts.
 - **Port:** bound to `127.0.0.1:8080`. Set `SENKO_BIND=0.0.0.0` (and `SENKO_PORT`) in `.env`
   to open it on your network. Whoever reaches the API can start containers on this host,
   so only do that behind your own access control.
+- **Whitebox [Source-Code Scanning]:** tick it on a target and pick the code folder with
+  **Browse**, or upload a ZIP or a whole folder from the same dialog. Uploads are stored as
+  `sources/<client>/<name>` next to `docker-compose.yml`, and any folder there can be
+  downloaded back as a ZIP. To keep the code somewhere else, set it in `.env`, for example
+  `SENKO_SOURCES=C:\Users\me\code` on Windows (Docker Desktop) or
+  `SENKO_SOURCES=/home/me/code` on Linux, then `docker compose up -d`. Leave **Target** empty
+  for a code-only scan. Each run mounts only its target's folder into the run container and
+  the tool sandbox (`/workspace/<folder>`), read-only unless you untick **Read-only**.
+  Upload limits: `SENKO_UPLOAD_MAX_MB` (default 2048 MB unpacked) and
+  `SENKO_UPLOAD_MAX_FILES` (default 100000). Without Docker (`senko serve`), the folder is
+  `<data dir>/sources`, or `SENKO_SOURCES_DIR` if set.
 - **Limits per run (optional, in `.env`):** `SENKO_WORKER_MEM_LIMIT`, `SENKO_WORKER_CPUS`,
   `STRIX_SANDBOX_MEM_LIMIT`, `STRIX_SANDBOX_CPUS`.
 - **Without Compose:** `SENKO_LAUNCHER=docker uv run senko serve` uses the same launcher from
