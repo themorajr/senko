@@ -614,6 +614,7 @@ export interface Board {
   run_status: string;
   active: boolean;
   current_task_id: string | null;
+  mode?: RunMode;
   counts: Record<TaskStatus, number>;
   turns_used: number;
   tasks: BoardTask[];

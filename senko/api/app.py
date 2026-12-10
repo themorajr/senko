@@ -1454,16 +1454,18 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     # -- Blackboard (blackboard-mode runs) -------------------------------------
 
-    def _board_run(run_id: str) -> dict[str, Any]:
+    def _board_run(run_id: str, *, read: bool = False) -> dict[str, Any]:
+        """A blackboard run; ``read``: a mission run's board too (facts, leads, search)."""
         run = _run_or_404(run_id)
-        if run["mode"] != "blackboard":
+        if run["mode"] != "blackboard" and not (read and run["mode"] == "mission"):
             raise HTTPException(status_code=409, detail="this run is not in blackboard mode")
         return run
 
     @app.get("/api/runs/{run_id}/board")
     def run_board(run_id: str) -> dict[str, Any]:
-        run = _board_run(run_id)
+        run = _board_run(run_id, read=True)
         snap = board.snapshot(run_id)
+        snap["mode"] = run["mode"]
         snap["current_task_id"] = (missions.current_task(run_id) or {}).get("id")
         snap["run_status"] = run["status"]
         snap["active"] = run["status"] in _ACTIVE
@@ -1505,7 +1507,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     @app.get("/api/runs/{run_id}/board/search")
     def search_board(run_id: str, q: str = "") -> dict[str, Any]:
-        _board_run(run_id)
+        _board_run(run_id, read=True)
         return dict(
             masked(
                 run_id,

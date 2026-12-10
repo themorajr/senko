@@ -15,7 +15,7 @@ const ACTIVE = new Set(["queued", "running", "stopping"]);
 export type Tab = "findings" | "board" | "flow" | "live" | "thunderline" | "runs";
 
 const MODE_LABELS: Record<RunMode, string> = {
-  mission: "Mission (Main → Planner → Workers)",
+  mission: "Mission (team)",
   strix: "Classic (Strix)",
   blackboard: "Blackboard (beta)",
 };
@@ -165,7 +165,7 @@ export default function TargetPage({
             />
           </div>
           <select
-            className={inputClass + " !w-56 shrink-0"}
+            className={inputClass + " !w-44 shrink-0"}
             value={runMode}
             onChange={(e) => {
               const mode = e.target.value as RunMode;
@@ -338,7 +338,7 @@ export default function TargetPage({
 
       {tab === "board" &&
         (() => {
-          const shown = boardRunId ?? target.runs?.find((r) => r.mode === "blackboard")?.id;
+          const shown = boardRunId ?? target.runs?.find((r) => r.mode === "blackboard" || r.mode === "mission")?.id;
           if (!shown)
             return (
               <Card className="text-sm text-slate-500">
