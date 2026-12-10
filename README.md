@@ -22,7 +22,7 @@ Senko keeps the Strix engine underneath and adds:
 - No email verification, no cloud upsell, and no telemetry to third parties
 - A Senko API and web app: targets with Scope / Exclude / Guard template / Run level / Model, and an LLM Settings page
 - A scope guard that blocks agent actions against hosts outside Scope or inside Exclude
-- Docker Compose deployment, with one container per run (in progress)
+- Docker Compose deployment, with one container per run
 - Tenants, so each client's targets, runs and findings stay separate, each with its own dashboard
 - Report export as HTML and Markdown (planned)
 
