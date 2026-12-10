@@ -1130,23 +1130,28 @@ class Missions:
         if not total:
             return
         used = self.turns_used(run["id"])
-        done = {
-            int(e["detail"].get("step") or 0)
-            for e in self.board.events(run["id"], actor="main")
-            if e["kind"] == "budget" and int(e["detail"].get("total") or 0) == total
-        }
-        for step in BUDGET_STEPS:
-            if used * 100 >= total * step and step not in done:
-                findings = self.board.findings(run["id"])
-                strong = sum(1 for f in findings if f["status"] in ("reported", "verified"))
-                self.board.add_event(
-                    run["id"],
-                    actor="main",
-                    kind="budget",
-                    summary=f"Checkpoint: {step}% of the turn budget used ({used}/{total}); "
-                    f"{len(findings)} finding(s) on the board, {strong} reported.",
-                    detail={"step": step, "used": used, "total": total},
-                )
+        done = max(
+            (
+                int(e["detail"].get("step") or 0)
+                for e in self.board.events(run["id"], actor="main")
+                if e["kind"] == "budget" and int(e["detail"].get("total") or 0) == total
+            ),
+            default=0,
+        )
+        crossed = [step for step in BUDGET_STEPS if used * 100 >= total * step and step > done]
+        if not crossed:
+            return
+        step = crossed[-1]  # one checkpoint per poll, the highest step reached
+        findings = self.board.findings(run["id"])
+        strong = sum(1 for f in findings if f["status"] in ("reported", "verified"))
+        self.board.add_event(
+            run["id"],
+            actor="main",
+            kind="budget",
+            summary=f"Checkpoint: {step}% of the turn budget used ({used}/{total}); "
+            f"{len(findings)} finding(s) on the board, {strong} reported.",
+            detail={"step": step, "used": used, "total": total},
+        )
 
     def _out_of_turns(self, run: dict[str, Any]) -> bool:
         ctx = self.context_for(run)
