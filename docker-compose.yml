@@ -6,6 +6,10 @@
 # The worker and sandbox images are built by the build-only services in the
 # "build" profile, so a plain `docker compose up` shows just the api service.
 # Images: senko-api (API + web), senko-worker (one per run), senko-sandbox (tools).
+# Database: PostgreSQL in the "db" service (volume senko-pg). On the first start the
+# API copies an existing SQLite database (senko.db in senko-data) into it once and
+# keeps the old file as senko.db.migrated. Change the password in .env with
+# SENKO_DB_PASSWORD before the first start (the database is not exposed on the host).
 # The API talks to Docker through the mounted socket to start a worker for each
 # run; the worker starts that run's tool sandbox on the senko-runs network.
 # Anyone who can reach the API can start containers on this host, so the port is
@@ -13,6 +17,24 @@
 name: senko
 
 services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: senko
+      POSTGRES_USER: senko
+      POSTGRES_PASSWORD: ${SENKO_DB_PASSWORD:-senko}
+    volumes:
+      - senko-pg:/var/lib/postgresql/data
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U senko -d senko"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 10
+
   api:
     build:
       context: .
@@ -21,9 +43,17 @@ services:
     restart: unless-stopped
     ports:
       - "${SENKO_BIND:-127.0.0.1}:${SENKO_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
       SENKO_LAUNCHER: docker
       SENKO_DATA_DIR: /data
+      SENKO_DATABASE_URL: postgresql://senko:${SENKO_DB_PASSWORD:-senko}@db:5432/senko
+      # Blackboard-mode workers report to the API at this address (on senko-runs).
+      SENKO_INTERNAL_URL: http://api:8080
+      # Workers running at the same time in one blackboard run (1-8).
+      SENKO_MAX_WORKERS: ${SENKO_MAX_WORKERS:-1}
       SENKO_DATA_VOLUME: senko-data
       SENKO_WORKER_IMAGE: senko-worker:${SENKO_TAG:-latest}
       SENKO_SANDBOX_IMAGE: senko-sandbox:${SENKO_TAG:-latest}
@@ -93,3 +123,5 @@ networks:
 volumes:
   senko-data:
     name: senko-data
+  senko-pg:
+    name: senko-pg

@@ -194,6 +194,7 @@ def _compose_root_instructions_override(
     coverage_tools: bool,
     proxy_tools: bool,
     replace_scan_prompt: bool = False,
+    as_worker: bool = False,
 ) -> str | None:
     if root_instructions_override is None:
         return None
@@ -204,7 +205,8 @@ def _compose_root_instructions_override(
         skills=skills,
         scan_mode=scan_mode,
         is_whitebox=is_whitebox,
-        is_root=True,
+        # Senko worker mode: the root agent does the hands-on work itself.
+        is_root=not as_worker,
         is_diff_scoped=is_diff_scoped,
         interactive=interactive,
         parallel_tool_calls=parallel_tool_calls,
@@ -264,6 +266,7 @@ async def run_strix_scan(
     proxy_upstream: str | None = None,
     subagent_turn_limits: Mapping[str, int] | None = None,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    root_as_worker: bool = False,
 ) -> RunResultBase | None:
     """Run or resume one Strix scan against a sandbox.
 
@@ -312,6 +315,9 @@ async def run_strix_scan(
     spawned with that skill (the largest applies). Agents are warned 10 turns
     before it and reminded past it, but never stopped.
     ``select_tools`` picks each agent's tools; see ``build_strix_agent``.
+    ``root_as_worker`` (Senko worker mode) renders the root agent's prompt as a
+    hands-on agent's instead of an orchestrator's; pass it with
+    ``root_instructions_override`` and a ``select_tools`` without the spawn tools.
     """
 
     def report(phase: str) -> None:
@@ -607,6 +613,7 @@ async def run_strix_scan(
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
             replace_scan_prompt=replace_root_scan_prompt,
+            as_worker=root_as_worker,
         )
 
         root_agent = build_strix_agent(

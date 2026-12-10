@@ -616,6 +616,8 @@ _LIFECYCLE_TOOLS: dict[str, str] = {
     "investigator_finish": "agent_completed",
     "validator_finish": "agent_completed",
     "reporter_finish": "agent_completed",
+    # Senko worker mode (strix/tools/blackboard): ends the task with its handoff.
+    "finish_task": "scan_completed",
 }
 
 

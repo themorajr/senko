@@ -8,7 +8,12 @@ export interface Meta {
   otp_modes?: string[];
   sources?: { root: string; label: string; exists: boolean };
   notify_min_severities?: string[];
+  run_modes?: RunMode[];
+  board_roles?: string[];
+  database?: "postgres" | "sqlite";
 }
+
+export type RunMode = "strix" | "blackboard";
 
 export interface NotifySettings {
   enabled: boolean;
@@ -181,6 +186,7 @@ export interface Run {
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
+  mode?: RunMode;
 }
 
 export interface RunBrief {
@@ -452,8 +458,15 @@ export const api = {
     ),
   finding: (runId: string, findingId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/findings/${encodeURIComponent(findingId)}`),
-  startRun: (targetId: string, budgetUsd?: number) =>
-    call<Run>("POST", `/api/targets/${targetId}/runs`, budgetUsd === undefined ? undefined : { budget_usd: budgetUsd }),
+  startRun: (targetId: string, budgetUsd?: number, mode: RunMode = "strix") =>
+    call<Run>("POST", `/api/targets/${targetId}/runs`, { mode, ...(budgetUsd === undefined ? {} : { budget_usd: budgetUsd }) }),
+  board: (runId: string) => call<Board>("GET", `/api/runs/${runId}/board`),
+  addBoardTask: (runId: string, body: BoardTaskIn) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks`, body),
+  cancelBoardTask: (runId: string, taskId: string) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks/${taskId}/cancel`),
+  searchBoard: (runId: string, q: string) =>
+    call<BoardSearch>("GET", `/api/runs/${runId}/board/search?q=${encodeURIComponent(q)}`),
+  boardArtifact: (runId: string, artifactId: string) =>
+    call<BoardArtifact & { content: string; truncated: boolean }>("GET", `/api/runs/${runId}/board/artifacts/${artifactId}`),
   stopRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/stop`),
   targetLive: (targetId: string, runId?: string) =>
     call<Flow>("GET", `/api/targets/${targetId}/live${runId ? `?run_id=${runId}` : ""}`),
@@ -510,4 +523,108 @@ export function uploadSource(form: FormData, onProgress: (fraction: number) => v
     xhr.onerror = () => reject(new ApiError("Upload failed: the connection dropped."));
     xhr.send(form);
   });
+}
+
+// -- Blackboard (blackboard-mode runs, STEP 7A) ------------------------------
+
+export type TaskStatus = "pending" | "in_progress" | "done" | "partial" | "blocked" | "cancelled";
+
+export interface BoardTask {
+  id: string;
+  run_id: string;
+  parent_id: string | null;
+  from_handoff_id: string | null;
+  role: string;
+  title: string;
+  objective: string;
+  prerequisites: string[];
+  status: TaskStatus;
+  priority: number;
+  turn_budget: number;
+  turns_used: number;
+  cost_usd: number | null;
+  created_by: string;
+  note: string | null;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+export interface BoardHandoff {
+  id: string;
+  task_id: string;
+  status: "done" | "partial" | "blocked";
+  summary: string;
+  tried: string[];
+  next_steps: string[];
+  blocker: string | null;
+  facts: string[];
+  findings: string[];
+  artifact_ids: string[];
+  source: "worker" | "auto";
+  created_at: string;
+}
+
+export interface BoardFact {
+  id: string;
+  task_id: string | null;
+  kind: string;
+  value: string;
+  detail: string | null;
+  artifact_id: string | null;
+  seen: number;
+}
+
+export interface BoardFinding {
+  id: string;
+  task_id: string | null;
+  title: string;
+  vuln_class: string;
+  endpoint: string | null;
+  parameter: string | null;
+  method: string | null;
+  severity: Severity;
+  status: string;
+  summary: string | null;
+  report_ref: string | null;
+  artifact_id: string | null;
+  seen: number;
+}
+
+export interface BoardArtifact {
+  id: string;
+  task_id: string | null;
+  kind: string;
+  title: string;
+  path: string;
+  size: number;
+  created_at: string;
+}
+
+export interface Board {
+  run_id: string;
+  run_status: string;
+  active: boolean;
+  current_task_id: string | null;
+  counts: Record<TaskStatus, number>;
+  turns_used: number;
+  tasks: BoardTask[];
+  handoffs: BoardHandoff[];
+  facts: BoardFact[];
+  findings: BoardFinding[];
+  artifacts: BoardArtifact[];
+}
+
+export interface BoardTaskIn {
+  title: string;
+  objective: string;
+  role: string;
+  prerequisites?: string[];
+  priority?: number;
+}
+
+export interface BoardSearch {
+  logs: { id: string; task_id: string | null; kind: string; title: string; snippet: string }[];
+  facts: BoardFact[];
+  findings: BoardFinding[];
 }

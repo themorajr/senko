@@ -42,10 +42,10 @@ Runs the API and web UI in a container, and every scan in its own container.
 
 ```bash
 docker compose --profile build build   # build the api, worker and sandbox images
-docker compose up -d                   # http://localhost:8080 (only the api container runs)
-docker compose ps                      # api shows "healthy" once /api/health answers
+docker compose up -d                   # http://localhost:8080 (the db and api containers run)
+docker compose ps                      # db and api show "healthy" once they answer
 docker compose logs -f api             # API log
-docker compose down                    # stop (data stays in the senko-data volume)
+docker compose down                    # stop (data stays in the senko-data and senko-pg volumes)
 ```
 
 After `git pull`, run the same two commands again: the build step rebuilds the worker
@@ -54,7 +54,8 @@ the api image.)
 
 | Image | What it does |
 |---|---|
-| `senko-api` | API + web UI on port 8080. Starts one worker container per run through the Docker socket. |
+| `postgres:17-alpine` (`db`) | The database (volume `senko-pg`, not published on the host). Set `SENKO_DB_PASSWORD` in `.env` before the first start to change the default password. |
+| `senko-api` | API + web UI on port 8080. Starts one worker container per run (or per Blackboard task) through the Docker socket. |
 | `senko-worker` | Runs one scan (`senko-run-<run id>`), writes results to the shared `senko-data` volume, then exits and is removed. |
 | `senko-sandbox` | The tool sandbox each worker starts (nmap, httpx, browser, proxy, ...). By default the upstream Strix sandbox under the Senko name; build it from source with `docker build -f containers/Dockerfile -t senko-sandbox:latest .` |
 
@@ -118,7 +119,23 @@ uv run senko serve            # http://127.0.0.1:8080  (use --host 0.0.0.0 to ex
 
 The Exclude list always wins. A URL with a path (for example `https://app.example.com/billing`) excludes that path only.
 
-Data (SQLite database and run results) is stored in `./senko-data` (`--data-dir` or `SENKO_DATA_DIR`).
+### Run modes
+
+Pick the mode next to **Start run**:
+
+- **Classic (Strix)**: one Strix root agent plans the test and spawns sub-agents itself.
+- **Blackboard (beta)**: the run is a board of tasks. Each task runs as its own Strix *worker*
+  (one task, fresh context, no sub-agents), which records facts (endpoints, tech, accounts) and
+  findings on the shared board as it goes and always ends with a **handoff**: done, partial or
+  blocked, what it tried, and the next steps it suggests. The planner turns handoffs into the next
+  tasks; you can add or cancel tasks on the **Board** tab and search every worker's raw log there.
+  Findings are merged by endpoint + parameter + vulnerability class. Workers at once:
+  `SENKO_MAX_WORKERS` (default 1).
+
+Data: with Docker Compose, a PostgreSQL database (service `db`, volume `senko-pg`); on the first
+start an existing SQLite `senko.db` is copied in once and kept as `senko.db.migrated`. Without
+`SENKO_DATABASE_URL`, `senko serve` keeps a SQLite file. Run results are stored in `./senko-data`
+(`--data-dir` or `SENKO_DATA_DIR`).
 
 > Senko has no login yet. Keep it on `127.0.0.1` or behind your own access control until tenants and auth land.
 
