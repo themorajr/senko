@@ -495,7 +495,7 @@ func TestModalKeepsBackgroundVisible(t *testing.T) {
 	if !strings.Contains(view, "UNIQUE_AGENT") {
 		t.Fatalf("modal overlay hid the background agent tree")
 	}
-	if !strings.Contains(view, "Strix Help") {
+	if !strings.Contains(view, "Senko Help") {
 		t.Fatalf("modal content missing")
 	}
 }
