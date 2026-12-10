@@ -136,6 +136,11 @@ Pick the mode next to **Start run**:
   tasks on the **Board** tab and search every worker's raw log there. Findings are merged by
   endpoint + parameter + vulnerability class. Workers at once: `SENKO_MAX_WORKERS` (default 1).
   `SENKO_PLANNER=rules` plans with fixed rules instead of the LLM.
+  The target's **Notes** are orders for the whole mission (stop conditions such as "stop after
+  one finding", exclusions such as "no XSS"). Main reviews every plan and can cancel tasks, stop
+  workers, give orders or end the mission. In a blackboard run, **Thunderline** talks to Main:
+  your message becomes a standing order for the Planner and every worker. The Planner keeps a
+  memo across wakes, so each fresh session continues its own plan.
 
 Data: with Docker Compose, a PostgreSQL database (service `db`, volume `senko-pg`); on the first
 start an existing SQLite `senko.db` is copied in once and kept as `senko.db.migrated`. Without

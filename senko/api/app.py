@@ -29,6 +29,7 @@ The browser app (SPA) is served from ``/`` when a built bundle is present.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import threading
@@ -1160,6 +1161,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         return run_dir
 
     def _send(run_id: str, body: SteerIn, kind: str) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        if run["mode"] == "blackboard" and split_agent_id(body.agent_id or "") is None:
+            return _board_message(run, body.message.strip())
         run_dir = _live_run_dir(run_id)
         agent_id = body.agent_id
         if split_agent_id(agent_id or "") is not None:
@@ -1174,6 +1178,87 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         prefix = "ch" if kind == "chat" else "st"
         return queue_item(run_dir, item, prefix=prefix, wait_seconds=steer_wait_seconds)
 
+    def _board_message(run: dict[str, Any], message: str) -> dict[str, Any]:
+        """Thunderline in a blackboard run talks to Main: a standing order on the board,
+        copied to the workers running now so it takes effect at once."""
+        if run["status"] not in _ACTIVE:
+            raise HTTPException(status_code=409, detail=f"run is {run['status']}")
+        if not message:
+            raise HTTPException(status_code=422, detail="write a message")
+        event = missions.operator_message(run, message)
+        note = f"Operator instruction (Main and the Planner have it too): {message}"
+        for task in board.tasks(run["id"]):
+            worker_dir = (
+                missions.worker_run_dir(run["id"], task["id"])
+                if task["status"] == "in_progress"
+                else None
+            )
+            if worker_dir is not None:
+                with contextlib.suppress(Exception):
+                    queue_item(
+                        worker_dir,
+                        {"kind": "steer", "agent_id": None, "message": note},
+                        prefix="st",
+                        wait_seconds=0,
+                    )
+        return {
+            "id": event["id"],
+            "kind": "chat",
+            "agent_id": None,
+            "message": message,
+            "status": "delivered",
+            "error": None,
+            "created_at": event["created_at"],
+        }
+
+    def _board_chat(run: dict[str, Any]) -> list[dict[str, Any]]:
+        """Thunderline of a blackboard run: you and Main, plus what workers asked."""
+        entries: list[dict[str, Any]] = []
+        for event in board.events(run["id"]):
+            if event["actor"] == "operator" and event["kind"] == "instruction":
+                entries.append(
+                    {
+                        "id": event["id"],
+                        "role": "operator",
+                        "kind": "chat",
+                        "agent_id": None,
+                        "message": event["summary"],
+                        "status": "delivered",
+                        "error": None,
+                        "created_at": event["created_at"],
+                    }
+                )
+            elif event["actor"] == "main" and event["kind"] in ("reply", "directive", "finish"):
+                entries.append(
+                    {
+                        "id": event["id"],
+                        "role": "agent",
+                        "kind": "reply",
+                        "agent_id": None,
+                        "agent_name": "Main",
+                        "reply_to": event["detail"].get("reply_to"),
+                        "message": event["summary"],
+                        "created_at": event["created_at"],
+                    }
+                )
+        for task in board.tasks(run["id"]):
+            worker_dir = missions.worker_run_dir(run["id"], task["id"])
+            if worker_dir is None:
+                continue
+            for entry in read_chat(worker_dir):
+                if entry["role"] != "agent":
+                    continue
+                aid = entry.get("agent_id")
+                entries.append(
+                    {
+                        **entry,
+                        "agent_id": f"{task['id']}.{aid}" if aid else None,
+                        "agent_name": f"Worker · {task['title']}",
+                    }
+                )
+        entries.sort(key=lambda e: str(e.get("created_at") or ""))
+        return entries
+
     @app.post("/api/runs/{run_id}/steer", status_code=202)
     def steer(run_id: str, body: SteerIn) -> dict[str, Any]:
         return _send(run_id, body, "steer")
@@ -1183,6 +1268,14 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/runs/{run_id}/chat")
     def run_chat(run_id: str) -> dict[str, Any]:
         run = _run_or_404(run_id)
+        if run["mode"] == "blackboard":
+            return {
+                "run_id": run_id,
+                "run_status": run["status"],
+                "active": run["status"] in _ACTIVE,
+                "ready": True,
+                "messages": masked(run_id, _board_chat(run)),
+            }
         run_dir = _run_dir_of(run_id)
         base = {
             "run_id": run_id,

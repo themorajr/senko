@@ -310,6 +310,7 @@ export interface Flow {
   agents: LiveAgent[];
   counts?: Partial<Record<FlowNodeType, number>>;
   steering?: Steering[];
+  mode?: "blackboard";
 }
 
 export interface AgentEvent {
