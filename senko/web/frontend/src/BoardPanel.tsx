@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, FileText, Plus, Search, X } from "lucide-react";
-import { api, ApiError, type Board, type BoardArtifact, type BoardSearch, type BoardTask } from "./api";
+import { BrainCircuit, ChevronDown, ChevronRight, Crown, FileText, Plus, Search, UserRound, X } from "lucide-react";
+import { api, ApiError, type Board, type BoardArtifact, type BoardDecision, type BoardEvent, type BoardSearch, type BoardTask } from "./api";
 import { SeverityBadge } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
-// The Blackboard of a blackboard-mode run (STEP 7A): tasks with their handoffs,
-// facts, findings and the raw worker logs. A fuller board view comes in STEP 7D.
+// The Blackboard of a blackboard-mode run: what Main and the Planner decided (7B),
+// tasks with their handoffs, facts, findings and the raw worker logs (7A).
+// A fuller board view comes in STEP 7D.
 
 const ROLES = ["recon", "mapping", "vuln", "exploit", "verify", "general"];
 
@@ -74,6 +75,8 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
           }}
         />
       )}
+
+      <MissionLog runId={runId} events={board.events ?? []} decisions={board.decisions ?? []} active={active} onAnswered={load} />
 
       <section className="space-y-2">
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Tasks</h3>
@@ -193,6 +196,131 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
       <SearchBox runId={runId} onOpen={(id) => setArtifact(artifacts.get(id) ?? null)} />
       {artifact && <ArtifactDrawer runId={runId} artifact={artifact} onClose={() => setArtifact(null)} />}
     </div>
+  );
+}
+
+const ACTORS: Record<string, { label: string; icon: typeof Crown; className: string }> = {
+  main: { label: "Main", icon: Crown, className: "text-amber-300" },
+  planner: { label: "Planner", icon: BrainCircuit, className: "text-bolt-bright" },
+  operator: { label: "You", icon: UserRound, className: "text-emerald-300" },
+};
+
+function MissionLog({
+  runId,
+  events,
+  decisions,
+  active,
+  onAnswered,
+}: {
+  runId: string;
+  events: BoardEvent[];
+  decisions: BoardDecision[];
+  active: boolean;
+  onAnswered: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const [report, setReport] = useState<string | null>(null);
+  const [openReport, setOpenReport] = useState(false);
+  const hasReport = events.some((e) => e.kind === "report");
+  useEffect(() => {
+    if (!hasReport) return;
+    api
+      .runReport(runId)
+      .then((r) => setReport(r.markdown || null))
+      .catch(() => setReport(null));
+  }, [runId, hasReport]);
+  const open = decisions.filter((d) => d.status === "pending" || d.status === "main");
+  const shown = [...events].reverse().slice(0, showAll ? undefined : 12);
+  const cost = events.reduce((sum, e) => sum + (e.cost_usd ?? 0), 0);
+  if (!events.length && !open.length) return null;
+  return (
+    <section className="space-y-2">
+      <h3 className="flex items-center gap-3 text-sm font-semibold uppercase tracking-wide text-slate-400">
+        Main and Planner
+        {cost > 0 && <span className="font-mono text-xs normal-case text-slate-500">${cost.toFixed(3)} on planning</span>}
+        {report && (
+          <Button kind="ghost" onClick={() => setOpenReport((v) => !v)}>
+            <FileText className="h-3.5 w-3.5" /> {openReport ? "Hide report" : "Final report"}
+          </Button>
+        )}
+      </h3>
+      {open.map((d) => (
+        <DecisionCard key={d.id} runId={runId} decision={d} active={active} onAnswered={onAnswered} />
+      ))}
+      {openReport && report && (
+        <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-black/40 p-4 text-sm text-slate-200">{report}</pre>
+      )}
+      <div className="overflow-hidden rounded-xl border border-line">
+        {shown.map((e) => {
+          const actor = ACTORS[e.actor] ?? { label: e.actor, icon: BrainCircuit, className: "text-slate-400" };
+          const Icon = actor.icon;
+          return (
+            <div key={e.id} className="flex items-start gap-2 border-b border-line bg-panel px-3 py-2 text-sm last:border-b-0">
+              <Icon className={cx("mt-0.5 h-4 w-4 shrink-0", actor.className)} />
+              <span className={cx("w-16 shrink-0 text-xs font-semibold uppercase", actor.className)}>{actor.label}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap text-slate-200">{e.summary}</span>
+              <span className="shrink-0 font-mono text-xs text-slate-500" title={e.created_at}>
+                {new Date(e.created_at).toLocaleTimeString()}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {events.length > 12 && (
+        <button className="text-xs text-bolt hover:underline" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Show the latest only" : `Show all ${events.length} entries`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function DecisionCard({
+  runId,
+  decision,
+  active,
+  onAnswered,
+}: {
+  runId: string;
+  decision: BoardDecision;
+  active: boolean;
+  onAnswered: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pick = async (option: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.answerRequest(runId, decision.id, option);
+      if (r.status === "rejected") setError(r.error ?? "The question is closed.");
+      onAnswered();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="space-y-3 border-amber-400/40">
+      <p className="text-xs uppercase tracking-wide text-amber-200">
+        {decision.status === "main" ? "Main is looking at this" : "Main asks you"}
+      </p>
+      <p className="whitespace-pre-wrap text-sm text-slate-100">{decision.question}</p>
+      {decision.status === "pending" && active && (
+        <div className="flex flex-wrap gap-2">
+          {decision.options.map((o) => (
+            <Button key={o} kind={o === decision.default_option ? "ghost" : "primary"} disabled={busy} onClick={() => void pick(o)}>
+              {o}
+            </Button>
+          ))}
+        </div>
+      )}
+      <p className="text-xs text-slate-500">
+        No answer by {new Date(decision.expires_at).toLocaleTimeString()}: {decision.default_option}
+      </p>
+      <ErrorBox message={error} />
+    </Card>
   );
 }
 

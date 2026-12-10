@@ -30,7 +30,7 @@ function Toast({ request, onOpen }: { request: InputRequest; onOpen: () => void 
       <BellRing className="h-5 w-5 shrink-0 animate-pulse text-amber-300" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold text-white">
-          {request.kind === "otp" ? "OTP needed" : "Input needed"} · {request.target_name}
+          {request.kind === "otp" ? "OTP needed" : request.kind === "decision" ? "Main asks" : "Input needed"} · {request.target_name}
         </span>
         <span className="block truncate text-xs text-slate-400">{request.question}</span>
       </span>
@@ -88,7 +88,7 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
     <>
       {answered && (
         <div className="fixed bottom-4 right-4 z-50 rounded-xl border border-emerald-400/40 bg-[#0b0f14] px-4 py-3 text-sm text-emerald-200">
-          Sent. The agent continues with your answer.
+          Sent. The run continues with your answer.
         </div>
       )}
       {toasts.length > 0 && !answered && (
@@ -107,7 +107,7 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-xs uppercase tracking-wide text-amber-200">
-                  {open.kind === "otp" ? "One-time code needed" : open.kind === "captcha" ? "CAPTCHA needed" : "Input needed"}
+                  {open.kind === "otp" ? "One-time code needed" : open.kind === "captcha" ? "CAPTCHA needed" : open.kind === "decision" ? "Decision needed" : "Input needed"}
                 </p>
                 <h2 className="text-lg font-semibold text-white">
                   {open.target_name}

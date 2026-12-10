@@ -49,12 +49,13 @@ export function AnswerForm({
   const left = useCountdown(request);
   const total = request.timeout_seconds || 120;
 
-  const submit = async () => {
-    if (!value.trim()) return;
+  const submit = async (picked?: string) => {
+    const answer = (picked ?? value).trim();
+    if (!answer) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await api.answerRequest(runId, request.id, value.trim());
+      const r = await api.answerRequest(runId, request.id, answer);
       if (r.status === "rejected") setError(r.error ?? "The agent is no longer waiting.");
       else onDone(r.status);
     } catch (e) {
@@ -66,6 +67,20 @@ export function AnswerForm({
 
   return (
     <div className="space-y-2">
+      {request.kind === "decision" ? (
+        <div className="flex flex-col gap-2">
+          {(request.options ?? []).map((option) => (
+            <Button
+              key={option}
+              kind={option === request.default_option ? "ghost" : "primary"}
+              onClick={() => void submit(option)}
+              disabled={busy || left === 0}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+      ) : (
       <div className="flex items-center gap-2">
         <input
           autoFocus={!compact}
@@ -79,10 +94,11 @@ export function AnswerForm({
           disabled={busy || left === 0}
           aria-label="Answer for the agent"
         />
-        <Button onClick={submit} disabled={busy || !value.trim() || left === 0}>
+        <Button onClick={() => void submit()} disabled={busy || !value.trim() || left === 0}>
           <Send className="h-4 w-4" /> Send
         </Button>
       </div>
+      )}
       <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
         <div
           className={cx("h-full transition-[width] duration-300", left <= 15 ? "bg-red-400" : left <= 40 ? "bg-amber-300" : "bg-bolt")}
@@ -91,7 +107,13 @@ export function AnswerForm({
       </div>
       <p className="flex items-center gap-1 text-xs text-slate-400">
         <Timer className="h-3.5 w-3.5" />
-        {left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. Only this agent is paused; the others keep working.` : "Time is up. The agent carries on without logging in."}
+        {request.kind === "decision"
+          ? left > 0
+            ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. With no answer, Main goes with: ${request.default_option}`
+            : `Time is up. Main went with: ${request.default_option}`
+          : left > 0
+            ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. Only this agent is paused; the others keep working.`
+            : "Time is up. The agent carries on without logging in."}
       </p>
       {error && <p className="text-xs text-red-300">{error}</p>}
     </div>
