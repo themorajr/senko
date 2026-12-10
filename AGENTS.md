@@ -15,7 +15,10 @@ contribute to this repository.
     (configured per run through `SENKO_GUARD` or `SENKO_GUARD_FILE`).
   - `strix/agents/prompts/scope.jinja` — hard-boundary scope prompt when a guard is set.
   - `strix/interface/viewer` — run viewer without email verification, upsell or analytics.
-- `containers/` — sandbox image (Kali) used for each run.
+- `containers/` — sandbox image (Kali) used for each run; `containers/sandbox.Dockerfile` names it
+  `senko-sandbox`.
+- `Dockerfile` (targets `api`, `worker`) + `docker-compose.yml` — Docker deployment.
+  `senko/api/docker_launcher.py` starts one worker container per run (`SENKO_LAUNCHER=docker`).
 
 ## Working on it
 
