@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -180,7 +180,35 @@ CREATE TABLE IF NOT EXISTS bb_artifacts (
     content    TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS bb_artifacts_run ON bb_artifacts(run_id)
+CREATE INDEX IF NOT EXISTS bb_artifacts_run ON bb_artifacts(run_id);
+CREATE TABLE IF NOT EXISTS bb_events (
+    id         TEXT PRIMARY KEY,
+    run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    actor      TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    summary    TEXT NOT NULL,
+    detail     TEXT NOT NULL DEFAULT '{}',
+    cost_usd   REAL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bb_events_run ON bb_events(run_id);
+CREATE TABLE IF NOT EXISTS bb_decisions (
+    id             TEXT PRIMARY KEY,
+    run_id         TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    kind           TEXT NOT NULL,
+    question       TEXT NOT NULL,
+    options        TEXT NOT NULL DEFAULT '[]',
+    default_option TEXT NOT NULL,
+    status         TEXT NOT NULL,
+    answer         TEXT,
+    answered_by    TEXT,
+    handled        INTEGER NOT NULL DEFAULT 0,
+    detail         TEXT NOT NULL DEFAULT '{}',
+    expires_at     TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    answered_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS bb_decisions_run ON bb_decisions(run_id)
 """
 
 # Full-text search over the indexed worker logs. URL and path punctuation is split
@@ -214,6 +242,9 @@ _ADDED_COLUMNS = (
     ("targets", "source_read_only", "INTEGER NOT NULL DEFAULT 1"),
     # v8 (STEP 7A): a run is classic Strix ("strix") or a Blackboard mission.
     ("runs", "mode", "TEXT NOT NULL DEFAULT 'strix'"),
+    # v9 (STEP 7B): the mission's turn budget (Main can extend it), planner bookkeeping.
+    ("runs", "board_turns", "INTEGER NOT NULL DEFAULT 0"),
+    ("bb_handoffs", "planned", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -227,6 +258,8 @@ MIGRATED_TABLES = (
     "bb_facts",
     "bb_findings",
     "bb_artifacts",
+    "bb_events",
+    "bb_decisions",
 )
 
 
@@ -306,10 +339,10 @@ class Store:
         db.script(_SCHEMA)
         if legacy:
             self._migrate_projects()
+        db.script(_BOARD_SCHEMA)
         for table, column, decl in _ADDED_COLUMNS:
             if column not in db.columns(table):
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-        db.script(_BOARD_SCHEMA)
         if db.has_fts5():
             db.script(_SQLITE_FTS)
             self.fts = True
