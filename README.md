@@ -23,6 +23,7 @@ Senko keeps the Strix engine underneath and adds:
 - A Senko API and web app: targets with Scope / Exclude / Guard template / Run level / Model, and an LLM Settings page
 - A scope guard that blocks agent actions against hosts outside Scope or inside Exclude
 - Docker Compose deployment, with one container per run
+- A live view of every run on port 8080 (no viewer key): an agent-flow graph of which agent did what and who picked up the work next, each agent's live transcript, and steering of running agents
 - Tenants, so each client's targets, runs and findings stay separate, each with its own dashboard
 - Report export as HTML and Markdown (planned)
 

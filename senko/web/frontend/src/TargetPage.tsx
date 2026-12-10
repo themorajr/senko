@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Play, Square, Trash2, Workflow, X } from "lucide-react";
-import { api, ApiError, SEVERITIES, type Finding, type Target } from "./api";
+import { Activity, ArrowLeft, Bug, History, Play, Square, Trash2, Workflow, X } from "lucide-react";
+import { api, ApiError, SEVERITIES, type Finding, type Flow, type Target } from "./api";
+import AgentFlow, { FlowLegend } from "./AgentFlow";
+import LivePanel from "./LivePanel";
 import { SeverityBadge, SeverityChips } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping"]);
+
+type Tab = "findings" | "flow" | "live" | "runs";
 
 export default function TargetPage({
   targetId,
@@ -22,6 +26,25 @@ export default function TargetPage({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
+  const [tab, setTab] = useState<Tab>(autoStart ? "flow" : "findings");
+  const [flowRunId, setFlowRunId] = useState<string | undefined>(undefined);
+  const [flow, setFlow] = useState<Flow | null>(null);
+  const [liveAgent, setLiveAgent] = useState<string | null>(null);
+  const [flowFinding, setFlowFinding] = useState<{ runId: string; finding: Finding } | null>(null);
+
+  const loadFlow = useCallback(() => {
+    api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
+  }, [targetId, flowRunId]);
+
+  const watching = tab === "flow" || tab === "live";
+  const flowActive = !!flow?.active;
+  useEffect(() => {
+    if (!watching) return;
+    loadFlow();
+    if (!flowActive && flow?.run_id) return;
+    const timer = setInterval(loadFlow, 2500);
+    return () => clearInterval(timer);
+  }, [watching, loadFlow, flowActive, flow?.run_id]);
 
   const load = useCallback(() => {
     api.target(targetId).then(setTarget).catch((e) => setError(String(e.message ?? e)));
@@ -34,6 +57,8 @@ export default function TargetPage({
     try {
       await api.startRun(targetId);
       setRunId(undefined);
+      setFlowRunId(undefined);
+      setTab("flow");
       load();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
@@ -93,112 +118,227 @@ export default function TargetPage({
       </div>
       <ErrorBox message={error} />
 
-      <div className="grid gap-3 md:grid-cols-3">
-        <Card>
-          <p className="text-xs font-semibold uppercase tracking-wide text-bolt">{target.bulk ? "Targets" : "Target"}</p>
-          <ul className="mt-2 space-y-1 break-all font-mono text-sm text-slate-200">
-            {target.scope.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ul>
-        </Card>
-        <Card>
-          <p className="text-xs font-semibold uppercase tracking-wide text-red-300">Exclude</p>
-          <ul className="mt-2 space-y-1 break-all font-mono text-sm text-slate-200">
-            {target.exclude.length ? target.exclude.map((s) => <li key={s}>{s}</li>) : <li className="text-slate-500">Nothing excluded</li>}
-          </ul>
-        </Card>
-        <Card>
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Posture</p>
-          <p className="mt-2 text-2xl font-semibold text-white">{target.finding_count}</p>
-          <p className="mb-2 text-xs text-slate-500">open findings · {target.run_count} runs</p>
-          <SeverityChips counts={target.severity} />
-        </Card>
-      </div>
-      {target.goal && (
-        <Card>
-          <p className="text-xs font-semibold uppercase tracking-wide text-bolt">Goal</p>
-          <p className="mt-2 text-sm text-slate-200">{target.goal}</p>
-        </Card>
-      )}
-
-      <section className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-white">Findings</h2>
-          {findings?.run_id && (
-            <span className="text-xs text-slate-500">
-              from run {findings.run_id.slice(4)} {findings.run_status && `(${findings.run_status})`}
-              {runId && (
-                <button className="ml-2 text-bolt hover:underline" onClick={() => setRunId(undefined)}>
-                  show latest
-                </button>
-              )}
-            </span>
-          )}
-        </div>
-        {!sorted.length && (
-          <Card className="text-sm text-slate-500">{running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}</Card>
-        )}
-        {sorted.length > 0 && (
-          <div className="overflow-hidden rounded-xl border border-line">
-            {sorted.map((f) => (
-              <button
-                key={f.id}
-                onClick={() => setOpen(f)}
-                className="flex w-full items-center gap-3 border-b border-line bg-panel px-4 py-3 text-left last:border-b-0 hover:bg-white/[0.03]"
-              >
-                <SeverityBadge severity={f.severity} />
-                <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{f.title}</span>
-                {f.endpoint && <span className="hidden max-w-[30%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
-                {f.cvss != null && <span className="font-mono text-xs text-slate-400">CVSS {f.cvss}</span>}
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold text-white">Agent flow</h2>
-        <Card className="flex items-center gap-3 text-sm text-slate-500">
-          <Workflow className="h-5 w-5 text-bolt" />
-          The graph of which agent did what, and who picked up the work next, arrives with the live view in STEP 5.
-        </Card>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold text-white">Runs</h2>
-        {!target.runs?.length && <p className="text-sm text-slate-500">No runs yet.</p>}
-        {target.runs?.map((r) => (
-          <div
-            key={r.id}
-            className={cx("rounded-lg border bg-panel px-4 py-3", findings?.run_id === r.id ? "border-bolt/50" : "border-line")}
+      <nav className="flex gap-1 border-b border-line">
+        {(
+          [
+            ["findings", "Findings", Bug],
+            ["flow", "Agent flow", Workflow],
+            ["live", "Live agents", Activity],
+            ["runs", "Runs", History],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className={cx(
+              "-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium",
+              tab === id ? "border-bolt text-white" : "border-transparent text-slate-400 hover:text-slate-200"
+            )}
           >
-            <div className="flex flex-wrap items-center gap-3">
-              <StatusPill status={r.status} />
-              <span className="font-mono text-xs text-slate-400">{r.run_name ?? r.id}</span>
-              <span className="text-xs text-slate-500">
-                {r.max_turns} turns · {r.model} · {r.finding_count ?? 0} findings
+            <Icon className="h-4 w-4" /> {label}
+            {(id === "flow" || id === "live") && running && (
+              <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
               </span>
-              <span className="ml-auto text-xs text-slate-500">{new Date(r.created_at).toLocaleString()}</span>
-              {findings?.run_id !== r.id && (r.finding_count ?? 0) > 0 && (
-                <Button kind="ghost" onClick={() => setRunId(r.id)}>
-                  View findings
-                </Button>
-              )}
-              {ACTIVE.has(r.status) && r.status !== "stopping" && (
-                <Button kind="danger" onClick={() => api.stopRun(r.id).then(load).catch((e) => setError(String(e.message ?? e)))}>
-                  <Square className="h-3.5 w-3.5" /> Stop
-                </Button>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "findings" && (
+        <div className="space-y-6">
+          <div className="grid gap-3 md:grid-cols-3">
+            <Card>
+              <p className="text-xs font-semibold uppercase tracking-wide text-bolt">{target.bulk ? "Targets" : "Target"}</p>
+              <ul className="mt-2 space-y-1 break-all font-mono text-sm text-slate-200">
+                {target.scope.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ul>
+            </Card>
+            <Card>
+              <p className="text-xs font-semibold uppercase tracking-wide text-red-300">Exclude</p>
+              <ul className="mt-2 space-y-1 break-all font-mono text-sm text-slate-200">
+                {target.exclude.length ? target.exclude.map((s) => <li key={s}>{s}</li>) : <li className="text-slate-500">Nothing excluded</li>}
+              </ul>
+            </Card>
+            <Card>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Posture</p>
+              <p className="mt-2 text-2xl font-semibold text-white">{target.finding_count}</p>
+              <p className="mb-2 text-xs text-slate-500">open findings · {target.run_count} runs</p>
+              <SeverityChips counts={target.severity} />
+            </Card>
+          </div>
+          {target.goal && (
+            <Card>
+              <p className="text-xs font-semibold uppercase tracking-wide text-bolt">Goal</p>
+              <p className="mt-2 text-sm text-slate-200">{target.goal}</p>
+            </Card>
+          )}
+
+          <section className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold text-white">Findings</h2>
+              {findings?.run_id && (
+                <span className="text-xs text-slate-500">
+                  from run {findings.run_id.slice(4)} {findings.run_status && `(${findings.run_status})`}
+                  {runId && (
+                    <button className="ml-2 text-bolt hover:underline" onClick={() => setRunId(undefined)}>
+                      show latest
+                    </button>
+                  )}
+                </span>
               )}
             </div>
-            {r.status === "failed" && r.error && (
-              <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-black/60 p-3 font-mono text-xs text-red-300">{r.error}</pre>
+            {!sorted.length && (
+              <Card className="text-sm text-slate-500">{running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}</Card>
             )}
-          </div>
-        ))}
-      </section>
+            {sorted.length > 0 && (
+              <div className="overflow-hidden rounded-xl border border-line">
+                {sorted.map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setOpen(f)}
+                    className="flex w-full items-center gap-3 border-b border-line bg-panel px-4 py-3 text-left last:border-b-0 hover:bg-white/[0.03]"
+                  >
+                    <SeverityBadge severity={f.severity} />
+                    <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{f.title}</span>
+                    {f.endpoint && <span className="hidden max-w-[30%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
+                    {f.cvss != null && <span className="font-mono text-xs text-slate-400">CVSS {f.cvss}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {watching && (
+        <FlowHeader
+          flow={flow}
+          picked={!!flowRunId}
+          onLatest={() => {
+            setFlowRunId(undefined);
+            setFlow(null);
+          }}
+        />
+      )}
+
+      {tab === "flow" && flow?.ready && (
+        <div className="space-y-3">
+          <FlowLegend />
+          <AgentFlow
+            flow={flow}
+            onOpenAgent={(id) => {
+              setLiveAgent(id);
+              setTab("live");
+            }}
+            onOpenFinding={(fid) => {
+              const n = flow.nodes.find((x) => x.finding_id === fid);
+              if (!n || !flow.run_id) return;
+              setFlowFinding({
+                runId: flow.run_id,
+                finding: {
+                  id: fid,
+                  title: n.label,
+                  severity: n.severity ?? "info",
+                  cvss: n.cvss ?? null,
+                  target: null,
+                  endpoint: n.endpoint ?? null,
+                  method: null,
+                  timestamp: n.at ?? null,
+                },
+              });
+            }}
+          />
+        </div>
+      )}
+
+      {tab === "live" && flow?.ready && (
+        <LivePanel flow={flow} agentId={liveAgent} onSelectAgent={setLiveAgent} onSteered={loadFlow} />
+      )}
+
+      {tab === "runs" && (
+        <div className="space-y-2">
+          <section className="space-y-2">
+                    {!target.runs?.length && <p className="text-sm text-slate-500">No runs yet.</p>}
+            {target.runs?.map((r) => (
+              <div
+                key={r.id}
+                className={cx("rounded-lg border bg-panel px-4 py-3", findings?.run_id === r.id ? "border-bolt/50" : "border-line")}
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <StatusPill status={r.status} />
+                  <span className="font-mono text-xs text-slate-400">{r.run_name ?? r.id}</span>
+                  <span className="text-xs text-slate-500">
+                    {r.max_turns} turns · {r.model} · {r.finding_count ?? 0} findings
+                  </span>
+                  <span className="ml-auto text-xs text-slate-500">{new Date(r.created_at).toLocaleString()}</span>
+                  {findings?.run_id !== r.id && (r.finding_count ?? 0) > 0 && (
+                    <Button kind="ghost" onClick={() => setRunId(r.id)}>
+                      View findings
+                    </Button>
+                  )}
+                  <Button
+                    kind="ghost"
+                    onClick={() => {
+                      setFlowRunId(r.id);
+                      setFlow(null);
+                      setTab("flow");
+                    }}
+                  >
+                    <Workflow className="h-3.5 w-3.5" /> Agent flow
+                  </Button>
+                  {ACTIVE.has(r.status) && r.status !== "stopping" && (
+                    <Button kind="danger" onClick={() => api.stopRun(r.id).then(load).catch((e) => setError(String(e.message ?? e)))}>
+                      <Square className="h-3.5 w-3.5" /> Stop
+                    </Button>
+                  )}
+                </div>
+                {r.status === "failed" && r.error && (
+                  <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-black/60 p-3 font-mono text-xs text-red-300">{r.error}</pre>
+                )}
+              </div>
+            ))}
+          </section>
+        </div>
+      )}
 
       {open && findings?.run_id && <FindingDrawer runId={findings.run_id} finding={open} onClose={() => setOpen(null)} />}
+      {flowFinding && (
+        <FindingDrawer runId={flowFinding.runId} finding={flowFinding.finding} onClose={() => setFlowFinding(null)} />
+      )}
+    </div>
+  );
+}
+
+function FlowHeader({ flow, picked, onLatest }: { flow: Flow | null; picked: boolean; onLatest: () => void }) {
+  if (!flow) return <Card className="text-sm text-slate-500">Loading…</Card>;
+  if (!flow.run_id) return <Card className="text-sm text-slate-500">No runs yet. Start a run to watch its agents here.</Card>;
+  const c = flow.counts ?? {};
+  const live = flow.agents.filter((a) => a.status === "running" || a.status === "waiting").length;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+      {flow.run_status && <StatusPill status={flow.run_status} />}
+      <span className="font-mono text-xs text-slate-500">run {flow.run_id.slice(4)}</span>
+      {flow.ready ? (
+        <>
+          <span className="text-slate-300">
+            <b className="text-white">{flow.agents.length}</b> agents{live > 0 && <span className="text-bolt-bright"> ({live} working)</span>}
+          </span>
+          <span className="text-slate-300"><b className="text-white">{c.fact ?? 0}</b> facts</span>
+          <span className="text-slate-300"><b className="text-white">{c.vuln ?? 0}</b> vulns</span>
+          <span className="text-slate-300"><b className="text-white">{c.hint ?? 0}</b> hints</span>
+        </>
+      ) : (
+        <span className="text-slate-500">{flow.active ? "Starting the engine… agents appear here in a few seconds." : "This run left no agent data."}</span>
+      )}
+      {flow.active && <span className="ml-auto text-xs text-slate-500">updates every 2.5 s</span>}
+      {picked && (
+        <button className={cx("text-xs text-bolt hover:underline", !flow.active && "ml-auto")} onClick={onLatest}>
+          show latest run
+        </button>
+      )}
     </div>
   );
 }

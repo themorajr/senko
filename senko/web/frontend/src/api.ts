@@ -112,6 +112,88 @@ export interface Dashboard {
   recent_runs: RunBrief[];
 }
 
+export type FlowNodeType = "start" | "goal" | "intent" | "fact" | "vuln" | "hint";
+export type FlowEdgeKind = "spawn" | "handoff" | "message" | "output" | "steer";
+
+export interface FlowNode {
+  id: string;
+  type: FlowNodeType;
+  label: string;
+  detail?: string;
+  status?: string | null;
+  agent_id?: string | null;
+  agent_name?: string | null;
+  current_tool?: string | null;
+  tool_calls?: number;
+  items?: string[];
+  severity?: Severity;
+  cvss?: number | null;
+  endpoint?: string | null;
+  finding_id?: string;
+  source?: "agent" | "operator";
+  error?: string | null;
+  success?: boolean;
+  at?: string | null;
+}
+
+export interface FlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: FlowEdgeKind;
+  label?: string;
+}
+
+export interface LiveAgent {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  status: string;
+  error: string | null;
+  task: string;
+  skills: string[];
+  tool_calls: number;
+  current_tool: string | null;
+  last_message: string | null;
+  finding_count: number;
+  first_at: string | null;
+  last_at: string | null;
+}
+
+export interface Steering {
+  id: string;
+  agent_id: string | null;
+  message: string;
+  status: "queued" | "delivered" | "rejected";
+  error: string | null;
+  created_at?: string;
+  processed_at?: string;
+}
+
+export interface Flow {
+  run_id: string | null;
+  run_status?: string;
+  active?: boolean;
+  ready: boolean;
+  run?: { status: string | null; finished: boolean; start_time: string | null; end_time: string | null };
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  agents: LiveAgent[];
+  counts?: Partial<Record<FlowNodeType, number>>;
+  steering?: Steering[];
+}
+
+export interface AgentEvent {
+  seq: number;
+  kind: "assistant" | "operator" | "tool" | string;
+  at: string | null;
+  text?: string;
+  tool?: string;
+  status?: string;
+  args?: string;
+  result?: string | null;
+}
+
 export class ApiError extends Error {
   problems: Problem[];
   constructor(message: string, problems: Problem[] = []) {
@@ -176,6 +258,15 @@ export const api = {
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/findings/${encodeURIComponent(findingId)}`),
   startRun: (targetId: string) => call<Run>("POST", `/api/targets/${targetId}/runs`),
   stopRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/stop`),
+  targetLive: (targetId: string, runId?: string) =>
+    call<Flow>("GET", `/api/targets/${targetId}/live${runId ? `?run_id=${runId}` : ""}`),
+  agentEvents: (runId: string, agentId: string) =>
+    call<{ agent: LiveAgent | null; events: AgentEvent[]; truncated: boolean }>(
+      "GET",
+      `/api/runs/${runId}/agents/${encodeURIComponent(agentId)}/events`
+    ),
+  steer: (runId: string, message: string, agentId?: string | null) =>
+    call<Steering>("POST", `/api/runs/${runId}/steer`, { message, agent_id: agentId ?? null }),
   runSummary: (runId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/data/summary`),
 };

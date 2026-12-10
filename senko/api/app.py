@@ -11,13 +11,19 @@ Endpoints (all JSON, under ``/api``):
 - ``GET/POST /targets/{id}/runs``, ``GET /runs``, ``GET /runs/{id}``, ``POST /runs/{id}/stop``
 - ``GET      /runs/{id}/data/{kind}``      live run data (summary, transcript, findings, report)
 - ``GET      /runs/{id}/findings/{fid}``   one finding in full
+- ``GET      /runs/{id}/flow``             agent-flow graph + live agent list
+- ``GET      /runs/{id}/agents/{aid}/events``  one agent's live transcript
+- ``GET/POST /runs/{id}/steer``            operator instructions to running agents
+- ``GET      /targets/{id}/live``          the run a target page should show live
 
 The browser app (SPA) is served from ``/`` when a built bundle is present.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import secrets
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
@@ -30,6 +36,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from senko.api.db import Store, compact_findings, now
+from senko.api.flow import FlowCache, agent_events, read_steering
 from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
 from senko.api.instruction import parse_instruction, validate_target
 from senko.api.levels import RUN_LEVELS, max_turns_for
@@ -42,6 +49,12 @@ from senko.api.llm import (
     public_settings,
 )
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
+from strix.core.operator_inbox import (
+    DONE_DIR_NAME,
+    MAX_MESSAGE_CHARS,
+    inbox_dir,
+    write_json_atomic,
+)
 from strix.core.scope_guard import TEMPLATES
 from strix.interface.viewer.transcript import (
     build_run_state,
@@ -87,6 +100,11 @@ class TenantIn(BaseModel):
     notes: str | None = Field(default=None, max_length=4000)
 
 
+class SteerIn(BaseModel):
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    agent_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class TargetIn(BaseModel):
     name: str = Field(default="", max_length=120)
     scope: list[str]
@@ -105,11 +123,13 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     launcher: Launcher | None = None,
     static_dir: Path | None = None,
     poll_seconds: float = 2.0,
+    steer_wait_seconds: float = 4.0,
 ) -> FastAPI:
     data = Path(data_dir).resolve()
     store = Store(data / "senko.db")
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
+    flows = FlowCache()
 
     def llm_settings() -> dict[str, Any]:
         return {**DEFAULT_SETTINGS, **(store.get_setting(LLM_KEY) or {})}
@@ -161,7 +181,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             stop_event.set()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.5.0", lifespan=lifespan)
     app.state.store = store
     app.state.sync_runs = sync_runs
 
@@ -430,6 +450,87 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             if isinstance(vuln, dict) and str(vuln.get("id")) == finding_id:
                 return vuln
         raise HTTPException(status_code=404, detail="finding not found")
+
+    # -- live view, agent flow, steering -------------------------------------
+
+    def _run_dir_of(run_id: str) -> Path | None:
+        return find_run_dir(data / "runs" / run_id)
+
+    def _flow_payload(run: dict[str, Any]) -> dict[str, Any]:
+        run_dir = _run_dir_of(run["id"])
+        base = {
+            "run_id": run["id"],
+            "run_status": run["status"],
+            "active": run["status"] in _ACTIVE,
+        }
+        if run_dir is None:
+            return {**base, "ready": False, "nodes": [], "edges": [], "agents": [], "steering": []}
+        return {**base, **flows.get(run_dir)}
+
+    @app.get("/api/runs/{run_id}/flow")
+    def run_flow(run_id: str) -> dict[str, Any]:
+        return _flow_payload(_run_or_404(run_id))
+
+    @app.get("/api/targets/{target_id}/live")
+    def target_live(target_id: str, run_id: str | None = None) -> dict[str, Any]:
+        _target_or_404(target_id)
+        runs = store.list_runs(target_id=target_id)
+        if run_id:
+            run = next((r for r in runs if r["id"] == run_id), None)
+            if run is None:
+                raise HTTPException(status_code=404, detail="run not found")
+        else:
+            # An active run first, else the newest run that left data behind.
+            run = next((r for r in runs if r["status"] in _ACTIVE), None) or next(
+                (r for r in runs if _run_dir_of(r["id"]) is not None), None
+            )
+        if run is None:
+            return {"run_id": None, "ready": False, "nodes": [], "edges": [], "agents": []}
+        return _flow_payload(run)
+
+    @app.get("/api/runs/{run_id}/agents/{agent_id}/events")
+    def run_agent_events(run_id: str, agent_id: str, after: int = 0) -> dict[str, Any]:
+        _run_or_404(run_id)
+        run_dir = _run_dir_of(run_id)
+        if run_dir is None:
+            return {"agent": None, "events": [], "truncated": False}
+        return agent_events(run_dir, agent_id, after=max(0, after))
+
+    @app.get("/api/runs/{run_id}/steer")
+    def list_steering(run_id: str) -> list[dict[str, Any]]:
+        _run_or_404(run_id)
+        run_dir = _run_dir_of(run_id)
+        return read_steering(run_dir) if run_dir else []
+
+    @app.post("/api/runs/{run_id}/steer", status_code=202)
+    def steer(run_id: str, body: SteerIn) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        if run["status"] not in ("running", "queued"):
+            raise HTTPException(status_code=409, detail=f"run is {run['status']}")
+        run_dir = _run_dir_of(run_id)
+        if run_dir is None:
+            raise HTTPException(status_code=409, detail="the run has not started its agents yet")
+        message = body.message.strip()
+        if not message:
+            raise HTTPException(status_code=422, detail="write an instruction")
+        steer_id = f"st_{secrets.token_hex(6)}"
+        item = {
+            "id": steer_id,
+            "agent_id": body.agent_id,
+            "message": message,
+            "created_at": now(),
+        }
+        folder = inbox_dir(run_dir)
+        write_json_atomic(folder / f"{steer_id}.json", item)
+        # The engine polls every second; wait briefly so the answer is final.
+        done = folder / DONE_DIR_NAME / f"{steer_id}.json"
+        deadline = time.monotonic() + steer_wait_seconds
+        while time.monotonic() < deadline:
+            if done.is_file():
+                with suppress(OSError, ValueError):
+                    return dict(json.loads(done.read_text(encoding="utf-8")))
+            time.sleep(0.2)
+        return {**item, "status": "queued", "error": None}
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

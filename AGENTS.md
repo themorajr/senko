@@ -6,11 +6,13 @@ contribute to this repository.
 
 ## Layout
 
-- `senko/api` — Senko API (FastAPI + SQLite): LLM settings, tenants, targets, runs, dashboards (`insights.py`), run launcher.
+- `senko/api` — Senko API (FastAPI + SQLite): LLM settings, tenants, targets, runs, dashboards (`insights.py`), agent-flow graph and live view (`flow.py`), run launcher.
 - `senko/web/frontend` — Senko web app source (React + Vite + Tailwind). Build output is
   committed at `senko/web/static` and served by `senko serve`.
 - `strix/` — the pentest engine (kept under its upstream module name so upstream fixes merge
   cleanly). Notable Senko changes:
+  - `strix/core/operator_inbox.py` — headless runs poll `<run dir>/.state/inbox/` for operator
+    instructions from the Senko API and hand them to `AgentCoordinator.steer`.
   - `strix/core/scope_guard.py` — blocks tool actions outside Scope / inside Exclude
     (configured per run through `SENKO_GUARD` or `SENKO_GUARD_FILE`).
   - `strix/agents/prompts/scope.jinja` — hard-boundary scope prompt when a guard is set.

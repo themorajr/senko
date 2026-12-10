@@ -54,6 +54,9 @@ class AgentRuntime:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     mailbox: list[dict[str, Any]] = field(default_factory=list)
     user_wake_required: bool = False
+    # Set by ``steer``: an operator instruction is queued for a headless agent
+    # and its current run was asked to end after this turn so it can be read.
+    steer_pending: bool = False
 
 
 class AgentCoordinator:
@@ -566,6 +569,49 @@ class AgentCoordinator:
             stream.cancel(mode="after_turn" if pending_approval else "immediate")
         await self._maybe_snapshot()
         return True
+
+    async def steer(self, agent_id: str, content: str) -> bool:
+        """Queue an operator instruction for an agent of an autonomous run.
+
+        Headless runs have no attached user, so ``send`` with ``from="user"``
+        does not fit them: it re-labels the agent ``waiting``, which an
+        autonomous loop reads as settled. This keeps the status, queues the
+        message, wakes an agent parked on other agents, and asks a streaming
+        run to stop after its current turn so ``_run_until_lifecycle`` can
+        hand the message over before the next one. Returns False when the
+        agent is unknown or already terminal.
+        """
+        async with self._lock:
+            status = self.statuses.get(agent_id)
+            if status is None or status in TERMINAL_STATUSES:
+                return False
+            runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
+            runtime.mailbox.append({"from": "user", "content": content, "type": "instruction"})
+            self.pending_counts[agent_id] = self.pending_counts.get(agent_id, 0) + 1
+            runtime.steer_pending = True
+            runtime.wake.set()
+            stream = runtime.stream
+        if stream is not None:
+            try:
+                stream.cancel(mode="after_turn")
+            except Exception:
+                logger.exception("could not interrupt %s for an operator instruction", agent_id)
+        logger.info("agent.steer queued an operator instruction for %s", agent_id)
+        await self._maybe_snapshot()
+        return True
+
+    async def take_steer(self, agent_id: str) -> bool:
+        """Clear and return whether ``steer`` interrupted this agent's run."""
+        async with self._lock:
+            runtime = self.runtimes.get(agent_id)
+            if runtime is None or not runtime.steer_pending:
+                return False
+            runtime.steer_pending = False
+            return True
+
+    async def root_agent_id(self) -> str | None:
+        async with self._lock:
+            return next((aid for aid, parent in self.parent_of.items() if parent is None), None)
 
     async def wait_for_message(self, agent_id: str, *, timeout: float | None = None) -> bool:
         """Wait until a message is ready for ``agent_id``; False on ``timeout``."""

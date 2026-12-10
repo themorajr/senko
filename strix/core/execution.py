@@ -674,6 +674,13 @@ async def _run_until_lifecycle(
             await coordinator.reset_recovery(agent_id)
             return result
 
+        if not interactive and await coordinator.take_steer(agent_id):
+            # An operator instruction cut the run short after a turn: hand it
+            # over and carry on from the session, without spending a recovery.
+            _, items = await coordinator.consume_pending(agent_id, include_items=True)
+            input_data = [] if session is not None else items
+            continue
+
         recoveries = await coordinator.record_recovery(agent_id)
         _log_recovery(
             agent_id,
