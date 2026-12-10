@@ -149,13 +149,14 @@ export default function LivePanel({
   );
 }
 
-function EventRow({ event }: { event: AgentEvent }) {
+export function EventRow({ event, who }: { event: AgentEvent; who?: string }) {
   const [open, setOpen] = useState(false);
   if (event.kind === "tool") {
     return (
       <div className="rounded-lg border border-line bg-black/30 text-xs">
         <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 px-3 py-2 text-left">
           <Wrench className="h-3.5 w-3.5 text-slate-500" />
+          {who && <span className="text-slate-400">{who}</span>}
           <span className="font-mono text-bolt-bright">{event.tool}</span>
           <span className={cx("ml-1", event.status === "running" ? "text-bolt animate-pulse" : event.status === "failed" || event.status === "error" ? "text-red-300" : "text-slate-500")}>
             {event.status}
@@ -179,7 +180,7 @@ function EventRow({ event }: { event: AgentEvent }) {
       {operator ? <User className="mt-0.5 h-4 w-4 shrink-0 text-pink-300" /> : <Bot className="mt-0.5 h-4 w-4 shrink-0 text-bolt" />}
       <div className="min-w-0 flex-1">
         <p className="mb-0.5 text-[11px] text-slate-500">
-          {operator ? "Operator" : "Agent"} · {time(event.at)}
+          {operator ? "Operator" : (who ?? "Agent")} · {time(event.at)}
         </p>
         <p className="whitespace-pre-wrap break-words text-slate-200">{event.text}</p>
       </div>

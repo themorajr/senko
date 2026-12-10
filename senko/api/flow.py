@@ -41,6 +41,7 @@ LABEL_CHARS = 140
 DETAIL_CHARS = 4000
 EVENT_TEXT_CHARS = 6000
 MAX_EVENTS_PER_AGENT = 400
+MAX_LOG_EVENTS = 800
 FINISH_TOOLS = {"agent_finish", "finish_scan"}
 
 
@@ -341,48 +342,67 @@ def build_flow(run_dir: Path) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
     }
 
 
-def agent_events(run_dir: Path, agent_id: str, *, after: int = 0) -> dict[str, Any]:
-    """One agent's transcript: chat and tool events, newest last, bounded."""
-    state = build_run_state(run_dir)
+def _event_rows(state: dict[str, Any], agent_id: str | None, after: int) -> list[dict[str, Any]]:
+    names = {a["id"]: a.get("name") or a["id"] for a in state["agents"]}
     out = []
     for event in state["events"]:
-        if event.get("agent_id") != agent_id:
+        aid = event.get("agent_id")
+        if agent_id is not None and aid != agent_id:
             continue
         data = event["data"]
         seq = int(str(event["id"]).rsplit("_", 1)[-1] or 0)
         if seq <= after:
             continue
+        row: dict[str, Any] = {"seq": seq, "at": event.get("timestamp")}
+        if agent_id is None:
+            row["agent_id"] = aid
+            row["agent_name"] = names.get(aid, aid)
         if event["type"] == "chat":
             content = str(data.get("content") or "")
             role = data.get("role")
             operator = role == "user" and content.startswith(OPERATOR_PREFIX)
-            out.append(
-                {
-                    "seq": seq,
-                    "kind": "operator" if operator or role == "user" else str(role),
-                    "at": event.get("timestamp"),
-                    "text": _clip(_strip_operator(content), EVENT_TEXT_CHARS),
-                }
-            )
+            row["kind"] = "operator" if operator or role == "user" else str(role)
+            row["text"] = _clip(_strip_operator(content), EVENT_TEXT_CHARS)
         elif event["type"] == "tool":
-            out.append(
-                {
-                    "seq": seq,
-                    "kind": "tool",
-                    "at": event.get("timestamp"),
-                    "tool": data.get("tool_name"),
-                    "status": data.get("status"),
-                    "args": _clip(data.get("args") or {}, EVENT_TEXT_CHARS),
-                    "result": _clip(data.get("result"), EVENT_TEXT_CHARS)
-                    if data.get("result") is not None
-                    else None,
-                }
+            row["kind"] = "tool"
+            row["tool"] = data.get("tool_name")
+            row["status"] = data.get("status")
+            row["args"] = _clip(data.get("args") or {}, EVENT_TEXT_CHARS)
+            row["result"] = (
+                _clip(data.get("result"), EVENT_TEXT_CHARS)
+                if data.get("result") is not None
+                else None
             )
+        else:
+            continue
+        out.append(row)
+    return out
+
+
+def agent_events(run_dir: Path, agent_id: str, *, after: int = 0) -> dict[str, Any]:
+    """One agent's transcript: chat and tool events, newest last, bounded."""
+    state = build_run_state(run_dir)
+    out = _event_rows(state, agent_id, after)
     agent = next((a for a in state["agents"] if a["id"] == agent_id), None)
     return {
         "agent": agent,
         "events": out[-MAX_EVENTS_PER_AGENT:],
         "truncated": len(out) > MAX_EVENTS_PER_AGENT,
+    }
+
+
+def run_log(run_dir: Path, *, after: int = 0) -> dict[str, Any]:
+    """The whole run as one timeline: what every agent said and did, in order."""
+    state = build_run_state(run_dir)
+    out = _event_rows(state, None, after)
+    out.sort(key=lambda e: e["seq"])
+    return {
+        "agents": [
+            {"id": a["id"], "name": a.get("name") or a["id"], "status": a.get("status")}
+            for a in state["agents"]
+        ],
+        "events": out[-MAX_LOG_EVENTS:],
+        "truncated": len(out) > MAX_LOG_EVENTS,
     }
 
 

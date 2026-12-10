@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS targets (
     model          TEXT NOT NULL,
     notes          TEXT,
     bulk           INTEGER NOT NULL DEFAULT 0,
-    created_at     TEXT NOT NULL
+    created_at     TEXT NOT NULL,
+    llm_profile_id TEXT
 );
 CREATE INDEX IF NOT EXISTS targets_tenant ON targets(tenant_id);
 CREATE TABLE IF NOT EXISTS runs (
@@ -62,7 +63,8 @@ CREATE TABLE IF NOT EXISTS runs (
     findings    TEXT NOT NULL DEFAULT '[]',
     created_at  TEXT NOT NULL,
     started_at  TEXT,
-    ended_at    TEXT
+    ended_at    TEXT,
+    llm_profile TEXT
 );
 CREATE INDEX IF NOT EXISTS runs_target ON runs(target_id);
 """
@@ -165,6 +167,11 @@ class Store:
                 )
                 conn.execute("DROP TABLE runs_v2")
                 conn.execute("DROP TABLE projects")
+        # v3 -> v4: LLM profile per target, profile name recorded per run.
+        for table, column in (("targets", "llm_profile_id"), ("runs", "llm_profile")):
+            cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     # -- settings -------------------------------------------------------------
@@ -231,8 +238,8 @@ class Store:
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
-                " run_level, goal, model, notes, bulk, created_at)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " run_level, goal, model, notes, bulk, created_at, llm_profile_id)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -246,11 +253,34 @@ class Store:
                     data.get("notes"),
                     int(bool(data.get("bulk"))),
                     now(),
+                    data.get("llm_profile_id"),
                 ),
             )
         target = self.get_target(target_id)
         assert target is not None
         return target
+
+    def update_target(self, target_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE targets SET name = ?, scope = ?, exclude_list = ?, guard_template = ?,"
+                " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?"
+                " WHERE id = ?",
+                (
+                    data["name"],
+                    json.dumps(data["scope"]),
+                    json.dumps(data.get("exclude") or []),
+                    data["guard_template"],
+                    data["run_level"],
+                    data.get("goal"),
+                    data["model"],
+                    data.get("notes"),
+                    int(bool(data.get("bulk"))),
+                    data.get("llm_profile_id"),
+                    target_id,
+                ),
+            )
+        return self.get_target(target_id)
 
     def get_target(self, target_id: str) -> dict[str, Any] | None:
         row = self._one("SELECT * FROM targets WHERE id = ?", (target_id,))
@@ -278,13 +308,15 @@ class Store:
         data["findings"] = json.loads(data["findings"] or "[]")
         return data
 
-    def create_run(self, target_id: str, *, max_turns: int, model: str) -> dict[str, Any]:
+    def create_run(
+        self, target_id: str, *, max_turns: int, model: str, llm_profile: str | None = None
+    ) -> dict[str, Any]:
         run_id = new_id("run")
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO runs(id, target_id, status, max_turns, model, created_at)"
-                " VALUES(?, ?, 'queued', ?, ?, ?)",
-                (run_id, target_id, max_turns, model, now()),
+                "INSERT INTO runs(id, target_id, status, max_turns, model, created_at, llm_profile)"
+                " VALUES(?, ?, 'queued', ?, ?, ?, ?)",
+                (run_id, target_id, max_turns, model, now(), llm_profile),
             )
         run = self.get_run(run_id)
         assert run is not None

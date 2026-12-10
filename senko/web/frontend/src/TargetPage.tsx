@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Bug, History, Play, Square, Trash2, Workflow, X } from "lucide-react";
-import { api, ApiError, SEVERITIES, type Finding, type Flow, type Target } from "./api";
+import { Activity, ArrowLeft, Bug, History, Pencil, Play, ScrollText, Square, Trash2, Workflow, X } from "lucide-react";
+import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type Target } from "./api";
+import RunLogDrawer from "./RunLog";
+import { TargetFields, draftFrom, formFrom, type TargetForm } from "./TargetForm";
 import AgentFlow, { FlowLegend } from "./AgentFlow";
 import LivePanel from "./LivePanel";
 import { SeverityBadge, SeverityChips } from "./charts";
@@ -11,10 +13,12 @@ const ACTIVE = new Set(["queued", "running", "stopping"]);
 type Tab = "findings" | "flow" | "live" | "runs";
 
 export default function TargetPage({
+  meta,
   targetId,
   autoStart,
   onBack,
 }: {
+  meta: Meta | null;
   targetId: string;
   autoStart: boolean;
   onBack: (tenantId: string | null) => void;
@@ -31,6 +35,8 @@ export default function TargetPage({
   const [flow, setFlow] = useState<Flow | null>(null);
   const [liveAgent, setLiveAgent] = useState<string | null>(null);
   const [flowFinding, setFlowFinding] = useState<{ runId: string; finding: Finding } | null>(null);
+  const [logRun, setLogRun] = useState<Run | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -100,6 +106,9 @@ export default function TargetPage({
           </p>
         </div>
         <div className="flex gap-2">
+          <Button kind="ghost" onClick={() => setEditing(true)} disabled={busy}>
+            <Pencil className="h-4 w-4" /> Edit
+          </Button>
           <Button
             kind="danger"
             disabled={running || busy}
@@ -265,15 +274,24 @@ export default function TargetPage({
             {target.runs?.map((r) => (
               <div
                 key={r.id}
-                className={cx("rounded-lg border bg-panel px-4 py-3", findings?.run_id === r.id ? "border-bolt/50" : "border-line")}
+                onClick={() => setLogRun(r)}
+                title="Open the run log"
+                className={cx(
+                  "cursor-pointer rounded-lg border bg-panel px-4 py-3 hover:border-bolt/60",
+                  findings?.run_id === r.id ? "border-bolt/50" : "border-line"
+                )}
               >
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3" onClick={(e) => (e.target as HTMLElement).closest("button") && e.stopPropagation()}>
                   <StatusPill status={r.status} />
                   <span className="font-mono text-xs text-slate-400">{r.run_name ?? r.id}</span>
                   <span className="text-xs text-slate-500">
-                    {r.max_turns} turns · {r.model} · {r.finding_count ?? 0} findings
+                    {r.max_turns} turns · {r.model}
+                    {r.llm_profile ? ` (${r.llm_profile})` : ""} · {r.finding_count ?? 0} findings
                   </span>
                   <span className="ml-auto text-xs text-slate-500">{new Date(r.created_at).toLocaleString()}</span>
+                  <Button kind="ghost" onClick={() => setLogRun(r)}>
+                    <ScrollText className="h-3.5 w-3.5" /> Log
+                  </Button>
                   {findings?.run_id !== r.id && (r.finding_count ?? 0) > 0 && (
                     <Button kind="ghost" onClick={() => setRunId(r.id)}>
                       View findings
@@ -304,6 +322,18 @@ export default function TargetPage({
         </div>
       )}
 
+      {logRun && <RunLogDrawer run={logRun} onClose={() => setLogRun(null)} />}
+      {editing && (
+        <EditTargetDrawer
+          meta={meta}
+          target={target}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            load();
+          }}
+        />
+      )}
       {open && findings?.run_id && <FindingDrawer runId={findings.run_id} finding={open} onClose={() => setOpen(null)} />}
       {flowFinding && (
         <FindingDrawer runId={flowFinding.runId} finding={flowFinding.finding} onClose={() => setFlowFinding(null)} />
@@ -420,6 +450,83 @@ function FindingDrawer({ runId, finding, onClose }: { runId: string; finding: Fi
               </section>
             );
           })}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function EditTargetDrawer({
+  meta,
+  target,
+  onClose,
+  onSaved,
+}: {
+  meta: Meta | null;
+  target: Target;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState<TargetForm>(() => formFrom(target));
+  const [profiles, setProfiles] = useState<LlmProfiles | null>(null);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (patch: Partial<TargetForm>) => setForm((f) => ({ ...f, ...patch }));
+
+  useEffect(() => {
+    api
+      .profiles()
+      .then((p) => {
+        setProfiles(p);
+        // A deleted profile falls back to the default.
+        setForm((f) => (f.profileId && !p.profiles.some((x) => x.id === f.profileId) ? { ...f, profileId: "" } : f));
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    setProblems([]);
+    try {
+      await api.updateTarget(target.id, draftFrom(form));
+      onSaved();
+    } catch (e) {
+      if (e instanceof ApiError) {
+        setProblems(e.problems);
+        setError(e.message);
+      } else setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+      <aside className="h-full w-full max-w-3xl overflow-y-auto border-l border-line bg-ink p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-5 flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-xl font-semibold text-white">Edit target</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              {target.active ? "A run is in progress: it keeps its old settings. Changes apply from the next run." : "Changes apply from the next run."}
+            </p>
+          </div>
+          <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <TargetFields form={form} set={set} meta={meta} profiles={profiles} problems={problems} />
+        <div className="mt-5 space-y-3">
+          <ErrorBox message={error} />
+          <div className="flex gap-2">
+            <Button onClick={save} disabled={busy}>
+              <Pencil className="h-4 w-4" /> {busy ? "Saving…" : "Save changes"}
+            </Button>
+            <Button kind="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+          </div>
         </div>
       </aside>
     </div>

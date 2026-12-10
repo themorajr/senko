@@ -51,6 +51,12 @@ def public_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def new_profile(profile_id: str, name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A saved LLM profile: one gateway + key + model list, under a display name."""
+    base = {k: data[k] for k in DEFAULT_SETTINGS if k in data}
+    return {**DEFAULT_SETTINGS, **base, "id": profile_id, "name": name}
+
+
 def _models_url(gateway_url: str) -> str:
     base = gateway_url.rstrip("/")
     return f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
