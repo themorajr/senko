@@ -8,7 +8,7 @@ from typing import Any
 
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
-ACTIVE = ("queued", "running", "stopping")
+ACTIVE = ("queued", "running", "stopping", "pausing", "paused")
 _RANK = {s: i for i, s in enumerate(SEVERITIES)}
 
 

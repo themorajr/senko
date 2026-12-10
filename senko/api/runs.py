@@ -140,12 +140,16 @@ def build_run_spec(
     source_path: Path | None = None,
     workdir: Path | None = None,
     worker: bool = False,
+    resume: str | None = None,
 ) -> RunSpec:
     """The engine command for one run. ``source_path`` makes it a whitebox run.
 
     ``worker``: one Blackboard task of a blackboard-mode run (``senko/api/mission.py``),
     started in ``workdir`` (``<data>/runs/<run>/workers/<task>``); ``run["id"]`` is
     then the task id.
+
+    ``resume``: the engine run name of a paused run to continue (STEP 7C-1). Strix
+    restores its agents, targets and instruction from the run dir, so no ``--target``.
     """
     workdir = workdir or data_dir / "runs" / run["id"]
     guard = {
@@ -158,13 +162,15 @@ def build_run_spec(
         # guard's package-registry allow list) is reachable.
         guard.update(template="strict", scope=["localhost"])
     argv = [sys.executable, "-c", "from strix.interface.main import main; main()", "-n"]
-    for item in engine_targets(target["scope"]):
-        argv += ["--target", item]
-    if source_path is not None:
-        argv += ["--target", str(source_path)]
+    if resume:
+        argv += ["--resume", resume]
+    else:
+        for item in engine_targets(target["scope"]):
+            argv += ["--target", item]
+        if source_path is not None:
+            argv += ["--target", str(source_path)]
+        argv += ["--instruction-file", str(workdir / "instruction.md")]
     argv += [
-        "--instruction-file",
-        str(workdir / "instruction.md"),
         "--max-turns",
         str(run["max_turns"]),
         "--scan-mode",
