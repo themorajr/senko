@@ -13,7 +13,7 @@ export interface Meta {
   database?: "postgres" | "sqlite";
 }
 
-export type RunMode = "strix" | "blackboard";
+export type RunMode = "mission" | "strix" | "blackboard";
 
 export interface NotifySettings {
   enabled: boolean;
@@ -84,6 +84,8 @@ export interface TargetDraft {
   whitebox?: boolean;
   source_dir?: string;
   source_read_only?: boolean;
+  /** Mission runs: workers the Planner may run at once (1-8, default 3). */
+  max_workers?: number;
   /** Sent on save. Secrets: omit (undefined) to keep the stored value. */
   auth?: AuthIn | null;
   auth_clear?: AuthSecret[];
@@ -285,6 +287,8 @@ export interface LiveAgent {
   current_tool: string | null;
   last_message: string | null;
   finding_count: number;
+  /** Mission runs: "main", "planner" or "worker". */
+  role?: string;
   first_at: string | null;
   last_at: string | null;
 }
@@ -310,7 +314,7 @@ export interface Flow {
   agents: LiveAgent[];
   counts?: Partial<Record<FlowNodeType, number>>;
   steering?: Steering[];
-  mode?: "blackboard";
+  mode?: RunMode;
 }
 
 export interface AgentEvent {

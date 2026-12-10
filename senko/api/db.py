@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -245,6 +245,8 @@ _ADDED_COLUMNS = (
     # v9 (STEP 7B): the mission's turn budget (Main can extend it), planner bookkeeping.
     ("runs", "board_turns", "INTEGER NOT NULL DEFAULT 0"),
     ("bb_handoffs", "planned", "INTEGER NOT NULL DEFAULT 0"),
+    # v10 (STEP 7B-2): workers the Planner may run at once in a mission (1-8).
+    ("targets", "max_workers", "INTEGER NOT NULL DEFAULT 3"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -269,6 +271,7 @@ def _pg(ddl: str) -> str:
 
 
 _TARGET_JSON = ("scope", "exclude_list")
+DEFAULT_MAX_WORKERS = 3
 FINDING_FIELDS = ("id", "title", "severity", "cvss", "target", "endpoint", "method", "timestamp")
 
 
@@ -297,6 +300,14 @@ def _whitebox_values(data: dict[str, Any]) -> tuple[int, str, int]:
         str(data.get("source_dir") or ""),
         int(bool(data.get("source_read_only", True))),
     )
+
+
+def _workers(data: dict[str, Any]) -> int:
+    """Workers at once in a mission run (STEP 7B-2), 1-8, default 3."""
+    try:
+        return max(1, min(int(data.get("max_workers") or DEFAULT_MAX_WORKERS), 8))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_WORKERS
 
 
 class Store:
@@ -511,8 +522,8 @@ class Store:
             self.db.execute(
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
                 " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd,"
-                " whitebox, source_dir, source_read_only)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " whitebox, source_dir, source_read_only, max_workers)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -529,6 +540,7 @@ class Store:
                     data.get("llm_profile_id"),
                     float(data.get("budget_usd") or 0),
                     *_whitebox_values(data),
+                    _workers(data),
                 ),
             )
         target = self.get_target(target_id)
@@ -540,8 +552,8 @@ class Store:
             self.db.execute(
                 "UPDATE targets SET name = ?, scope = ?, exclude_list = ?, guard_template = ?,"
                 " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
-                " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?"
-                " WHERE id = ?",
+                " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?,"
+                " max_workers = ? WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),
@@ -555,6 +567,7 @@ class Store:
                     data.get("llm_profile_id"),
                     float(data.get("budget_usd") or 0),
                     *_whitebox_values(data),
+                    _workers(data),
                     target_id,
                 ),
             )
