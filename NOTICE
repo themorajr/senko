@@ -1,0 +1,32 @@
+Senko
+Copyright 2026 Kaolat
+
+Modified by Kaolat.
+
+This product is a modified version of Strix ("Open-source AI Hackers for
+your apps"), https://github.com/usestrix/strix
+Copyright 2025 OmniSecure Inc.
+Licensed under the Apache License, Version 2.0.
+
+Kaolat's modifications are also licensed under the Apache License,
+Version 2.0. The full license text is in the LICENSE file.
+
+-------------------------------------------------------------------------
+Redistribution requirements
+-------------------------------------------------------------------------
+
+Anyone who redistributes or builds on this software, in source or binary
+form, modified or not, must, as required by Section 4 of the Apache
+License, Version 2.0:
+
+  1. Include a copy of the LICENSE file (Apache License, Version 2.0),
+     which carries both the original Strix copyright notice
+     (Copyright 2025 OmniSecure Inc.) and the Kaolat copyright notice
+     (Copyright 2026 Kaolat).
+  2. Include this NOTICE file, keeping both the Strix attribution and the
+     Kaolat attribution ("Modified by Kaolat").
+  3. Mark any files they change with a prominent notice that they changed
+     them.
+
+You may add your own attribution notices alongside this text, but you may
+not remove the notices above.

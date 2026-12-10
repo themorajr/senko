@@ -46,6 +46,10 @@ _background_thread: threading.Thread | None = None
 
 
 def _is_disabled() -> bool:
+    # Senko: upstream Strix release checks do not apply to Senko builds, so the
+    # check is off unless explicitly re-enabled with SENKO_UPDATE_CHECK=1.
+    if not os.environ.get("SENKO_UPDATE_CHECK"):
+        return True
     return bool(os.environ.get("STRIX_NO_UPDATE_CHECK")) or any(
         os.environ.get(key)
         for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI")

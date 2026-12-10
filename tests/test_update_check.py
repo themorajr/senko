@@ -16,6 +16,8 @@ def _isolated_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(update_check, "_CACHE_PATH", tmp_path / "update-check.json")
     monkeypatch.setattr(update_check, "_background_thread", None)
     monkeypatch.delenv("STRIX_NO_UPDATE_CHECK", raising=False)
+    # Senko keeps the upstream check off unless explicitly opted in.
+    monkeypatch.setenv("SENKO_UPDATE_CHECK", "1")
     for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
         monkeypatch.delenv(key, raising=False)
 
@@ -223,3 +225,8 @@ def test_self_update_uses_linux_arm64_release(monkeypatch: pytest.MonkeyPatch) -
 
     assert update_check.self_update(Console(file=io.StringIO()), version="1.1.0") is True
     assert requested_update == [("1.1.0", "linux-arm64")]
+
+
+def test_update_check_is_off_by_default_in_senko(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SENKO_UPDATE_CHECK", raising=False)
+    assert update_check._is_disabled() is True
