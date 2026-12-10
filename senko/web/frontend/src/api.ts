@@ -18,7 +18,11 @@ export interface LlmSettings {
   api_key_hint: string;
 }
 
-export interface ProjectDraft {
+export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+export type SeverityCounts = Record<Severity, number>;
+
+export interface TargetDraft {
   name: string;
   scope: string[];
   exclude: string[];
@@ -27,26 +31,85 @@ export interface ProjectDraft {
   goal: string | null;
   model: string;
   notes: string | null;
+  bulk: boolean;
+}
+
+export interface Finding {
+  id: string;
+  title: string;
+  severity: Severity;
+  cvss: number | null;
+  target: string | null;
+  endpoint: string | null;
+  method: string | null;
+  timestamp: string | null;
+  run_id?: string;
+  target_id?: string;
+  target_name?: string;
 }
 
 export interface Run {
   id: string;
-  project_id: string;
+  target_id: string;
   status: string;
   max_turns: number;
   model: string;
   run_name: string | null;
   exit_code: number | null;
   error: string | null;
+  finding_count?: number;
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
 }
 
-export interface Project extends ProjectDraft {
+export interface RunBrief {
   id: string;
+  status: string;
   created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  finding_count: number;
+  target_id?: string;
+  target_name?: string;
+}
+
+export interface Tenant {
+  id: string;
+  name: string;
+  contact: string | null;
+  notes: string | null;
+  created_at: string;
+  target_count: number;
+  run_count: number;
+  active_runs: number;
+  severity: SeverityCounts;
+  finding_count: number;
+  last_activity: string | null;
+}
+
+export interface Target extends TargetDraft {
+  id: string;
+  tenant_id: string;
+  created_at: string;
+  run_count: number;
+  active: boolean;
+  last_run: RunBrief | null;
+  severity: SeverityCounts;
+  finding_count: number;
+  tenant_name?: string;
   runs?: Run[];
+}
+
+export interface Dashboard {
+  tenant: Tenant;
+  severity: SeverityCounts;
+  targets_by_risk: { id: string; name: string; severity: SeverityCounts }[];
+  never_scanned: number;
+  run_status: Record<string, number>;
+  timeline: ({ date: string; runs: number } & SeverityCounts)[];
+  recent_findings: Finding[];
+  recent_runs: RunBrief[];
 }
 
 export class ApiError extends Error {
@@ -92,12 +155,26 @@ export const api = {
   fetchModels: (body: { gateway_url?: string; api_key?: string; provider?: string }) =>
     call<LlmSettings>("POST", "/api/settings/llm/fetch-models", body),
   parseInstruction: (text: string) =>
-    call<{ project: ProjectDraft; problems: Problem[] }>("POST", "/api/instructions/parse", { text }),
-  projects: () => call<Project[]>("GET", "/api/projects"),
-  project: (id: string) => call<Project>("GET", `/api/projects/${id}`),
-  createProject: (body: ProjectDraft) => call<Project>("POST", "/api/projects", body),
-  deleteProject: (id: string) => call<void>("DELETE", `/api/projects/${id}`),
-  startRun: (projectId: string) => call<Run>("POST", `/api/projects/${projectId}/runs`),
+    call<{ target: TargetDraft; problems: Problem[] }>("POST", "/api/instructions/parse", { text }),
+  tenants: () => call<Tenant[]>("GET", "/api/tenants"),
+  tenant: (id: string) => call<Tenant>("GET", `/api/tenants/${id}`),
+  createTenant: (body: { name: string; contact?: string | null; notes?: string | null }) =>
+    call<Tenant>("POST", "/api/tenants", body),
+  deleteTenant: (id: string) => call<void>("DELETE", `/api/tenants/${id}`),
+  dashboard: (id: string, days = 30) => call<Dashboard>("GET", `/api/tenants/${id}/dashboard?days=${days}`),
+  targets: (tenantId: string) => call<Target[]>("GET", `/api/tenants/${tenantId}/targets`),
+  createTarget: (tenantId: string, body: TargetDraft) =>
+    call<Target>("POST", `/api/tenants/${tenantId}/targets`, body),
+  target: (id: string) => call<Target>("GET", `/api/targets/${id}`),
+  deleteTarget: (id: string) => call<void>("DELETE", `/api/targets/${id}`),
+  targetFindings: (id: string, runId?: string) =>
+    call<{ run_id: string | null; run_status?: string; findings: Finding[] }>(
+      "GET",
+      `/api/targets/${id}/findings${runId ? `?run_id=${runId}` : ""}`
+    ),
+  finding: (runId: string, findingId: string) =>
+    call<Record<string, unknown>>("GET", `/api/runs/${runId}/findings/${encodeURIComponent(findingId)}`),
+  startRun: (targetId: string) => call<Run>("POST", `/api/targets/${targetId}/runs`),
   stopRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/stop`),
   runSummary: (runId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/data/summary`),

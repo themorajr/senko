@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
-import { FileText, Rocket, Wand2 } from "lucide-react";
-import { api, ApiError, type LlmSettings, type Meta, type Problem, type ProjectDraft } from "./api";
+import { ArrowLeft, FileText, Rocket, TriangleAlert, Wand2 } from "lucide-react";
+import { api, ApiError, type LlmSettings, type Meta, type Problem, type TargetDraft } from "./api";
 import { Button, Card, ErrorBox, Field, inputClass, toLines } from "./ui";
 
 const EXAMPLE = `Pentest the customer portal before release.
 
-Scope:
-- https://portal.example.com
-- api.example.com
+Target: https://portal.example.com
 
 Exclude:
 - https://portal.example.com/billing
@@ -18,15 +16,21 @@ Run level: high
 Goal:
 Model:`;
 
-export default function NewProjectPage({
+export default function NewTargetPage({
   meta,
+  tenantId,
+  onBack,
   onCreated,
   onOpenSettings,
 }: {
   meta: Meta | null;
-  onCreated: (projectId: string, startNow: boolean) => void;
+  tenantId: string;
+  onBack: () => void;
+  onCreated: (targetId: string, startNow: boolean) => void;
   onOpenSettings: () => void;
 }) {
+  const [tenantName, setTenantName] = useState("");
+  const [bulk, setBulk] = useState(false);
   const [llm, setLlm] = useState<LlmSettings | null>(null);
   const [mode, setMode] = useState<"form" | "text">("form");
   const [text, setText] = useState(EXAMPLE);
@@ -43,6 +47,10 @@ export default function NewProjectPage({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    api.tenant(tenantId).then((t) => setTenantName(t.name)).catch(() => undefined);
+  }, [tenantId]);
+
+  useEffect(() => {
     api
       .getLlm()
       .then((s) => {
@@ -55,7 +63,8 @@ export default function NewProjectPage({
   const levelInfo = meta?.run_levels.find((l) => l.id === level);
   const guardInfo = meta?.guard_templates.find((g) => g.id === guard);
 
-  const fill = (draft: ProjectDraft) => {
+  const fill = (draft: TargetDraft) => {
+    setBulk(draft.scope.length > 1);
     setScope(draft.scope.join("\n"));
     setExclude(draft.exclude.join("\n"));
     setGuard(draft.guard_template);
@@ -63,7 +72,6 @@ export default function NewProjectPage({
     setGoal(draft.goal ?? "");
     if (draft.model) setModel(draft.model);
     setNotes(draft.notes ?? "");
-    if (!name && draft.scope[0]) setName(draft.scope[0].replace(/^https?:\/\//, ""));
   };
 
   const parse = async () => {
@@ -71,7 +79,7 @@ export default function NewProjectPage({
     setError(null);
     try {
       const res = await api.parseInstruction(text);
-      fill(res.project);
+      fill(res.target);
       setProblems(res.problems);
       setMode("form");
     } catch (e) {
@@ -86,9 +94,10 @@ export default function NewProjectPage({
     setError(null);
     setProblems([]);
     try {
-      const project = await api.createProject({
-        name: name.trim() || "Untitled project",
-        scope: toLines(scope),
+      const target = await api.createTarget(tenantId, {
+        name: name.trim(),
+        bulk,
+        scope: bulk ? toLines(scope) : [scope.trim()].filter(Boolean),
         exclude: toLines(exclude),
         guard_template: guard,
         run_level: level,
@@ -96,7 +105,7 @@ export default function NewProjectPage({
         model,
         notes: notes.trim() || null,
       });
-      onCreated(project.id, startNow);
+      onCreated(target.id, startNow);
     } catch (e) {
       if (e instanceof ApiError) {
         setProblems(e.problems);
@@ -111,11 +120,14 @@ export default function NewProjectPage({
 
   return (
     <div className="space-y-6">
+      <button onClick={onBack} className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
+        <ArrowLeft className="h-4 w-4" /> {tenantName || "Tenant"}
+      </button>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-white">New project</h1>
+          <h1 className="text-2xl font-semibold text-white">Add target</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Define what Senko may test. The guard blocks anything outside Scope or inside Exclude.
+            One asset per target. The guard blocks anything outside the target or inside Exclude.
           </p>
         </div>
         <div className="flex rounded-lg border border-line p-0.5 text-sm">
@@ -148,7 +160,7 @@ export default function NewProjectPage({
         <Card className="space-y-4">
           <Field
             label="Instruction"
-            hint="Use the headings Scope, Exclude, Guard, Run level, Goal and Model. Senko splits and checks them."
+            hint="Use the headings Target, Exclude, Guard, Run level, Goal and Model. Senko splits and checks them."
           >
             <textarea
               className={inputClass + " min-h-[320px] font-mono"}
@@ -163,19 +175,52 @@ export default function NewProjectPage({
         </Card>
       ) : (
         <Card className="space-y-5">
-          <Field label="Project name" problems={problems} name="name">
-            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="Customer portal Q1" />
-          </Field>
-
           <div className="grid gap-5 md:grid-cols-2">
-            <Field label="Scope" hint="One per line: URL, domain, IP or CIDR range." problems={problems} name="scope">
-              <textarea
-                className={inputClass + " min-h-[120px] font-mono"}
-                value={scope}
-                onChange={(e) => setScope(e.target.value)}
-                placeholder={"https://app.example.com\napi.example.com\n10.0.0.0/24"}
-              />
-            </Field>
+            <div className="space-y-2">
+              <Field
+                label={bulk ? "Targets (bulk)" : "Target"}
+                hint={bulk ? "One per line: URL, domain, IP or CIDR range." : "A URL, domain or IP address."}
+                problems={problems}
+                name="scope"
+              >
+                {bulk ? (
+                  <textarea
+                    className={inputClass + " min-h-[120px] font-mono"}
+                    value={scope}
+                    onChange={(e) => setScope(e.target.value)}
+                    placeholder={"https://app.example.com\napi.example.com\n10.0.0.0/24"}
+                  />
+                ) : (
+                  <input
+                    className={inputClass + " font-mono"}
+                    value={scope.split("\n")[0]}
+                    onChange={(e) => setScope(e.target.value)}
+                    placeholder="https://app.example.com"
+                  />
+                )}
+              </Field>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-400">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-[#1fb6ff]"
+                  checked={bulk}
+                  onChange={(e) => {
+                    setBulk(e.target.checked);
+                    if (!e.target.checked) setScope(toLines(scope)[0] ?? "");
+                  }}
+                />
+                Bulk
+              </label>
+              {bulk && (
+                <div className="flex gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">
+                  <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Not recommended. All these assets share one run and one budget, so each gets less attention and the
+                    findings are harder to track. Prefer one target per asset.
+                  </span>
+                </div>
+              )}
+            </div>
             <Field label="Exclude" hint="Never touched. A URL with a path excludes that path." problems={problems} name="exclude">
               <textarea
                 className={inputClass + " min-h-[120px] font-mono"}
@@ -185,6 +230,10 @@ export default function NewProjectPage({
               />
             </Field>
           </div>
+
+          <Field label="Display name" hint="Optional. Defaults to the target itself." problems={problems} name="name">
+            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="Customer portal" />
+          </Field>
 
           <div className="grid gap-5 md:grid-cols-2">
             <Field label="Guard template" hint={guardInfo?.description} problems={problems} name="guard_template">
@@ -238,10 +287,10 @@ export default function NewProjectPage({
 
           <div className="flex flex-wrap gap-2">
             <Button kind="ghost" onClick={() => submit(false)} disabled={busy}>
-              <FileText className="h-4 w-4" /> Create project
+              <FileText className="h-4 w-4" /> Add target
             </Button>
             <Button onClick={() => submit(true)} disabled={busy || noModels}>
-              <Rocket className="h-4 w-4" /> Create and start run
+              <Rocket className="h-4 w-4" /> Add and start run
             </Button>
           </div>
         </Card>

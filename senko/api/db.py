@@ -1,4 +1,10 @@
-"""SQLite storage for Senko (settings, projects, runs)."""
+"""SQLite storage for Senko: settings, tenants, targets and runs.
+
+A tenant is one client (e.g. "Kaolat Inc"). A tenant owns targets; a target is
+what gets tested (normally one asset, optionally a bulk list) and keeps its
+scope, exclusions, guard template, run level and model. Each run belongs to a
+target and caches a compact copy of its findings for the dashboards.
+"""
 
 from __future__ import annotations
 
@@ -14,14 +20,23 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+SCHEMA_VERSION = 3
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS projects (
+CREATE TABLE IF NOT EXISTS tenants (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    contact     TEXT,
+    notes       TEXT,
+    created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS targets (
     id             TEXT PRIMARY KEY,
-    tenant_id      TEXT,
+    tenant_id      TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     name           TEXT NOT NULL,
     scope          TEXT NOT NULL,
     exclude_list   TEXT NOT NULL,
@@ -30,11 +45,13 @@ CREATE TABLE IF NOT EXISTS projects (
     goal           TEXT,
     model          TEXT NOT NULL,
     notes          TEXT,
+    bulk           INTEGER NOT NULL DEFAULT 0,
     created_at     TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS targets_tenant ON targets(tenant_id);
 CREATE TABLE IF NOT EXISTS runs (
     id          TEXT PRIMARY KEY,
-    project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    target_id   TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
     status      TEXT NOT NULL,
     max_turns   INTEGER NOT NULL,
     model       TEXT NOT NULL,
@@ -42,14 +59,16 @@ CREATE TABLE IF NOT EXISTS runs (
     handle      TEXT,
     exit_code   INTEGER,
     error       TEXT,
+    findings    TEXT NOT NULL DEFAULT '[]',
     created_at  TEXT NOT NULL,
     started_at  TEXT,
     ended_at    TEXT
 );
-CREATE INDEX IF NOT EXISTS runs_project ON runs(project_id);
+CREATE INDEX IF NOT EXISTS runs_target ON runs(target_id);
 """
 
-_PROJECT_JSON = ("scope", "exclude_list")
+_TARGET_JSON = ("scope", "exclude_list")
+FINDING_FIELDS = ("id", "title", "severity", "cvss", "target", "endpoint", "method", "timestamp")
 
 
 def now() -> str:
@@ -60,19 +79,83 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
+def compact_findings(vulns: list[Any]) -> list[dict[str, Any]]:
+    """The small per-finding record cached on a run for lists and charts."""
+    out = []
+    for vuln in vulns:
+        if isinstance(vuln, dict):
+            item = {k: vuln.get(k) for k in FINDING_FIELDS}
+            item["severity"] = str(item["severity"] or "info").lower().strip()
+            out.append(item)
+    return out
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._migrate()
         self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.executescript(_SCHEMA)
 
     def close(self) -> None:
         self._conn.close()
 
-    # -- settings ---------------------------------------------------------
+    # -- schema -------------------------------------------------------------
+
+    def _tables(self) -> set[str]:
+        rows = self._conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {r["name"] for r in rows}
+
+    def _migrate(self) -> None:
+        conn = self._conn
+        legacy = "projects" in self._tables()
+        if legacy:
+            # v0.2 databases: projects become targets of a "Default" tenant.
+            conn.execute("ALTER TABLE runs RENAME TO runs_v2")
+        conn.executescript(_SCHEMA)
+        if legacy:
+            with conn:
+                projects = conn.execute("SELECT * FROM projects").fetchall()
+                tenant_id = None
+                if projects:
+                    tenant_id = new_id("tnt")
+                    conn.execute(
+                        "INSERT INTO tenants(id, name, created_at) VALUES(?, 'Default', ?)",
+                        (tenant_id, now()),
+                    )
+                for p in projects:
+                    conn.execute(
+                        "INSERT INTO targets(id, tenant_id, name, scope, exclude_list,"
+                        " guard_template, run_level, goal, model, notes, bulk, created_at)"
+                        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            p["id"],
+                            tenant_id,
+                            p["name"],
+                            p["scope"],
+                            p["exclude_list"],
+                            p["guard_template"],
+                            p["run_level"],
+                            p["goal"],
+                            p["model"],
+                            p["notes"],
+                            int(len(json.loads(p["scope"])) > 1),
+                            p["created_at"],
+                        ),
+                    )
+                conn.execute(
+                    "INSERT INTO runs(id, target_id, status, max_turns, model, run_name, handle,"
+                    " exit_code, error, created_at, started_at, ended_at)"
+                    " SELECT id, project_id, status, max_turns, model, run_name, handle,"
+                    " exit_code, error, created_at, started_at, ended_at FROM runs_v2"
+                )
+                conn.execute("DROP TABLE runs_v2")
+                conn.execute("DROP TABLE projects")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    # -- settings -------------------------------------------------------------
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         row = self._conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -86,26 +169,61 @@ class Store:
                 (key, json.dumps(value)),
             )
 
-    # -- projects ---------------------------------------------------------
+    # -- tenants --------------------------------------------------------------
 
-    @staticmethod
-    def _project(row: sqlite3.Row) -> dict[str, Any]:
-        data = dict(row)
-        for key in _PROJECT_JSON:
-            data[key] = json.loads(data[key])
-        data["exclude"] = data.pop("exclude_list")
-        return data
-
-    def create_project(self, data: dict[str, Any]) -> dict[str, Any]:
-        project_id = new_id("prj")
+    def create_tenant(self, data: dict[str, Any]) -> dict[str, Any]:
+        tenant_id = new_id("tnt")
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO projects(id, tenant_id, name, scope, exclude_list, guard_template,"
-                " run_level, goal, model, notes, created_at)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO tenants(id, name, contact, notes, created_at) VALUES(?, ?, ?, ?, ?)",
+                (tenant_id, data["name"], data.get("contact"), data.get("notes"), now()),
+            )
+        tenant = self.get_tenant(tenant_id)
+        assert tenant is not None
+        return tenant
+
+    def update_tenant(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE tenants SET name = ?, contact = ?, notes = ? WHERE id = ?",
+                (data["name"], data.get("contact"), data.get("notes"), tenant_id),
+            )
+        return self.get_tenant(tenant_id)
+
+    def get_tenant(self, tenant_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM tenants WHERE id = ?", (tenant_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_tenants(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT * FROM tenants ORDER BY name COLLATE NOCASE").fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_tenant(self, tenant_id: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM tenants WHERE id = ?", (tenant_id,))
+        return cur.rowcount > 0
+
+    # -- targets --------------------------------------------------------------
+
+    @staticmethod
+    def _target(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        for key in _TARGET_JSON:
+            data[key] = json.loads(data[key])
+        data["exclude"] = data.pop("exclude_list")
+        data["bulk"] = bool(data["bulk"])
+        return data
+
+    def create_target(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        target_id = new_id("tgt")
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
+                " run_level, goal, model, notes, bulk, created_at)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    project_id,
-                    data.get("tenant_id"),
+                    target_id,
+                    tenant_id,
                     data["name"],
                     json.dumps(data["scope"]),
                     json.dumps(data.get("exclude") or []),
@@ -114,35 +232,47 @@ class Store:
                     data.get("goal"),
                     data["model"],
                     data.get("notes"),
+                    int(bool(data.get("bulk"))),
                     now(),
                 ),
             )
-        project = self.get_project(project_id)
-        assert project is not None
-        return project
+        target = self.get_target(target_id)
+        assert target is not None
+        return target
 
-    def get_project(self, project_id: str) -> dict[str, Any] | None:
-        row = self._conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
-        return self._project(row) if row else None
+    def get_target(self, target_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM targets WHERE id = ?", (target_id,)).fetchone()
+        return self._target(row) if row else None
 
-    def list_projects(self) -> list[dict[str, Any]]:
-        rows = self._conn.execute("SELECT * FROM projects ORDER BY created_at DESC").fetchall()
-        return [self._project(r) for r in rows]
+    def list_targets(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        if tenant_id is None:
+            rows = self._conn.execute("SELECT * FROM targets ORDER BY created_at DESC").fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM targets WHERE tenant_id = ? ORDER BY created_at DESC", (tenant_id,)
+            ).fetchall()
+        return [self._target(r) for r in rows]
 
-    def delete_project(self, project_id: str) -> bool:
+    def delete_target(self, target_id: str) -> bool:
         with self._lock, self._conn:
-            cur = self._conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+            cur = self._conn.execute("DELETE FROM targets WHERE id = ?", (target_id,))
         return cur.rowcount > 0
 
-    # -- runs -------------------------------------------------------------
+    # -- runs -----------------------------------------------------------------
 
-    def create_run(self, project_id: str, *, max_turns: int, model: str) -> dict[str, Any]:
+    @staticmethod
+    def _run(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        data["findings"] = json.loads(data["findings"] or "[]")
+        return data
+
+    def create_run(self, target_id: str, *, max_turns: int, model: str) -> dict[str, Any]:
         run_id = new_id("run")
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO runs(id, project_id, status, max_turns, model, created_at)"
+                "INSERT INTO runs(id, target_id, status, max_turns, model, created_at)"
                 " VALUES(?, ?, 'queued', ?, ?, ?)",
-                (run_id, project_id, max_turns, model, now()),
+                (run_id, target_id, max_turns, model, now()),
             )
         run = self.get_run(run_id)
         assert run is not None
@@ -151,19 +281,26 @@ class Store:
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
+        if "findings" in fields:
+            fields["findings"] = json.dumps(fields["findings"])
         cols = ", ".join(f"{k} = ?" for k in fields)
         with self._lock, self._conn:
             self._conn.execute(f"UPDATE runs SET {cols} WHERE id = ?", (*fields.values(), run_id))  # noqa: S608  # nosec B608
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
-        return dict(row) if row else None
+        return self._run(row) if row else None
 
-    def list_runs(self, project_id: str | None = None) -> list[dict[str, Any]]:
-        if project_id:
-            rows = self._conn.execute(
-                "SELECT * FROM runs WHERE project_id = ? ORDER BY created_at DESC", (project_id,)
-            ).fetchall()
-        else:
-            rows = self._conn.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
-        return [dict(r) for r in rows]
+    def list_runs(
+        self, *, target_id: str | None = None, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT runs.* FROM runs JOIN targets ON targets.id = runs.target_id"
+        args: tuple[str, ...] = ()
+        if target_id is not None:
+            sql += " WHERE runs.target_id = ?"
+            args = (target_id,)
+        elif tenant_id is not None:
+            sql += " WHERE targets.tenant_id = ?"
+            args = (tenant_id,)
+        rows = self._conn.execute(sql + " ORDER BY runs.created_at DESC", args).fetchall()
+        return [self._run(r) for r in rows]

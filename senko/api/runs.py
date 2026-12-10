@@ -1,9 +1,9 @@
-"""Turn a Senko project into a Strix engine run, and launch it.
+"""Turn a Senko target into a Strix engine run, and launch it.
 
 A run gets its own working directory. The engine writes its results under
 ``<workdir>/strix_runs/<run_name>/``, so every run is isolated on disk. The
 launcher is pluggable: ``LocalLauncher`` starts the engine as a subprocess on
-this machine; the Docker launcher (one container per run) comes in STEP 3.
+this machine; the Docker launcher (one container per run) comes in STEP 4.
 """
 
 from __future__ import annotations
@@ -35,29 +35,31 @@ class RunSpec:
     files: dict[str, str] = field(default_factory=dict)
 
 
-def _instruction_text(project: dict[str, Any]) -> str:
-    level = RUN_LEVELS[project["run_level"]]
-    lines = [
-        f"# Senko project: {project['name']}",
+def _instruction_text(target: dict[str, Any], tenant: dict[str, Any] | None = None) -> str:
+    level = RUN_LEVELS[target["run_level"]]
+    lines = [f"# Senko target: {target['name']}"]
+    if tenant:
+        lines += ["", f"Client: {tenant['name']}"]
+    lines += [
         "",
         "## Scope (authorized targets)",
-        *[f"- {item}" for item in project["scope"]],
+        *[f"- {item}" for item in target["scope"]],
     ]
-    if project.get("exclude"):
-        lines += ["", "## Exclude (never touch)", *[f"- {item}" for item in project["exclude"]]]
-    lines += ["", f"## Guard template: {project['guard_template']}"]
+    if target.get("exclude"):
+        lines += ["", "## Exclude (never touch)", *[f"- {item}" for item in target["exclude"]]]
+    lines += ["", f"## Guard template: {target['guard_template']}"]
     lines += ["", f"## Run level: {level['label']} ({level['max_turns']} turns per agent)"]
     if level["needs_goal"]:
         lines += [
             "",
             "## Goal",
-            str(project.get("goal") or "").strip(),
+            str(target.get("goal") or "").strip(),
             "",
             "Keep working until this goal is achieved. Do not call finish_scan before the",
             "goal is met unless every in-scope avenue is exhausted; then explain why.",
         ]
-    if project.get("notes"):
-        lines += ["", "## Notes from the operator", str(project["notes"]).strip()]
+    if target.get("notes"):
+        lines += ["", "## Notes from the operator", str(target["notes"]).strip()]
     return "\n".join(lines) + "\n"
 
 
@@ -67,20 +69,21 @@ def engine_targets(scope: list[str]) -> list[str]:
 
 
 def build_run_spec(
-    project: dict[str, Any],
+    target: dict[str, Any],
     run: dict[str, Any],
     llm: dict[str, Any],
     data_dir: Path,
+    tenant: dict[str, Any] | None = None,
 ) -> RunSpec:
     workdir = data_dir / "runs" / run["id"]
     guard = {
-        "template": project["guard_template"],
-        "scope": project["scope"],
-        "exclude": project.get("exclude") or [],
+        "template": target["guard_template"],
+        "scope": target["scope"],
+        "exclude": target.get("exclude") or [],
     }
     argv = [sys.executable, "-c", "from strix.interface.main import main; main()", "-n"]
-    for target in engine_targets(project["scope"]):
-        argv += ["--target", target]
+    for item in engine_targets(target["scope"]):
+        argv += ["--target", item]
     argv += [
         "--instruction-file",
         str(workdir / "instruction.md"),
@@ -107,7 +110,7 @@ def build_run_spec(
         argv=argv,
         env=env,
         files={
-            "instruction.md": _instruction_text(project),
+            "instruction.md": _instruction_text(target, tenant),
             "guard.json": json.dumps(guard, indent=2),
         },
     )

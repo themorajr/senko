@@ -18,12 +18,13 @@ proofs-of-concept, and writes a report you can browse live in the Senko web UI.
 
 Senko keeps the Strix engine underneath and adds:
 
-- A web UI (lightning blue on black) to create projects, watch runs live, and browse past runs
+- A web UI (lightning blue on black): tenants (clients), their targets, dashboards and findings
 - No email verification, no cloud upsell, and no telemetry to third parties
-- A Senko API and web app: projects with Scope / Exclude / Guard template / Run level / Model, and an LLM Settings page
+- A Senko API and web app: targets with Scope / Exclude / Guard template / Run level / Model, and an LLM Settings page
 - A scope guard that blocks agent actions against hosts outside Scope or inside Exclude
 - Docker Compose deployment, with one container per run (in progress)
-- Tenants, so each customer's targets and runs stay separate (in progress)
+- Tenants, so each client's targets, runs and findings stay separate, each with its own dashboard
+- Report export as HTML and Markdown (planned)
 
 ## Requirements
 
@@ -39,9 +40,14 @@ uv run senko serve            # http://127.0.0.1:8080  (use --host 0.0.0.0 to ex
 ```
 
 1. Open **LLM Settings**, enter your gateway URL and API key, press **Fetch models**, pick a default model and save.
-2. Open **Projects → New project**. Fill in the form, or paste an instruction with the headings
-   `Scope:`, `Exclude:`, `Guard:`, `Run level:`, `Goal:` and `Model:` and press *Check and fill the form*.
-3. Press **Create and start run**. Stop a run at any time from the project page.
+2. Open **Tenants → New tenant** and add your client (for example "Kaolat Inc").
+3. In the tenant, open **Targets → Add target**. Enter one target (URL, domain or IP), or paste an
+   instruction with the headings `Target:`, `Exclude:`, `Guard:`, `Run level:`, `Goal:` and `Model:`
+   and press *Check and fill the form*. Tick **Bulk** to put several assets in one target
+   (not recommended: they share one run and one budget).
+4. Press **Add and start run**. Stop a run at any time from the target page.
+5. The tenant **Dashboard** shows open findings by severity, the riskiest targets, findings per day and
+   recent runs. Click a target to see its findings in full (impact, PoC, remediation) and its run history.
 
 | Run level | Turns per agent (`--max-turns`) |
 |---|---|

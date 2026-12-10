@@ -2,13 +2,15 @@
 
 Endpoints (all JSON, under ``/api``):
 
-- ``GET/PUT  /settings/llm``             gateway URL, API key, provider, thinking level
+- ``GET/PUT  /settings/llm``              gateway URL, API key, provider, thinking level
 - ``POST     /settings/llm/fetch-models`` load the model list from the gateway
-- ``GET      /meta``                      guard templates, run levels, thinking levels
-- ``POST     /instructions/parse``        split free text into Scope/Exclude/... and validate
-- ``GET/POST /projects``, ``GET/DELETE /projects/{id}``
-- ``GET/POST /projects/{id}/runs``, ``GET /runs``, ``GET /runs/{id}``, ``POST /runs/{id}/stop``
-- ``GET      /runs/{id}/data/{kind}``     live run data (summary, transcript, findings, report)
+- ``GET      /meta``                       guard templates, run levels, thinking levels
+- ``POST     /instructions/parse``         split free text into Scope/Exclude/... and validate
+- ``GET/POST /tenants``, ``GET/PUT/DELETE /tenants/{id}``, ``GET /tenants/{id}/dashboard``
+- ``GET/POST /tenants/{id}/targets``, ``GET/DELETE /targets/{id}``, ``GET /targets/{id}/findings``
+- ``GET/POST /targets/{id}/runs``, ``GET /runs``, ``GET /runs/{id}``, ``POST /runs/{id}/stop``
+- ``GET      /runs/{id}/data/{kind}``      live run data (summary, transcript, findings, report)
+- ``GET      /runs/{id}/findings/{fid}``   one finding in full
 
 The browser app (SPA) is served from ``/`` when a built bundle is present.
 """
@@ -27,8 +29,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from senko.api.db import Store, now
-from senko.api.instruction import parse_instruction, validate_project
+from senko.api.db import Store, compact_findings, now
+from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
+from senko.api.instruction import parse_instruction, validate_target
 from senko.api.levels import RUN_LEVELS, max_turns_for
 from senko.api.llm import (
     DEFAULT_SETTINGS,
@@ -57,7 +60,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 LLM_KEY = "llm"
-_ACTIVE = ("queued", "running", "stopping")
+_ACTIVE = ACTIVE
 
 
 class LlmSettingsIn(BaseModel):
@@ -78,8 +81,14 @@ class InstructionIn(BaseModel):
     text: str
 
 
-class ProjectIn(BaseModel):
+class TenantIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+    contact: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class TargetIn(BaseModel):
+    name: str = Field(default="", max_length=120)
     scope: list[str]
     exclude: list[str] = []
     guard_template: str = "strict"
@@ -87,7 +96,7 @@ class ProjectIn(BaseModel):
     goal: str | None = None
     model: str = ""
     notes: str | None = None
-    tenant_id: str | None = None
+    bulk: bool = False
 
 
 def create_app(  # noqa: PLR0915 - one closure per route keeps state local
@@ -112,8 +121,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             workdir = data / "runs" / run["id"]
             updates: dict[str, Any] = {}
             run_dir = find_run_dir(workdir)
-            if run_dir is not None and run["run_name"] != run_dir.name:
-                updates["run_name"] = run_dir.name
+            if run_dir is not None:
+                if run["run_name"] != run_dir.name:
+                    updates["run_name"] = run_dir.name
+                findings = compact_findings(read_vulnerabilities(run_dir))
+                if findings != run["findings"]:
+                    updates["findings"] = findings
             code = runner.poll(run["handle"])
             if code is not None:
                 summary = read_run_summary(run_dir) if run_dir else {}
@@ -148,7 +161,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             stop_event.set()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.3.0", lifespan=lifespan)
     app.state.store = store
     app.state.sync_runs = sync_runs
 
@@ -203,7 +216,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         store.set_setting(LLM_KEY, merged)
         return public_settings(merged)
 
-    # -- instructions / projects ------------------------------------------
+    # -- instructions ---------------------------------------------------------
 
     @app.post("/api/instructions/parse")
     def parse(body: InstructionIn) -> dict[str, Any]:
@@ -213,58 +226,149 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "guard_template": parsed["guard_template"] or "strict",
             "run_level": parsed["run_level"] or "med",
             "model": parsed["model"] or llm_settings().get("default_model") or "",
+            "bulk": len(parsed["scope"]) > 1,
         }
-        return {"project": draft, "problems": validate_project(draft)}
+        return {"target": draft, "problems": validate_target(draft)}
 
-    @app.get("/api/projects")
-    def list_projects() -> list[dict[str, Any]]:
-        return store.list_projects()
+    # -- tenants ----------------------------------------------------------------
 
-    @app.post("/api/projects", status_code=201)
-    def create_project(body: ProjectIn) -> dict[str, Any]:
+    def _tenant_or_404(tenant_id: str) -> dict[str, Any]:
+        tenant = store.get_tenant(tenant_id)
+        if tenant is None:
+            raise HTTPException(status_code=404, detail="tenant not found")
+        return tenant
+
+    @app.get("/api/tenants")
+    def list_tenants() -> list[dict[str, Any]]:
+        return [
+            tenant_summary(t, store.list_targets(t["id"]), store.list_runs(tenant_id=t["id"]))
+            for t in store.list_tenants()
+        ]
+
+    @app.post("/api/tenants", status_code=201)
+    def create_tenant(body: TenantIn) -> dict[str, Any]:
+        data = body.model_dump()
+        data["name"] = data["name"].strip()
+        if not data["name"]:
+            raise HTTPException(
+                status_code=422, detail=[{"field": "name", "message": "Name the client."}]
+            )
+        return store.create_tenant(data)
+
+    @app.get("/api/tenants/{tenant_id}")
+    def get_tenant(tenant_id: str) -> dict[str, Any]:
+        tenant = _tenant_or_404(tenant_id)
+        return tenant_summary(
+            tenant, store.list_targets(tenant_id), store.list_runs(tenant_id=tenant_id)
+        )
+
+    @app.put("/api/tenants/{tenant_id}")
+    def update_tenant(tenant_id: str, body: TenantIn) -> dict[str, Any]:
+        _tenant_or_404(tenant_id)
+        return store.update_tenant(tenant_id, body.model_dump()) or {}
+
+    @app.delete("/api/tenants/{tenant_id}", status_code=204)
+    def delete_tenant(tenant_id: str) -> None:
+        _tenant_or_404(tenant_id)
+        if any(r["status"] in _ACTIVE for r in store.list_runs(tenant_id=tenant_id)):
+            raise HTTPException(status_code=409, detail="stop the tenant's runs first")
+        store.delete_tenant(tenant_id)
+
+    @app.get("/api/tenants/{tenant_id}/dashboard")
+    def dashboard(tenant_id: str, days: int = 30) -> dict[str, Any]:
+        tenant = _tenant_or_404(tenant_id)
+        return tenant_dashboard(
+            tenant,
+            store.list_targets(tenant_id),
+            store.list_runs(tenant_id=tenant_id),
+            days=max(7, min(days, 365)),
+        )
+
+    # -- targets ----------------------------------------------------------------
+
+    def _target_or_404(target_id: str) -> dict[str, Any]:
+        target = store.get_target(target_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="target not found")
+        return target
+
+    @app.get("/api/tenants/{tenant_id}/targets")
+    def list_targets(tenant_id: str) -> list[dict[str, Any]]:
+        _tenant_or_404(tenant_id)
+        runs = store.list_runs(tenant_id=tenant_id)
+        return [
+            target_summary(t, [r for r in runs if r["target_id"] == t["id"]])
+            for t in store.list_targets(tenant_id)
+        ]
+
+    @app.post("/api/tenants/{tenant_id}/targets", status_code=201)
+    def create_target(tenant_id: str, body: TargetIn) -> dict[str, Any]:
+        _tenant_or_404(tenant_id)
         data = body.model_dump()
         data["scope"] = [s.strip() for s in data["scope"] if s.strip()]
         data["exclude"] = [s.strip() for s in data["exclude"] if s.strip()]
         data["model"] = data["model"] or llm_settings().get("default_model") or ""
-        problems = validate_project(data)
+        data["name"] = data["name"].strip() or (data["scope"][0] if data["scope"] else "")
+        problems = validate_target(data)
+        if len(data["scope"]) > 1 and not data["bulk"]:
+            problems.append(
+                {"field": "scope", "message": "One target at a time. Tick Bulk to add several."}
+            )
         if data["scope"] and not engine_targets(data["scope"]):
             problems.append(
                 {"field": "scope", "message": "Add at least one URL, domain or IP (not only CIDR)."}
             )
         if problems:
             raise HTTPException(status_code=422, detail=problems)
-        return store.create_project(data)
+        return store.create_target(tenant_id, data)
 
-    @app.get("/api/projects/{project_id}")
-    def get_project(project_id: str) -> dict[str, Any]:
-        project = store.get_project(project_id)
-        if project is None:
-            raise HTTPException(status_code=404, detail="project not found")
-        return {**project, "runs": store.list_runs(project_id)}
+    @app.get("/api/targets/{target_id}")
+    def get_target(target_id: str) -> dict[str, Any]:
+        target = _target_or_404(target_id)
+        runs = store.list_runs(target_id=target_id)
+        tenant = store.get_tenant(target["tenant_id"]) or {}
+        return {
+            **target_summary(target, runs),
+            "tenant_name": tenant.get("name"),
+            "runs": [
+                {k: v for k, v in r.items() if k != "findings"}
+                | {"finding_count": len(r["findings"])}
+                for r in runs
+            ],
+        }
 
-    @app.delete("/api/projects/{project_id}", status_code=204)
-    def delete_project(project_id: str) -> None:
-        if any(r["status"] in _ACTIVE for r in store.list_runs(project_id)):
-            raise HTTPException(status_code=409, detail="stop the project's runs first")
-        if not store.delete_project(project_id):
-            raise HTTPException(status_code=404, detail="project not found")
+    @app.delete("/api/targets/{target_id}", status_code=204)
+    def delete_target(target_id: str) -> None:
+        _target_or_404(target_id)
+        if any(r["status"] in _ACTIVE for r in store.list_runs(target_id=target_id)):
+            raise HTTPException(status_code=409, detail="stop the target's runs first")
+        store.delete_target(target_id)
+
+    @app.get("/api/targets/{target_id}/findings")
+    def target_findings(target_id: str, run_id: str | None = None) -> dict[str, Any]:
+        _target_or_404(target_id)
+        runs = store.list_runs(target_id=target_id)
+        run = next((r for r in runs if r["id"] == run_id), None) if run_id else current_run(runs)
+        if run is None:
+            return {"run_id": None, "findings": []}
+        return {"run_id": run["id"], "run_status": run["status"], "findings": run["findings"]}
 
     # -- runs ---------------------------------------------------------------
 
-    @app.post("/api/projects/{project_id}/runs", status_code=201)
-    def start_run(project_id: str) -> dict[str, Any]:
-        project = store.get_project(project_id)
-        if project is None:
-            raise HTTPException(status_code=404, detail="project not found")
+    @app.post("/api/targets/{target_id}/runs", status_code=201)
+    def start_run(target_id: str) -> dict[str, Any]:
+        target = _target_or_404(target_id)
         llm = llm_settings()
-        if not project["model"]:
-            raise HTTPException(status_code=422, detail="the project has no model")
+        if not target["model"]:
+            raise HTTPException(status_code=422, detail="the target has no model")
         if not llm.get("gateway_url") and not llm.get("api_key"):
             raise HTTPException(status_code=422, detail="configure LLM Settings first")
+        if any(r["status"] in _ACTIVE for r in store.list_runs(target_id=target_id)):
+            raise HTTPException(status_code=409, detail="this target already has a run in progress")
         run = store.create_run(
-            project_id, max_turns=max_turns_for(project["run_level"]), model=project["model"]
+            target_id, max_turns=max_turns_for(target["run_level"]), model=target["model"]
         )
-        spec = build_run_spec(project, run, llm, data)
+        spec = build_run_spec(target, run, llm, data, store.get_tenant(target["tenant_id"]))
         try:
             handle = runner.start(spec)
         except Exception as exc:
@@ -273,9 +377,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         store.update_run(run["id"], handle=handle, status="running", started_at=now())
         return store.get_run(run["id"]) or run
 
-    @app.get("/api/projects/{project_id}/runs")
-    def project_runs(project_id: str) -> list[dict[str, Any]]:
-        return store.list_runs(project_id)
+    @app.get("/api/targets/{target_id}/runs")
+    def target_runs(target_id: str) -> list[dict[str, Any]]:
+        return store.list_runs(target_id=target_id)
 
     @app.get("/api/runs")
     def all_runs() -> list[dict[str, Any]]:
@@ -316,6 +420,16 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if kind == "report":
             return {"markdown": read_report_markdown(run_dir)}
         raise HTTPException(status_code=404, detail="unknown data kind")
+
+    @app.get("/api/runs/{run_id}/findings/{finding_id}")
+    def run_finding(run_id: str, finding_id: str) -> dict[str, Any]:
+        _run_or_404(run_id)
+        run_dir = find_run_dir(data / "runs" / run_id)
+        vulns = read_vulnerabilities(run_dir) if run_dir else []
+        for vuln in vulns:
+            if isinstance(vuln, dict) and str(vuln.get("id")) == finding_id:
+                return vuln
+        raise HTTPException(status_code=404, detail="finding not found")
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

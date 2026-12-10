@@ -1,4 +1,4 @@
-"""Parse and validate a free-text project instruction.
+"""Parse and validate a free-text target instruction.
 
 Users can type one block of text with section headings instead of filling every
 field. Recognized headings (case-insensitive, optional ``#`` or trailing ``:``):
@@ -106,8 +106,8 @@ def classify_target(value: str) -> str | None:
     return "domain" if _HOST_RE.match(text) else None
 
 
-def validate_project(data: dict[str, Any]) -> list[dict[str, str]]:
-    """Field-level problems with a project definition. Empty means valid."""
+def validate_target(data: dict[str, Any]) -> list[dict[str, str]]:
+    """Field-level problems with a target definition. Empty means valid."""
     problems: list[dict[str, str]] = []
     scope = data.get("scope") or []
     if not scope:

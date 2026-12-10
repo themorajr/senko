@@ -1,28 +1,42 @@
 import { useEffect, useState } from "react";
-import { FolderKanban, Settings, Zap } from "lucide-react";
+import { Building2, Settings, Zap } from "lucide-react";
 import { api, type Meta } from "./api";
 import LlmSettingsPage from "./LlmSettingsPage";
-import NewProjectPage from "./NewProjectPage";
-import { ProjectDetailPage, ProjectsPage } from "./ProjectsPage";
+import NewTargetPage from "./NewTargetPage";
+import TargetPage from "./TargetPage";
+import TenantPage, { type TenantTab } from "./TenantPage";
+import TenantsPage from "./TenantsPage";
 import { cx } from "./ui";
 
 type Route =
-  | { page: "projects" }
-  | { page: "new" }
-  | { page: "project"; id: string; autoStart?: boolean }
+  | { page: "tenants" }
+  | { page: "tenant"; id: string; tab: TenantTab }
+  | { page: "new-target"; tenantId: string }
+  | { page: "target"; id: string; autoStart?: boolean }
   | { page: "settings" };
 
 function parseHash(): Route {
-  const [page, id] = window.location.hash.replace(/^#\/?/, "").split("/");
-  if (page === "new") return { page: "new" };
+  const [page, id, sub] = window.location.hash.replace(/^#\/?/, "").split("/");
   if (page === "settings") return { page: "settings" };
-  if (page === "project" && id) return { page: "project", id };
-  return { page: "projects" };
+  if (page === "tenant" && id) {
+    if (sub === "new-target") return { page: "new-target", tenantId: id };
+    return { page: "tenant", id, tab: sub === "targets" ? "targets" : "dashboard" };
+  }
+  if (page === "target" && id) return { page: "target", id };
+  return { page: "tenants" };
 }
 
 function toHash(route: Route): string {
-  if (route.page === "project") return `#/project/${route.id}`;
-  return `#/${route.page}`;
+  switch (route.page) {
+    case "tenant":
+      return `#/tenant/${route.id}/${route.tab}`;
+    case "new-target":
+      return `#/tenant/${route.tenantId}/new-target`;
+    case "target":
+      return `#/target/${route.id}`;
+    default:
+      return `#/${route.page}`;
+  }
 }
 
 export default function App() {
@@ -40,10 +54,11 @@ export default function App() {
     setRoute(next);
     const hash = toHash(next);
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    window.scrollTo(0, 0);
   };
 
   const nav = [
-    { id: "projects", label: "Projects", icon: FolderKanban, active: route.page !== "settings" },
+    { id: "tenants", label: "Tenants", icon: Building2, active: route.page !== "settings" },
     { id: "settings", label: "LLM Settings", icon: Settings, active: route.page === "settings" },
   ] as const;
 
@@ -81,27 +96,38 @@ export default function App() {
           <Zap className="h-5 w-5 text-bolt" />
           <span className="font-semibold">Senko</span>
           <div className="ml-auto flex gap-3 text-sm">
-            <button onClick={() => go({ page: "projects" })}>Projects</button>
+            <button onClick={() => go({ page: "tenants" })}>Tenants</button>
             <button onClick={() => go({ page: "settings" })}>Settings</button>
           </div>
         </div>
-        <div className="mx-auto max-w-5xl px-4 py-8 sm:px-8">
-          {route.page === "projects" && (
-            <ProjectsPage onNew={() => go({ page: "new" })} onOpen={(id) => go({ page: "project", id })} />
-          )}
-          {route.page === "new" && (
-            <NewProjectPage
-              meta={meta}
-              onOpenSettings={() => go({ page: "settings" })}
-              onCreated={(id, startNow) => go({ page: "project", id, autoStart: startNow })}
+        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
+          {route.page === "tenants" && <TenantsPage onOpen={(id) => go({ page: "tenant", id, tab: "dashboard" })} />}
+          {route.page === "tenant" && (
+            <TenantPage
+              key={route.id}
+              tenantId={route.id}
+              tab={route.tab}
+              onTab={(tab) => go({ page: "tenant", id: route.id, tab })}
+              onBack={() => go({ page: "tenants" })}
+              onOpenTarget={(id) => go({ page: "target", id })}
+              onNewTarget={() => go({ page: "new-target", tenantId: route.id })}
             />
           )}
-          {route.page === "project" && (
-            <ProjectDetailPage
+          {route.page === "new-target" && (
+            <NewTargetPage
+              meta={meta}
+              tenantId={route.tenantId}
+              onBack={() => go({ page: "tenant", id: route.tenantId, tab: "targets" })}
+              onOpenSettings={() => go({ page: "settings" })}
+              onCreated={(id, startNow) => go({ page: "target", id, autoStart: startNow })}
+            />
+          )}
+          {route.page === "target" && (
+            <TargetPage
               key={route.id}
-              projectId={route.id}
+              targetId={route.id}
               autoStart={route.autoStart === true}
-              onDeleted={() => go({ page: "projects" })}
+              onBack={(tenantId) => go(tenantId ? { page: "tenant", id: tenantId, tab: "targets" } : { page: "tenants" })}
             />
           )}
           {route.page === "settings" && <LlmSettingsPage meta={meta} />}
