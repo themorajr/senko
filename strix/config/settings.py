@@ -221,7 +221,8 @@ class RuntimeSettings(BaseSettings):
 class TelemetrySettings(BaseSettings):
     model_config = _BASE_CONFIG
 
-    enabled: bool = Field(default=True, alias="STRIX_TELEMETRY")
+    # Senko: telemetry to the upstream Strix PostHog/Scarf endpoints is off by default.
+    enabled: bool = Field(default=False, alias="STRIX_TELEMETRY")
     run_record_timings: bool = Field(default=False, alias="STRIX_RUN_RECORD_TIMINGS")
 
 

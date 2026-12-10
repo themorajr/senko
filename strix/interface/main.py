@@ -63,7 +63,7 @@ _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
-  strix view [RUN]         View a completed or running scan
+  senko view [RUN]         View a completed or running scan
   strix completions SHELL  Generate zsh, bash, or fish tab completion
 """
 
@@ -229,7 +229,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     view_text.append("\n")
     view_text.append("View", style="dim")
     view_text.append("    ")
-    view_text.append(f"strix view {args.run_name}", style="#22c55e")
+    view_text.append(f"senko view {args.run_name}", style="#22c55e")
     panel_parts.extend(["\n", view_text])
 
     if not scan_completed:
@@ -237,7 +237,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
         resume_text.append("\n")
         resume_text.append("Resume", style="dim")
         resume_text.append("  ")
-        resume_text.append(f"strix --resume {args.run_name}", style="#22c55e")
+        resume_text.append(f"senko --resume {args.run_name}", style="#22c55e")
         panel_parts.extend(["\n", resume_text])
 
     panel_content = Text.assemble(*panel_parts)
@@ -255,16 +255,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     console.print("\n")
     console.print(panel)
     console.print()
-    console.print(
-        "[#60a5fa]strix.ai[/]  [dim]·[/]  "
-        "[#60a5fa]docs.strix.ai[/]  [dim]·[/]  "
-        "[#60a5fa]discord.gg/strix-ai[/]"
-    )
-    if not args.non_interactive:
-        console.print(
-            "[dim]Run a pentest in Strix Cloud[/]  [#60a5fa]app.strix.ai[/]  [dim]·[/]  "
-            "[dim]Enterprise[/]  [#60a5fa]strix.ai/demo[/]"
-        )
+    console.print("[dim]Senko · Modified by Kaolat · based on Strix (Apache-2.0)[/]")
     console.print()
     if not args.non_interactive:
         notify_update(console)
@@ -348,7 +339,7 @@ def _print_cli_error(message: str) -> None:
     )
 
 
-HEADLESS_HINT = "If Strix runs without a terminal (CI, nohup, pipes), pass -n to run headless."
+HEADLESS_HINT = "If Senko runs without a terminal (CI, nohup, pipes), pass -n to run headless."
 
 
 def _fall_back_to_headless(args: argparse.Namespace) -> None:
