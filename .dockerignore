@@ -14,3 +14,4 @@ tests
 .github
 *.log
 .env
+sources

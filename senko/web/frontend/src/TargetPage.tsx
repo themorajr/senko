@@ -115,6 +115,7 @@ export default function TargetPage({
                 {target.auth.otp_mode === "totp" ? " + TOTP" : target.auth.otp_mode === "operator" ? " + OTP from you" : ""}
               </span>
             )}
+            {target.whitebox && ` · Whitebox: ${target.source_dir}${target.source_read_only === false ? "" : " (read-only)"}`}
             {(() => {
               const live = target.runs?.find((r) => ACTIVE.has(r.status));
               return live ? ` · Spent ${formatUsd(live.cost_usd ?? 0)}${live.budget_usd ? ` of ${formatUsd(live.budget_usd)}` : ""}` : "";
@@ -192,6 +193,7 @@ export default function TargetPage({
                 {target.scope.map((s) => (
                   <li key={s}>{s}</li>
                 ))}
+                {!target.scope.length && <li className="text-slate-400">Source code only: {target.source_dir}</li>}
               </ul>
             </Card>
             <Card>
@@ -561,7 +563,7 @@ function EditTargetDrawer({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <TargetFields form={form} set={set} meta={meta} profiles={profiles} problems={problems} />
+        <TargetFields form={form} set={set} meta={meta} profiles={profiles} problems={problems} tenantId={target.tenant_id} />
         <div className="mt-5 space-y-3">
           <ErrorBox message={error} />
           <div className="flex gap-2">

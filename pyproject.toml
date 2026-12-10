@@ -55,6 +55,8 @@ dependencies = [
   "pyyaml>=6.0",
   "fastapi>=0.115",
   "uvicorn>=0.30",
+  # Upload parsing for the whitebox source upload (kept current for security fixes).
+  "python-multipart>=0.0.34",
 ]
 
 [project.scripts]

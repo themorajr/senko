@@ -114,7 +114,7 @@ def validate_target(data: dict[str, Any]) -> list[dict[str, str]]:
     """Field-level problems with a target definition. Empty means valid."""
     problems: list[dict[str, str]] = []
     scope = data.get("scope") or []
-    if not scope:
+    if not scope and not data.get("whitebox"):  # whitebox without a URL = code-only scan
         problems.append({"field": "scope", "message": "Add at least one in-scope target."})
     problems.extend(
         {"field": field, "message": f"Not a URL, domain, IP or CIDR: {item}"}

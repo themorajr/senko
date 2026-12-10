@@ -28,6 +28,15 @@ Configuration (environment of the API process, all optional):
 ``SENKO_DOCKER_SOCKET``    socket path given to the worker (default ``/var/run/docker.sock``)
 ``SENKO_WORKER_MEM_LIMIT`` / ``SENKO_WORKER_CPUS``  optional caps on each worker
 ``STRIX_SANDBOX_*``        passed through to the engine (sandbox CPU/memory/log limits)
+``SENKO_SOURCES_HOST``     whitebox: the sources folder as the Docker host names it
+                           (default: read from the API container's own mount of
+                           ``SENKO_SOURCES_DIR``, so it is rarely needed)
+
+Whitebox runs: the source folder (``RunSpec.sources``, e.g. ``/sources/app`` inside
+the API container) is mounted read-only into the worker at the same path, and the
+engine gets ``STRIX_BIND_SOURCE_MAP=/sources/app=<host path>``: the engine bind
+mounts it into its tool sandbox, and the Docker daemon resolves bind sources on
+the host (``C:\\...`` on Docker Desktop shows up as ``/run/desktop/mnt/host/c/...``).
 """
 
 from __future__ import annotations
@@ -36,6 +45,7 @@ import contextlib
 import logging
 import os
 import re
+import socket
 import sys
 import threading
 from pathlib import Path, PurePosixPath
@@ -92,6 +102,30 @@ def reach_host(url: str) -> str:
     return urlunsplit(parts._replace(netloc=netloc))
 
 
+def join_host_path(base: str, rest: str) -> str:
+    """``base`` + ``rest`` (POSIX), keeping a Windows-style base's backslashes."""
+    rest = rest.strip("/")
+    if not rest:
+        return base
+    if "\\" in base and "/" not in base:
+        return base.rstrip("\\") + "\\" + rest.replace("/", "\\")
+    return base.rstrip("/") + "/" + rest
+
+
+def host_path_from_mounts(path: str, mounts: list[dict[str, Any]]) -> str | None:
+    """Where ``path`` (inside this container) lives on the Docker host, from its mounts."""
+    best: tuple[int, str] | None = None
+    for mount in mounts:
+        dest = str(mount.get("Destination") or "").rstrip("/") or "/"
+        source = str(mount.get("Source") or "")
+        if not source or mount.get("Type") not in ("bind", "volume", None):
+            continue
+        inside = path == dest or path.startswith(dest.rstrip("/") + "/")
+        if inside and (best is None or len(dest) > best[0]):
+            best = (len(dest), join_host_path(source, path[len(dest) :]))
+    return best[1] if best else None
+
+
 def worker_argv(argv: list[str]) -> list[str]:
     """The engine command as the worker runs it (its own ``python``, not the API's)."""
     if argv and argv[0] == sys.executable:
@@ -125,6 +159,8 @@ class DockerLauncher:
         self.docker_socket = docker_socket or env.get("SENKO_DOCKER_SOCKET") or DEFAULT_SOCKET
         self.mem_limit = env.get("SENKO_WORKER_MEM_LIMIT", "").strip() or None
         self.cpus = env.get("SENKO_WORKER_CPUS", "").strip() or None
+        self.sources_host = env.get("SENKO_SOURCES_HOST", "").strip() or None
+        self.sources_dir = env.get("SENKO_SOURCES_DIR", "").strip() or None
         self.passthrough = {
             k: v for k, v in env.items() if k.startswith(_PASSTHROUGH_PREFIXES) and v.strip()
         }
@@ -171,6 +207,48 @@ class DockerLauncher:
         for box in leftovers:
             with contextlib.suppress(Exception):
                 box.remove(force=True)
+
+    def _own_mounts(self) -> list[dict[str, Any]] | None:
+        """This (API) container's mounts, or None when the API is not in a container."""
+        if not Path("/.dockerenv").exists():
+            return None
+        try:
+            me = self.client.containers.get(socket.gethostname())
+        except Exception:  # noqa: BLE001 - not found / no permission: caller explains
+            logger.warning("could not inspect the API container", exc_info=True)
+            return []
+        mounts: list[dict[str, Any]] = me.attrs.get("Mounts") or []
+        return mounts
+
+    def host_source(self, path: str) -> str:
+        """The Docker host's name for a source folder the API sees at ``path``."""
+        if self.sources_host and self.sources_dir:
+            root = PurePosixPath(self.sources_dir)
+            with contextlib.suppress(ValueError):
+                rest = PurePosixPath(path).relative_to(root).as_posix()
+                return join_host_path(self.sources_host, "" if rest == "." else rest)
+        mounts = self._own_mounts()
+        if mounts is None:  # API runs on the host itself: paths are host paths
+            return path
+        found = host_path_from_mounts(path, mounts)
+        if found is None:
+            msg = (
+                f"Whitebox: cannot tell where {path} is on the Docker host. Mount the "
+                "sources folder into the api service (docker-compose.yml does this with "
+                "SENKO_SOURCES) or set SENKO_SOURCES_HOST."
+            )
+            raise RuntimeError(msg)
+        return found
+
+    def source_mounts(self, spec: RunSpec) -> tuple[dict[str, Any], str]:
+        """Worker volumes for the run's source folders and the engine's bind map."""
+        volumes: dict[str, Any] = {}
+        pairs: list[str] = []
+        for path in spec.sources:
+            host = self.host_source(path)
+            volumes[host] = {"bind": path, "mode": "ro"}
+            pairs.append(f"{path}={host}")
+        return volumes, ";".join(pairs)
 
     # -- Launcher protocol -------------------------------------------------
 
@@ -220,6 +298,10 @@ class DockerLauncher:
         if self.cpus:
             with contextlib.suppress(ValueError):
                 kwargs["nano_cpus"] = int(float(self.cpus) * 1_000_000_000)
+        if spec.sources:
+            volumes, path_map = self.source_mounts(spec)
+            kwargs["volumes"].update(volumes)
+            kwargs["environment"]["STRIX_BIND_SOURCE_MAP"] = path_map
         return kwargs
 
     def start(self, spec: RunSpec) -> str:

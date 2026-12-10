@@ -148,7 +148,7 @@ export default function NewTargetPage({
         </Card>
       ) : (
         <Card className="space-y-5">
-          <TargetFields form={form} set={set} meta={meta} profiles={profiles} problems={problems} />
+          <TargetFields form={form} set={set} meta={meta} profiles={profiles} problems={problems} tenantId={tenantId} />
 
           <ErrorBox message={error} />
 

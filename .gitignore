@@ -99,3 +99,6 @@ schema.graphql
 /references/
 /strix_runs_main/
 senko-data/
+
+# Senko whitebox source folders (docker-compose mounts ./sources by default)
+/sources/

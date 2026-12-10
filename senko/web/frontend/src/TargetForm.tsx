@@ -1,6 +1,8 @@
-import { KeyRound, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { Code2, FolderOpen, KeyRound, TriangleAlert } from "lucide-react";
 import type { AuthPublic, AuthSecret, LlmProfiles, LlmSettings, Meta, OtpMode, Problem, TargetDraft } from "./api";
-import { Combobox, Field, cx, inputClass, toLines } from "./ui";
+import { SourcePicker } from "./SourcePicker";
+import { Button, Combobox, Field, cx, inputClass, toLines } from "./ui";
 
 export interface TargetForm {
   name: string;
@@ -14,6 +16,9 @@ export interface TargetForm {
   notes: string;
   profileId: string; // "" = the default profile
   budget: string; // USD, "" or 0 = unlimited
+  whitebox: boolean;
+  sourceDir: string; // relative to the server's sources folder
+  sourceReadOnly: boolean;
   auth: AuthForm;
 }
 
@@ -77,6 +82,9 @@ export const emptyForm: TargetForm = {
   profileId: "",
   budget: "",
   auth: emptyAuth,
+  whitebox: false,
+  sourceDir: "",
+  sourceReadOnly: true,
 };
 
 /** "" / 0 / invalid -> 0 (unlimited). */
@@ -105,6 +113,9 @@ export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth
     profileId: draft.llm_profile_id ?? "",
     budget: draft.budget_usd ? String(draft.budget_usd) : "",
     auth: authFormFrom(auth),
+    whitebox: !!draft.whitebox,
+    sourceDir: draft.source_dir ?? "",
+    sourceReadOnly: draft.source_read_only ?? true,
   };
 }
 
@@ -150,6 +161,9 @@ export function draftFrom(f: TargetForm): TargetDraft {
     llm_profile_id: f.profileId || null,
     budget_usd: parseBudget(f.budget),
     ...authPayload(f.auth),
+    whitebox: f.whitebox,
+    source_dir: f.sourceDir.trim(),
+    source_read_only: f.sourceReadOnly,
   };
 }
 
@@ -163,7 +177,9 @@ export function TargetFields({
   meta,
   profiles,
   problems,
+  tenantId,
 }: {
+  tenantId?: string;
   form: TargetForm;
   set: (patch: Partial<TargetForm>) => void;
   meta: Meta | null;
@@ -177,11 +193,19 @@ export function TargetFields({
 
   return (
     <div className="space-y-5">
+      <WhiteboxFields form={form} set={set} meta={meta} problems={problems} tenantId={tenantId} />
+
       <div className="grid gap-5 md:grid-cols-2">
         <div className="space-y-2">
           <Field
             label={form.bulk ? "Targets (bulk)" : "Target"}
-            hint={form.bulk ? "One per line: URL, domain, IP or CIDR range." : "A URL, domain or IP address."}
+            hint={
+              form.whitebox && !form.scope.trim()
+                ? "Optional with Whitebox. Leave empty to scan the source code only (no live testing)."
+                : form.bulk
+                  ? "One per line: URL, domain, IP or CIDR range."
+                  : "A URL, domain or IP address."
+            }
             problems={problems}
             name="scope"
           >
@@ -232,7 +256,12 @@ export function TargetFields({
         </Field>
       </div>
 
-      <Field label="Display name" hint="Optional. Defaults to the target itself." problems={problems} name="name">
+      <Field
+        label="Display name"
+        hint={form.whitebox && !form.scope.trim() ? "Optional. Defaults to the folder name." : "Optional. Defaults to the target itself."}
+        problems={problems}
+        name="name"
+      >
         <input className={inputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Customer portal" />
       </Field>
 
@@ -519,6 +548,93 @@ export function AuthFields({
             Use a dedicated test account.
           </p>
         </div>
+      )}
+    </div>
+  );
+}
+
+function WhiteboxFields({
+  form,
+  set,
+  meta,
+  problems,
+  tenantId,
+}: {
+  tenantId?: string;
+  form: TargetForm;
+  set: (patch: Partial<TargetForm>) => void;
+  meta: Meta | null;
+  problems: Problem[];
+}) {
+  const [browsing, setBrowsing] = useState(false);
+  const root = meta?.sources?.label;
+  return (
+    <div className="rounded-lg border border-line bg-black/20 p-4">
+      <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-[#1fb6ff]"
+          checked={form.whitebox}
+          onChange={(e) => set({ whitebox: e.target.checked })}
+        />
+        <Code2 className="h-4 w-4 text-bolt" />
+        Whitebox [Source-Code Scanning]
+        <span className="text-xs text-slate-500">scan the source code, with or without a live URL</span>
+      </label>
+      {form.whitebox && (
+        <div className="mt-4 space-y-3">
+          <Field
+            label="Source-code folder"
+            hint={
+              root
+                ? `A folder inside ${root}, or upload one with Browse. With a Target URL the agents also confirm issues against it; without one they scan the code only.`
+                : undefined
+            }
+            problems={problems}
+            name="source_dir"
+          >
+            <div className="flex gap-2">
+              <input
+                className={inputClass + " font-mono"}
+                value={form.sourceDir}
+                onChange={(e) => set({ sourceDir: e.target.value })}
+                placeholder="my-app"
+              />
+              <Button kind="ghost" onClick={() => setBrowsing(true)}>
+                <FolderOpen className="h-4 w-4" /> Browse
+              </Button>
+            </div>
+          </Field>
+          {meta?.sources && !meta.sources.exists && (
+            <div className="flex gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                The sources folder {meta.sources.label} is not there. With Docker, set SENKO_SOURCES in .env to the
+                folder that holds your code and run docker compose up -d again.
+              </span>
+            </div>
+          )}
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-400">
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5 accent-[#1fb6ff]"
+              checked={form.sourceReadOnly}
+              onChange={(e) => set({ sourceReadOnly: e.target.checked })}
+            />
+            Read-only (recommended): agents can read the code but not change it
+          </label>
+        </div>
+      )}
+      {browsing && (
+        <SourcePicker
+          initial={form.sourceDir}
+          tenantId={tenantId}
+          onClose={() => setBrowsing(false)}
+          onPick={(sourceDir) => {
+            set({ sourceDir });
+            setBrowsing(false);
+          }}
+        />
       )}
     </div>
   );

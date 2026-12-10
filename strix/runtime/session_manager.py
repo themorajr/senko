@@ -91,7 +91,41 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
         bind_mounts.append({"source": str(resolved), "target": target, "read_only": read_only})
         if src.get("protect_metadata") and not read_only:
             bind_mounts.extend(_metadata_mounts(resolved, target))
+    path_map = _bind_source_map()
+    if path_map:
+        for mount in bind_mounts:
+            mount["source"] = map_bind_source(mount["source"], path_map)
     return bind_mounts
+
+
+def _bind_source_map() -> list[tuple[str, str]]:
+    """Senko: ``STRIX_BIND_SOURCE_MAP`` = ``<path here>=<path on the Docker host>[;...]``.
+
+    When the engine itself runs in a container (Senko's per-run worker), a
+    folder it sees at ``/sources/app`` lives somewhere else on the Docker host,
+    and a bind mount source is resolved by the Docker daemon on the host. Each
+    entry rewrites that prefix so the sandbox gets the host's folder.
+    """
+    raw = os.environ.get("STRIX_BIND_SOURCE_MAP", "")
+    pairs: list[tuple[str, str]] = []
+    for item in raw.split(";"):
+        local, sep, host = item.partition("=")
+        if sep and local.strip() and host.strip():
+            pairs.append((local.strip().rstrip("/") or "/", host.strip()))
+    # Longest prefix first, so a nested folder wins over its parent.
+    return sorted(pairs, key=lambda p: len(p[0]), reverse=True)
+
+
+def map_bind_source(source: str, path_map: list[tuple[str, str]]) -> str:
+    for local, host in path_map:
+        if source == local or source.startswith(local.rstrip("/") + "/"):
+            rest = source[len(local) :].lstrip("/")
+            if not rest:
+                return host
+            # A Windows-style host path (C:\...) keeps its own separator.
+            sep = "\\" if "\\" in host and "/" not in host else "/"
+            return host.rstrip("/\\") + sep + rest.replace("/", sep)
+    return source
 
 
 def build_manifest_entries(local_sources: list[dict[str, Any]]) -> dict[str | Path, BaseEntry]:

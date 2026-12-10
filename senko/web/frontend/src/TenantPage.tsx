@@ -260,10 +260,11 @@ function TargetsTab({ tenantId, onOpenTarget }: { tenantId: string; onOpenTarget
                 <span className="truncate font-medium text-white">{t.name}</span>
                 {t.bulk && <span className="rounded border border-amber-500/30 px-1.5 text-[10px] uppercase text-amber-300">bulk</span>}
               </div>
-              <p className="mt-0.5 truncate font-mono text-xs text-slate-500">{t.scope.join(" · ")}</p>
+              <p className="mt-0.5 truncate font-mono text-xs text-slate-500">{t.scope.length ? t.scope.join(" · ") : `source: ${t.source_dir}`}</p>
             </div>
             <span className="hidden text-xs text-slate-400 md:block">
               {t.run_level} · {t.guard_template}
+              {t.whitebox && " · whitebox"}
             </span>
             <span className="hidden md:block">
               {t.active ? (

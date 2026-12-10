@@ -6,6 +6,24 @@ export interface Meta {
   thinking_levels: string[];
   providers: string[];
   otp_modes?: string[];
+  sources?: { root: string; label: string; exists: boolean };
+}
+
+export interface SourceDir {
+  name: string;
+  path: string;
+  hidden: boolean;
+  git: boolean;
+  project: boolean;
+}
+
+export interface SourceListing {
+  root: string;
+  path: string;
+  parent: string | null;
+  dirs: SourceDir[];
+  truncated: boolean;
+  error: string | null;
 }
 
 export interface LlmSettings {
@@ -39,6 +57,9 @@ export interface TargetDraft {
   bulk: boolean;
   llm_profile_id?: string | null;
   budget_usd?: number;
+  whitebox?: boolean;
+  source_dir?: string;
+  source_read_only?: boolean;
   /** Sent on save. Secrets: omit (undefined) to keep the stored value. */
   auth?: AuthIn | null;
   auth_clear?: AuthSecret[];
@@ -343,6 +364,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   meta: () => call<Meta>("GET", "/api/meta"),
+  sources: (path: string) => call<SourceListing>("GET", `/api/sources?path=${encodeURIComponent(path)}`),
+  sourceDownloadUrl: (path: string) => `/api/sources/download?path=${encodeURIComponent(path)}`,
   getLlm: () => call<LlmSettings>("GET", "/api/settings/llm"),
   saveLlm: (body: Partial<LlmSettings> & { api_key?: string }) =>
     call<LlmSettings>("PUT", "/api/settings/llm", body),
@@ -402,3 +425,31 @@ export const api = {
   runSummary: (runId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/data/summary`),
 };
+
+export interface SourceUpload {
+  path: string;
+  files: number;
+}
+
+/** Upload a ZIP or a folder's files (multipart, with progress 0..1). */
+export function uploadSource(form: FormData, onProgress: (fraction: number) => void): Promise<SourceUpload> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/sources/upload");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      let body: { detail?: unknown } & Partial<SourceUpload> = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        /* not JSON */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as SourceUpload);
+      else reject(new ApiError(typeof body.detail === "string" ? body.detail : `Upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new ApiError("Upload failed: the connection dropped."));
+    xhr.send(form);
+  });
+}
