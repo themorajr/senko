@@ -20,6 +20,8 @@ Endpoints (all JSON, under ``/api``):
 - ``GET      /targets/{id}/live``          the run a target page should show live
 - ``GET/POST /skills``, ``GET/DELETE /skills/{category}/{name}``, ``PUT .../enabled``
   engine skills (global: custom and switched-off skills apply to every run)
+- ``GET/PUT  /notifications``, ``POST /notifications/test``  Discord webhook alerts
+  (the webhook URL is write-only)
 
 The browser app (SPA) is served from ``/`` when a built bundle is present.
 """
@@ -65,6 +67,14 @@ from senko.api.llm import (
     new_profile,
     public_settings,
     routing_slugs,
+)
+from senko.api.notify import (
+    MIN_SEVERITIES,
+    Notifier,
+    NotifyError,
+    SettingError,
+    clean_mention,
+    clean_public_url,
 )
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
 from senko.api.skills import (
@@ -204,6 +214,25 @@ class SkillToggleIn(BaseModel):
     enabled: bool
 
 
+class NotificationsIn(BaseModel):
+    """Discord settings. ``webhook_url``: ``None``/empty keeps the stored URL."""
+
+    enabled: bool = True
+    webhook_url: str | None = Field(default=None, max_length=500)
+    webhook_clear: bool = False
+    min_severity: Literal["critical", "high"] = "critical"
+    on_run_finished: bool = True
+    on_run_failed: bool = True
+    mention: str = Field(default="", max_length=40)
+    public_url: str = Field(default="", max_length=300)
+
+
+class NotifyTestIn(BaseModel):
+    webhook_url: str | None = Field(default=None, max_length=500)
+    mention: str | None = Field(default=None, max_length=40)
+    public_url: str | None = Field(default=None, max_length=300)
+
+
 class RunStartIn(BaseModel):
     budget_usd: float | None = Field(default=None, ge=0, le=100_000, allow_inf_nan=False)
 
@@ -237,6 +266,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
     flows = FlowCache()
+    notifier = Notifier(store, data)
 
     profiles_lock = threading.RLock()
 
@@ -345,6 +375,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             elif run["status"] == "queued":
                 updates["status"] = "running"
             store.update_run(run["id"], **updates)
+            notifier.run_changed(run, updates)
 
     def poll_loop() -> None:
         while not stop_event.wait(poll_seconds):
@@ -361,11 +392,13 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             yield
         finally:
             stop_event.set()
+            notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.6.4", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.6.5", lifespan=lifespan)
     app.state.store = store
     app.state.sync_runs = sync_runs
+    app.state.notifier = notifier
 
     # -- meta / settings ---------------------------------------------------
 
@@ -377,6 +410,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "thinking_levels": list(THINKING_LEVELS),
             "providers": list(PROVIDERS),
             "otp_modes": list(OTP_MODES),
+            "notify_min_severities": list(MIN_SEVERITIES),
             "sources": {
                 "root": str(src_root),
                 # How the operator knows the folder (the host path behind /sources).
@@ -458,6 +492,43 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.post("/api/settings/llm/fetch-models")
     def fetch(body: FetchModelsIn) -> dict[str, Any]:
         return public_settings(fetch_into(llm_settings(), body))
+
+    # -- notifications (Discord) ----------------------------------------------
+
+    @app.get("/api/notifications")
+    def get_notifications() -> dict[str, Any]:
+        return notifier.public()
+
+    @app.put("/api/notifications")
+    def put_notifications(body: NotificationsIn) -> dict[str, Any]:
+        try:
+            update = {
+                "enabled": body.enabled,
+                "min_severity": body.min_severity,
+                "on_run_finished": body.on_run_finished,
+                "on_run_failed": body.on_run_failed,
+                "mention": clean_mention(body.mention),
+                "public_url": clean_public_url(body.public_url),
+            }
+            notifier.save(update, webhook_url=body.webhook_url, clear=body.webhook_clear)
+        except NotifyError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return notifier.public()
+
+    @app.post("/api/notifications/test")
+    def test_notification(body: NotifyTestIn) -> dict[str, Any]:
+        """Post a test message (to an unsaved URL when given, else the stored one)."""
+        try:
+            overrides: dict[str, Any] = {}
+            if body.mention is not None:
+                overrides["mention"] = clean_mention(body.mention)
+            if body.public_url is not None:
+                overrides["public_url"] = clean_public_url(body.public_url)
+            notifier.test(body.webhook_url or None, overrides)
+        except NotifyError as exc:
+            status = 422 if isinstance(exc, SettingError) else 502
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        return {"ok": True, **notifier.public()}
 
     @app.get("/api/llm/profiles")
     def list_profiles() -> dict[str, Any]:
@@ -815,7 +886,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         try:
             handle = runner.start(spec)
         except Exception as exc:
-            store.update_run(run["id"], status="failed", error=str(exc), ended_at=now())
+            failed = {"status": "failed", "error": str(exc), "ended_at": now()}
+            store.update_run(run["id"], **failed)
+            notifier.run_changed(run, failed)
             raise HTTPException(status_code=500, detail="the run could not start") from exc
         store.update_run(run["id"], handle=handle, status="running", started_at=now())
         return store.get_run(run["id"]) or run

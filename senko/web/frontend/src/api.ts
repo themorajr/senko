@@ -7,7 +7,26 @@ export interface Meta {
   providers: string[];
   otp_modes?: string[];
   sources?: { root: string; label: string; exists: boolean };
+  notify_min_severities?: string[];
 }
+
+export interface NotifySettings {
+  enabled: boolean;
+  min_severity: "critical" | "high";
+  on_run_finished: boolean;
+  on_run_failed: boolean;
+  mention: string;
+  public_url: string;
+  public_url_env: string;
+  webhook_set: boolean;
+  webhook_hint: string;
+  status: { last_ok_at?: string | null; last_error?: string; last_error_at?: string | null };
+}
+
+export type NotifySettingsIn = Omit<NotifySettings, "public_url_env" | "webhook_set" | "webhook_hint" | "status"> & {
+  webhook_url?: string;
+  webhook_clear?: boolean;
+};
 
 export interface SourceDir {
   name: string;
@@ -395,6 +414,10 @@ export const api = {
   meta: () => call<Meta>("GET", "/api/meta"),
   sources: (path: string) => call<SourceListing>("GET", `/api/sources?path=${encodeURIComponent(path)}`),
   sourceDownloadUrl: (path: string) => `/api/sources/download?path=${encodeURIComponent(path)}`,
+  notifications: () => call<NotifySettings>("GET", "/api/notifications"),
+  saveNotifications: (body: NotifySettingsIn) => call<NotifySettings>("PUT", "/api/notifications", body),
+  testNotification: (body: { webhook_url?: string; mention?: string; public_url?: string }) =>
+    call<NotifySettings & { ok: boolean }>("POST", "/api/notifications/test", body),
   getLlm: () => call<LlmSettings>("GET", "/api/settings/llm"),
   saveLlm: (body: Partial<LlmSettings> & { api_key?: string }) =>
     call<LlmSettings>("PUT", "/api/settings/llm", body),

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, BookOpen, Eye, Lock, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type Problem, type Skill, type SkillList } from "./api";
-import { Button, Card, Combobox, ErrorBox, Field, cx, inputClass } from "./ui";
+import { Button, Card, Combobox, ErrorBox, Field, Toggle, cx, inputClass } from "./ui";
 
 type Filter = "all" | "enabled" | "disabled" | "custom";
 
@@ -38,29 +38,6 @@ function GlobalWarning({ running }: { running: number }) {
         </p>
       </div>
     </div>
-  );
-}
-
-function Toggle({ on, disabled, onChange }: { on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      disabled={disabled}
-      onClick={() => onChange(!on)}
-      className={cx(
-        "relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        on ? "border-bolt bg-bolt/70" : "border-line bg-ink"
-      )}
-    >
-      <span
-        className={cx(
-          "absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white transition-all",
-          on ? "left-[18px]" : "left-0.5"
-        )}
-      />
-    </button>
   );
 }
 
