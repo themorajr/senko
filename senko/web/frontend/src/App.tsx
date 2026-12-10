@@ -124,6 +124,7 @@ export default function App() {
           )}
           {route.page === "target" && (
             <TargetPage
+              meta={meta}
               key={route.id}
               targetId={route.id}
               autoStart={route.autoStart === true}

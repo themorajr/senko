@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ChevronsUpDown } from "lucide-react";
 import type { Problem } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -111,4 +112,104 @@ export function toLines(value: string): string[] {
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/** Type to filter, click (or Enter) to pick. Free text is kept on blur when allowCustom. */
+export function Combobox({
+  value,
+  options,
+  onChange,
+  placeholder,
+  disabled,
+  allowCustom = true,
+}: {
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  allowCustom?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const q = (query ?? "").toLowerCase().trim();
+  const shown = useMemo(() => {
+    const words = q.split(/\s+/).filter(Boolean);
+    return options.filter((o) => words.every((w) => o.toLowerCase().includes(w))).slice(0, 300);
+  }, [options, q]);
+
+  const pick = (v: string) => {
+    onChange(v);
+    setQuery(null);
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative">
+      <input
+        className={inputClass + " pr-8 font-mono"}
+        value={query ?? value}
+        disabled={disabled}
+        placeholder={placeholder ?? (options.length ? `Type to search ${options.length} models` : "")}
+        onFocus={(e) => {
+          setOpen(true);
+          e.target.select();
+        }}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+          setActive(0);
+        }}
+        onBlur={() => {
+          if (query !== null && query.trim() && (allowCustom || options.includes(query.trim()))) onChange(query.trim());
+          setQuery(null);
+          setOpen(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setOpen(true);
+            setActive((a) => Math.min(a + 1, shown.length - 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((a) => Math.max(a - 1, 0));
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            if (open && shown[active]) pick(shown[active]);
+            else if (query?.trim() && allowCustom) pick(query.trim());
+          } else if (e.key === "Escape") {
+            setQuery(null);
+            setOpen(false);
+          }
+        }}
+      />
+      <ChevronsUpDown className="pointer-events-none absolute right-2.5 top-2.5 h-4 w-4 text-slate-500" />
+      {open && !disabled && (
+        <ul className="absolute z-40 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-line bg-ink py-1 shadow-xl">
+          {shown.map((o, i) => (
+            <li key={o}>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(o)}
+                onMouseEnter={() => setActive(i)}
+                className={cx(
+                  "block w-full truncate px-3 py-1.5 text-left font-mono text-xs",
+                  i === active ? "bg-bolt/15 text-bolt-bright" : o === value ? "text-white" : "text-slate-300"
+                )}
+              >
+                {o}
+              </button>
+            </li>
+          ))}
+          {!shown.length && (
+            <li className="px-3 py-1.5 text-xs text-slate-500">
+              {allowCustom && q ? "No match. Press Enter to use this model id." : "No models."}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
 }

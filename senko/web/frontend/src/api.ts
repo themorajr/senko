@@ -8,6 +8,8 @@ export interface Meta {
 }
 
 export interface LlmSettings {
+  id: string;
+  name: string;
   gateway_url: string;
   provider: string;
   thinking_level: string;
@@ -32,6 +34,7 @@ export interface TargetDraft {
   model: string;
   notes: string | null;
   bulk: boolean;
+  llm_profile_id?: string | null;
 }
 
 export interface Finding {
@@ -55,6 +58,7 @@ export interface Run {
   max_turns: number;
   model: string;
   run_name: string | null;
+  llm_profile?: string | null;
   exit_code: number | null;
   error: string | null;
   finding_count?: number;
@@ -194,6 +198,36 @@ export interface AgentEvent {
   result?: string | null;
 }
 
+export interface LogEvent extends AgentEvent {
+  agent_id: string;
+  agent_name: string;
+}
+
+export interface RunLog {
+  run_id: string;
+  run_status: string;
+  active: boolean;
+  error: string | null;
+  engine_log: string | null;
+  agents: { id: string; name: string; status: string }[];
+  events: LogEvent[];
+  truncated: boolean;
+}
+
+export interface LlmProfiles {
+  default_id: string;
+  profiles: LlmSettings[];
+}
+
+export type LlmProfileIn = {
+  name: string;
+  gateway_url: string;
+  provider: string;
+  thinking_level: string;
+  default_model: string;
+  api_key?: string;
+};
+
 export class ApiError extends Error {
   problems: Problem[];
   constructor(message: string, problems: Problem[] = []) {
@@ -236,6 +270,15 @@ export const api = {
     call<LlmSettings>("PUT", "/api/settings/llm", body),
   fetchModels: (body: { gateway_url?: string; api_key?: string; provider?: string }) =>
     call<LlmSettings>("POST", "/api/settings/llm/fetch-models", body),
+  profiles: () => call<LlmProfiles>("GET", "/api/llm/profiles"),
+  createProfile: (body: LlmProfileIn) => call<LlmSettings>("POST", "/api/llm/profiles", body),
+  saveProfile: (id: string, body: LlmProfileIn) => call<LlmSettings>("PUT", `/api/llm/profiles/${id}`, body),
+  deleteProfile: (id: string) => call<void>("DELETE", `/api/llm/profiles/${id}`),
+  defaultProfile: (id: string) => call<LlmProfiles>("POST", `/api/llm/profiles/${id}/default`),
+  fetchProfileModels: (id: string, body: { gateway_url?: string; api_key?: string; provider?: string }) =>
+    call<LlmSettings>("POST", `/api/llm/profiles/${id}/fetch-models`, body),
+  runLog: (runId: string, after = 0) => call<RunLog>("GET", `/api/runs/${runId}/log?after=${after}`),
+  updateTarget: (id: string, body: TargetDraft) => call<Target>("PUT", `/api/targets/${id}`, body),
   parseInstruction: (text: string) =>
     call<{ target: TargetDraft; problems: Problem[] }>("POST", "/api/instructions/parse", { text }),
   tenants: () => call<Tenant[]>("GET", "/api/tenants"),

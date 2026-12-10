@@ -35,8 +35,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from senko.api.db import Store, compact_findings, now
-from senko.api.flow import FlowCache, agent_events, read_steering
+from senko.api.db import Store, compact_findings, new_id, now
+from senko.api.flow import FlowCache, agent_events, read_steering, run_log
 from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
 from senko.api.instruction import parse_instruction, validate_target
 from senko.api.levels import RUN_LEVELS, max_turns_for
@@ -46,6 +46,7 @@ from senko.api.llm import (
     THINKING_LEVELS,
     FetchError,
     fetch_models,
+    new_profile,
     public_settings,
 )
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 LLM_KEY = "llm"
+PROFILES_KEY = "llm_profiles"
 _ACTIVE = ACTIVE
 
 
@@ -82,6 +84,10 @@ class LlmSettingsIn(BaseModel):
     provider: Literal["openai", "anthropic"] = "openai"
     thinking_level: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] = "high"
     default_model: str = ""
+
+
+class LlmProfileIn(LlmSettingsIn):
+    name: str = Field(min_length=1, max_length=80)
 
 
 class FetchModelsIn(BaseModel):
@@ -115,6 +121,7 @@ class TargetIn(BaseModel):
     model: str = ""
     notes: str | None = None
     bulk: bool = False
+    llm_profile_id: str | None = None
 
 
 def create_app(  # noqa: PLR0915 - one closure per route keeps state local
@@ -131,8 +138,77 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     stop_event = threading.Event()
     flows = FlowCache()
 
+    profiles_lock = threading.RLock()
+
+    def load_profiles() -> dict[str, Any]:
+        """Saved LLM profiles. The pre-v0.6 single setting becomes profile "Default"."""
+        with profiles_lock:
+            stored = store.get_setting(PROFILES_KEY)
+            if not stored or not stored.get("profiles"):
+                legacy = {**DEFAULT_SETTINGS, **(store.get_setting(LLM_KEY) or {})}
+                first = new_profile(new_id("llm"), "Default", legacy)
+                stored = {"default_id": first["id"], "profiles": [first]}
+                store.set_setting(PROFILES_KEY, stored)
+            return dict(stored)
+
+    def get_profile(profile_id: str | None) -> dict[str, Any] | None:
+        """A profile by id; ``None`` means the default profile."""
+        stored = load_profiles()
+        wanted = profile_id or stored["default_id"]
+        found = next((p for p in stored["profiles"] if p["id"] == wanted), None)
+        return {**DEFAULT_SETTINGS, **found} if found else None
+
+    def save_profile(profile: dict[str, Any]) -> dict[str, Any]:
+        with profiles_lock:
+            stored = load_profiles()
+            items = [p for p in stored["profiles"] if p["id"] != profile["id"]]
+            index = next(
+                (i for i, p in enumerate(stored["profiles"]) if p["id"] == profile["id"]),
+                len(items),
+            )
+            items.insert(index, profile)
+            store.set_setting(PROFILES_KEY, {**stored, "profiles": items})
+        return profile
+
     def llm_settings() -> dict[str, Any]:
-        return {**DEFAULT_SETTINGS, **(store.get_setting(LLM_KEY) or {})}
+        profile = get_profile(None)
+        assert profile is not None
+        return profile
+
+    def profile_or_404(profile_id: str) -> dict[str, Any]:
+        profile = get_profile(profile_id)
+        if profile is None:
+            raise HTTPException(status_code=404, detail="LLM profile not found")
+        return profile
+
+    def update_profile(current: dict[str, Any], body: LlmSettingsIn) -> dict[str, Any]:
+        update = body.model_dump()
+        if body.api_key is None:
+            update["api_key"] = current.get("api_key", "")
+        if update["gateway_url"] != current.get("gateway_url"):
+            update["models"] = []
+            update["fetched_at"] = None
+        return save_profile({**current, **update})
+
+    def fetch_into(current: dict[str, Any], body: FetchModelsIn) -> dict[str, Any]:
+        gateway = body.gateway_url or current["gateway_url"]
+        key = body.api_key if body.api_key is not None else current["api_key"]
+        provider = body.provider or current["provider"]
+        try:
+            models = fetch_models(gateway, key, provider)
+        except FetchError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        merged = {
+            **current,
+            "gateway_url": gateway,
+            "api_key": key,
+            "provider": provider,
+            "models": models,
+            "fetched_at": now(),
+        }
+        if merged["default_model"] not in models:
+            merged["default_model"] = models[0]
+        return save_profile(merged)
 
     def sync_runs() -> None:
         for run in store.list_runs():
@@ -202,39 +278,54 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     @app.put("/api/settings/llm")
     def put_llm(body: LlmSettingsIn) -> dict[str, Any]:
-        current = llm_settings()
-        update = body.model_dump()
-        if body.api_key is None:
-            update["api_key"] = current.get("api_key", "")
-        if update["gateway_url"] != current.get("gateway_url"):
-            update["models"] = []
-            update["fetched_at"] = None
-        merged = {**current, **update}
-        store.set_setting(LLM_KEY, merged)
-        return public_settings(merged)
+        return public_settings(update_profile(llm_settings(), body))
 
     @app.post("/api/settings/llm/fetch-models")
     def fetch(body: FetchModelsIn) -> dict[str, Any]:
-        current = llm_settings()
-        gateway = body.gateway_url or current["gateway_url"]
-        key = body.api_key if body.api_key is not None else current["api_key"]
-        provider = body.provider or current["provider"]
-        try:
-            models = fetch_models(gateway, key, provider)
-        except FetchError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        merged = {
-            **current,
-            "gateway_url": gateway,
-            "api_key": key,
-            "provider": provider,
-            "models": models,
-            "fetched_at": now(),
+        return public_settings(fetch_into(llm_settings(), body))
+
+    @app.get("/api/llm/profiles")
+    def list_profiles() -> dict[str, Any]:
+        stored = load_profiles()
+        return {
+            "default_id": stored["default_id"],
+            "profiles": [public_settings(p) for p in stored["profiles"]],
         }
-        if merged["default_model"] not in models:
-            merged["default_model"] = models[0]
-        store.set_setting(LLM_KEY, merged)
-        return public_settings(merged)
+
+    @app.post("/api/llm/profiles", status_code=201)
+    def create_profile(body: LlmProfileIn) -> dict[str, Any]:
+        data = body.model_dump()
+        data["api_key"] = data["api_key"] or ""
+        return public_settings(save_profile(new_profile(new_id("llm"), body.name.strip(), data)))
+
+    @app.put("/api/llm/profiles/{profile_id}")
+    def put_profile(profile_id: str, body: LlmProfileIn) -> dict[str, Any]:
+        current = {**profile_or_404(profile_id), "name": body.name.strip()}
+        return public_settings(update_profile(current, body))
+
+    @app.post("/api/llm/profiles/{profile_id}/fetch-models")
+    def fetch_profile(profile_id: str, body: FetchModelsIn) -> dict[str, Any]:
+        return public_settings(fetch_into(profile_or_404(profile_id), body))
+
+    @app.post("/api/llm/profiles/{profile_id}/default")
+    def default_profile(profile_id: str) -> dict[str, Any]:
+        profile_or_404(profile_id)
+        with profiles_lock:
+            store.set_setting(PROFILES_KEY, {**load_profiles(), "default_id": profile_id})
+        return list_profiles()
+
+    @app.delete("/api/llm/profiles/{profile_id}", status_code=204)
+    def delete_profile(profile_id: str) -> None:
+        profile_or_404(profile_id)
+        with profiles_lock:
+            stored = load_profiles()
+            rest = [p for p in stored["profiles"] if p["id"] != profile_id]
+            if not rest:
+                raise HTTPException(status_code=409, detail="keep at least one LLM profile")
+            default_id = stored["default_id"]
+            if default_id == profile_id:
+                default_id = rest[0]["id"]
+            store.set_setting(PROFILES_KEY, {"default_id": default_id, "profiles": rest})
 
     # -- instructions ---------------------------------------------------------
 
@@ -321,15 +412,19 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             for t in store.list_targets(tenant_id)
         ]
 
-    @app.post("/api/tenants/{tenant_id}/targets", status_code=201)
-    def create_target(tenant_id: str, body: TargetIn) -> dict[str, Any]:
-        _tenant_or_404(tenant_id)
+    def clean_target(body: TargetIn) -> dict[str, Any]:
         data = body.model_dump()
         data["scope"] = [s.strip() for s in data["scope"] if s.strip()]
         data["exclude"] = [s.strip() for s in data["exclude"] if s.strip()]
-        data["model"] = data["model"] or llm_settings().get("default_model") or ""
+        data["llm_profile_id"] = data["llm_profile_id"] or None
+        profile = get_profile(data["llm_profile_id"])
+        data["model"] = data["model"] or (profile or {}).get("default_model") or ""
         data["name"] = data["name"].strip() or (data["scope"][0] if data["scope"] else "")
         problems = validate_target(data)
+        if profile is None:
+            problems.append(
+                {"field": "llm_profile_id", "message": "That LLM profile no longer exists."}
+            )
         if len(data["scope"]) > 1 and not data["bulk"]:
             problems.append(
                 {"field": "scope", "message": "One target at a time. Tick Bulk to add several."}
@@ -340,7 +435,20 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             )
         if problems:
             raise HTTPException(status_code=422, detail=problems)
-        return store.create_target(tenant_id, data)
+        return data
+
+    @app.post("/api/tenants/{tenant_id}/targets", status_code=201)
+    def create_target(tenant_id: str, body: TargetIn) -> dict[str, Any]:
+        _tenant_or_404(tenant_id)
+        return store.create_target(tenant_id, clean_target(body))
+
+    @app.put("/api/targets/{target_id}")
+    def update_target(target_id: str, body: TargetIn) -> dict[str, Any]:
+        """Edit every field of a target. A run in progress keeps its old settings."""
+        _target_or_404(target_id)
+        updated = store.update_target(target_id, clean_target(body))
+        assert updated is not None
+        return updated
 
     @app.get("/api/targets/{target_id}")
     def get_target(target_id: str) -> dict[str, Any]:
@@ -378,15 +486,20 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.post("/api/targets/{target_id}/runs", status_code=201)
     def start_run(target_id: str) -> dict[str, Any]:
         target = _target_or_404(target_id)
-        llm = llm_settings()
+        llm = get_profile(target.get("llm_profile_id")) or llm_settings()
         if not target["model"]:
             raise HTTPException(status_code=422, detail="the target has no model")
         if not llm.get("gateway_url") and not llm.get("api_key"):
-            raise HTTPException(status_code=422, detail="configure LLM Settings first")
+            raise HTTPException(
+                status_code=422, detail=f"configure LLM profile '{llm['name']}' first"
+            )
         if any(r["status"] in _ACTIVE for r in store.list_runs(target_id=target_id)):
             raise HTTPException(status_code=409, detail="this target already has a run in progress")
         run = store.create_run(
-            target_id, max_turns=max_turns_for(target["run_level"]), model=target["model"]
+            target_id,
+            max_turns=max_turns_for(target["run_level"]),
+            model=target["model"],
+            llm_profile=llm["name"],
         )
         spec = build_run_spec(target, run, llm, data, store.get_tenant(target["tenant_id"]))
         try:
@@ -495,6 +608,22 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if run_dir is None:
             return {"agent": None, "events": [], "truncated": False}
         return agent_events(run_dir, agent_id, after=max(0, after))
+
+    @app.get("/api/runs/{run_id}/log")
+    def run_log_view(run_id: str, after: int = 0) -> dict[str, Any]:
+        """Everything the run's agents thought and did, plus the engine log tail."""
+        run = _run_or_404(run_id)
+        run_dir = _run_dir_of(run_id)
+        base = {
+            "run_id": run_id,
+            "run_status": run["status"],
+            "active": run["status"] in _ACTIVE,
+            "error": run["error"],
+            "engine_log": log_tail(data / "runs" / run_id, 60),
+        }
+        if run_dir is None:
+            return {**base, "agents": [], "events": [], "truncated": False}
+        return {**base, **run_log(run_dir, after=max(0, after))}
 
     @app.get("/api/runs/{run_id}/steer")
     def list_steering(run_id: str) -> list[dict[str, Any]]:
