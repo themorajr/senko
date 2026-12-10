@@ -121,8 +121,10 @@ export interface InputRequest {
   agent_id: string | null;
   agent_name: string | null;
   question: string;
-  kind: "otp" | "captcha" | "text";
+  kind: "otp" | "captcha" | "text" | "decision";
   status: "pending" | "answered" | "timeout" | "expired" | "cancelled";
+  options?: string[];
+  default_option?: string;
   created_at: string;
   expires_at: string;
   timeout_seconds: number;
@@ -461,6 +463,7 @@ export const api = {
   startRun: (targetId: string, budgetUsd?: number, mode: RunMode = "strix") =>
     call<Run>("POST", `/api/targets/${targetId}/runs`, { mode, ...(budgetUsd === undefined ? {} : { budget_usd: budgetUsd }) }),
   board: (runId: string) => call<Board>("GET", `/api/runs/${runId}/board`),
+  runReport: (runId: string) => call<{ markdown?: string; ready?: boolean }>("GET", `/api/runs/${runId}/data/report`),
   addBoardTask: (runId: string, body: BoardTaskIn) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks`, body),
   cancelBoardTask: (runId: string, taskId: string) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks/${taskId}/cancel`),
   searchBoard: (runId: string, q: string) =>
@@ -613,6 +616,32 @@ export interface Board {
   facts: BoardFact[];
   findings: BoardFinding[];
   artifacts: BoardArtifact[];
+  events: BoardEvent[];
+  decisions: BoardDecision[];
+}
+
+export interface BoardEvent {
+  id: string;
+  actor: "planner" | "main" | "operator" | string;
+  kind: string;
+  summary: string;
+  detail: Record<string, unknown>;
+  cost_usd: number | null;
+  created_at: string;
+}
+
+export interface BoardDecision {
+  id: string;
+  kind: "escalation" | "extend" | string;
+  question: string;
+  options: string[];
+  default_option: string;
+  status: "main" | "pending" | "answered" | "timeout";
+  answer: string | null;
+  answered_by: string | null;
+  expires_at: string;
+  created_at: string;
+  answered_at: string | null;
 }
 
 export interface BoardTaskIn {
