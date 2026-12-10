@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from strix.tools.blackboard.client import read_task_brief, worker_env
+from strix.tools.blackboard.mission import mission_enabled, mission_scan_kwargs, mission_tools
 from strix.tools.blackboard.tools import finish_task, record_facts, record_lead, search_blackboard
 
 
@@ -94,7 +95,7 @@ def worker_instructions(brief: str) -> str:
 
 def worker_scan_kwargs() -> dict[str, Any] | None:
     """Extra ``run_strix_scan`` arguments for a worker run, or None for a classic run."""
-    if worker_env() is None:
+    if worker_env() is None or mission_enabled():
         return None
     return {
         "root_finish_tool": finish_task,
@@ -108,6 +109,8 @@ __all__ = [
     "SPAWN_TOOLS",
     "WORKER_RULES",
     "finish_task",
+    "mission_scan_kwargs",
+    "mission_tools",
     "record_facts",
     "record_lead",
     "search_blackboard",
