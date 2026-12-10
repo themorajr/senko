@@ -462,9 +462,7 @@ class GoTuiRuntime:
         packaged = get_strix_resource_path("bin", tui_executable())
         if packaged.is_file():
             return [str(packaged)]
-        raise RuntimeError(
-            "Bubble Tea TUI binary not found. Reinstall Strix from an official platform wheel."
-        )
+        raise RuntimeError("Bubble Tea TUI binary not found. Reinstall Senko.")
 
     @staticmethod
     async def _cancel_tasks(*tasks: asyncio.Task[None] | None) -> None:

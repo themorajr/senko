@@ -1,12 +1,13 @@
 [project]
-name = "strix-agent"
-version = "1.8.0"
-description = "Open-source AI Hackers for your apps"
+name = "senko"
+version = "0.1.0"
+description = "Senko - AI penetration testing platform (modified from Strix by Kaolat)"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 authors = [
-  { name = "Strix", email = "hi@usestrix.com" },
+  { name = "Kaolat" },
+  { name = "Strix (original work, OmniSecure Inc.)" },
 ]
 keywords = [
   "cybersecurity",
@@ -55,7 +56,7 @@ dependencies = [
 ]
 
 [project.scripts]
-strix = "strix.interface.main:main"
+senko = "strix.interface.main:main"
 
 [dependency-groups]
 dev = [
