@@ -19,6 +19,7 @@ from strix.config.models import (
     request_timeout_extra_args,
     routes_through_litellm,
 )
+from strix.core.scope_guard import load_guard
 from strix.core.sessions import scrub_images_from_items
 
 
@@ -218,10 +219,14 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
                 for base_url in details.get("base_urls") or []
             )
 
-    return {
+    context: dict[str, Any] = {
         "scope_source": "user_scan_config",
         "authorized_targets": authorized,
     }
+    guard = load_guard()
+    if guard is not None:
+        context["guard"] = guard.prompt_context()
+    return context
 
 
 def build_scan_targets(scan_config: dict[str, Any]) -> list[str]:

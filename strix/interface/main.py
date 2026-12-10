@@ -61,10 +61,10 @@ logger = logging.getLogger(__name__)
 
 _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
-  strix cloud ...          Use the managed Strix platform
-  strix auth ...           Manage model-subscription sign-in
+  senko serve              Run the Senko API and web UI on port 8080
+  senko auth ...           Manage model-subscription sign-in
   senko view [RUN]         View a completed or running scan
-  strix completions SHELL  Generate zsh, bash, or fish tab completion
+  senko completions SHELL  Generate zsh, bash, or fish tab completion
 """
 
 
@@ -146,7 +146,7 @@ async def warm_up_llm() -> None:
             console.print(
                 Panel(
                     warn_text,
-                    title="[bold white]STRIX",
+                    title="[bold white]SENKO",
                     title_align="left",
                     border_style="yellow",
                     padding=(1, 2),
@@ -246,7 +246,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
 
     panel = Panel(
         panel_content,
-        title="[bold white]STRIX",
+        title="[bold white]SENKO",
         title_align="left",
         border_style=border_style,
         padding=(1, 2),
@@ -293,7 +293,7 @@ def _print_error_panel(title: str, message: str) -> None:
     error_text.append(message, style="white")
     panel = Panel(
         error_text,
-        title="[bold white]STRIX",
+        title="[bold white]SENKO",
         title_align="left",
         border_style="red",
         padding=(1, 2),
@@ -323,7 +323,7 @@ def _print_model_connection_error(exc: BaseException) -> None:
 
     panel = Panel(
         error_text,
-        title="[bold white]STRIX",
+        title="[bold white]SENKO",
         title_align="left",
         border_style=border_style,
         padding=(1, 2),
@@ -440,6 +440,12 @@ def main() -> None:
         run_view(sys.argv[2:])
         return
 
+    # `senko serve` runs the Senko API + web UI (port 8080 by default).
+    if len(sys.argv) > 1 and sys.argv[1] == "serve":
+        from senko.api.serve import run_serve
+
+        sys.exit(run_serve(sys.argv[2:]))
+
     # `strix auth …` manages model-subscription sign-in and exits; it needs no
     # target, Docker, or scan setup.
     if len(sys.argv) > 1 and sys.argv[1] == "auth":
@@ -452,13 +458,6 @@ def main() -> None:
         from strix.interface.completions import run_completions
 
         sys.exit(run_completions(sys.argv[2:]))
-
-    # `strix cloud …` drives the managed platform (app.strix.ai) and exits;
-    # it needs no target, Docker, or scan setup.
-    if len(sys.argv) > 1 and sys.argv[1] == "cloud":
-        from strix.interface.cloud import run_cloud
-
-        sys.exit(run_cloud(sys.argv[2:]))
 
     start_import_warmup()
 

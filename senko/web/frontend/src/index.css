@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+/* Senko base palette: black with lightning blue. Full theme lands in STEP 6. */
+@theme {
+  --color-bolt: #1fb6ff;
+  --color-bolt-bright: #7df9ff;
+  --color-ink: #05070a;
+  --color-panel: #0b0f16;
+  --color-line: #1a2230;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-ink); color: #e6edf3; font-family: ui-sans-serif, system-ui, sans-serif; }

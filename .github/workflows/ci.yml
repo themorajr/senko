@@ -26,8 +26,8 @@ jobs:
       - run: uv lock --check
       - run: uv run --frozen ruff check .
       - run: uv run --frozen ruff format --check .
-      - run: uv run --frozen mypy strix/
-      - run: uv run --frozen bandit -r strix/ -c pyproject.toml
+      - run: uv run --frozen mypy strix/ senko/
+      - run: uv run --frozen bandit -r strix/ senko/ -c pyproject.toml
 
   pytest:
     name: pytest (${{ matrix.python-version }})

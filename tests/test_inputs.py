@@ -474,15 +474,15 @@ def test_openrouter_attribution_rides_on_the_request_headers() -> None:
         None, model_name="openrouter/anthropic/claude-sonnet-4-5"
     ).extra_headers
     assert headers == {
-        "HTTP-Referer": "https://strix.ai",
-        "X-Title": "Strix",
+        "HTTP-Referer": "https://github.com/themorajr/senko",
+        "X-Title": "Senko",
         "X-OpenRouter-Categories": "cli-agent",
     }
 
 
 def test_vercel_ai_gateway_attribution_rides_on_the_request_headers() -> None:
     headers = make_model_settings(None, model_name="vercel_ai_gateway/zai/glm-5.3").extra_headers
-    assert headers == {"HTTP-Referer": "https://strix.ai", "X-Title": "Strix"}
+    assert headers == {"HTTP-Referer": "https://github.com/themorajr/senko", "X-Title": "Senko"}
 
 
 def test_openrouter_attribution_absent_for_other_providers() -> None:
@@ -498,7 +498,7 @@ def test_user_headers_override_openrouter_attribution() -> None:
     assert headers is not None
     assert headers["X-Title"] == "Custom"
     assert headers["X-Tenant"] == "acme"
-    assert headers["HTTP-Referer"] == "https://strix.ai"
+    assert headers["HTTP-Referer"] == "https://github.com/themorajr/senko"
 
 
 def test_reasoning_effort_sent_as_configured_and_none_omitted() -> None:

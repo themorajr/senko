@@ -20,7 +20,9 @@ Senko keeps the Strix engine underneath and adds:
 
 - A web UI (lightning blue on black) to create projects, watch runs live, and browse past runs
 - No email verification, no cloud upsell, and no telemetry to third parties
-- An API and Docker Compose deployment, with one container per run (in progress)
+- A Senko API and web app: projects with Scope / Exclude / Guard template / Run level / Model, and an LLM Settings page
+- A scope guard that blocks agent actions against hosts outside Scope or inside Exclude
+- Docker Compose deployment, with one container per run (in progress)
 - Tenants, so each customer's targets and runs stay separate (in progress)
 
 ## Requirements
@@ -28,6 +30,38 @@ Senko keeps the Strix engine underneath and adds:
 - Docker (running)
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/)
 - An LLM provider key (OpenAI, Anthropic, Bedrock, Vertex, OpenRouter, or a local model via LiteLLM)
+
+## Quick start (web UI)
+
+```bash
+uv sync
+uv run senko serve            # http://127.0.0.1:8080  (use --host 0.0.0.0 to expose)
+```
+
+1. Open **LLM Settings**, enter your gateway URL and API key, press **Fetch models**, pick a default model and save.
+2. Open **Projects → New project**. Fill in the form, or paste an instruction with the headings
+   `Scope:`, `Exclude:`, `Guard:`, `Run level:`, `Goal:` and `Model:` and press *Check and fill the form*.
+3. Press **Create and start run**. Stop a run at any time from the project page.
+
+| Run level | Turns per agent (`--max-turns`) |
+|---|---|
+| Low | 150 |
+| Medium | 250 |
+| High | 500 |
+| X-High | Runs until the Goal is met or you press Stop |
+
+| Guard template | Allowed |
+|---|---|
+| Strict | Only the exact hosts in Scope |
+| Domain + subdomains | Scope hosts and their subdomains |
+| Network (CIDR) | Domain + subdomains, plus IPs inside Scope CIDR ranges |
+| Exclude only | Everything except the Exclude list |
+
+The Exclude list always wins. A URL with a path (for example `https://app.example.com/billing`) excludes that path only.
+
+Data (SQLite database and run results) is stored in `./senko-data` (`--data-dir` or `SENKO_DATA_DIR`).
+
+> Senko has no login yet. Keep it on `127.0.0.1` or behind your own access control until tenants and auth land.
 
 ## Quick start (CLI)
 

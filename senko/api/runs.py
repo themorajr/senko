@@ -1,0 +1,191 @@
+"""Turn a Senko project into a Strix engine run, and launch it.
+
+A run gets its own working directory. The engine writes its results under
+``<workdir>/strix_runs/<run_name>/``, so every run is isolated on disk. The
+launcher is pluggable: ``LocalLauncher`` starts the engine as a subprocess on
+this machine; the Docker launcher (one container per run) comes in STEP 3.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess  # nosec B404 - launches the engine with an argv list, never a shell
+import sys
+import threading
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol
+
+from senko.api.levels import RUN_LEVELS
+from senko.api.llm import litellm_model
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+from strix.core.paths import RUNS_DIR_NAME, run_record_path
+
+
+@dataclass
+class RunSpec:
+    run_id: str
+    workdir: Path
+    argv: list[str]
+    env: dict[str, str]
+    files: dict[str, str] = field(default_factory=dict)
+
+
+def _instruction_text(project: dict[str, Any]) -> str:
+    level = RUN_LEVELS[project["run_level"]]
+    lines = [
+        f"# Senko project: {project['name']}",
+        "",
+        "## Scope (authorized targets)",
+        *[f"- {item}" for item in project["scope"]],
+    ]
+    if project.get("exclude"):
+        lines += ["", "## Exclude (never touch)", *[f"- {item}" for item in project["exclude"]]]
+    lines += ["", f"## Guard template: {project['guard_template']}"]
+    lines += ["", f"## Run level: {level['label']} ({level['max_turns']} turns per agent)"]
+    if level["needs_goal"]:
+        lines += [
+            "",
+            "## Goal",
+            str(project.get("goal") or "").strip(),
+            "",
+            "Keep working until this goal is achieved. Do not call finish_scan before the",
+            "goal is met unless every in-scope avenue is exhausted; then explain why.",
+        ]
+    if project.get("notes"):
+        lines += ["", "## Notes from the operator", str(project["notes"]).strip()]
+    return "\n".join(lines) + "\n"
+
+
+def engine_targets(scope: list[str]) -> list[str]:
+    """Scope entries the engine can take as ``--target`` (CIDR ranges are not)."""
+    return [item for item in scope if "/" not in item or "://" in item]
+
+
+def build_run_spec(
+    project: dict[str, Any],
+    run: dict[str, Any],
+    llm: dict[str, Any],
+    data_dir: Path,
+) -> RunSpec:
+    workdir = data_dir / "runs" / run["id"]
+    guard = {
+        "template": project["guard_template"],
+        "scope": project["scope"],
+        "exclude": project.get("exclude") or [],
+    }
+    argv = [sys.executable, "-c", "from strix.interface.main import main; main()", "-n"]
+    for target in engine_targets(project["scope"]):
+        argv += ["--target", target]
+    argv += [
+        "--instruction-file",
+        str(workdir / "instruction.md"),
+        "--max-turns",
+        str(run["max_turns"]),
+        "--scan-mode",
+        "deep",
+    ]
+    env = {
+        "STRIX_LLM": litellm_model(llm, run["model"]),
+        "STRIX_REASONING_EFFORT": str(llm.get("thinking_level") or "high"),
+        "SENKO_GUARD_FILE": str(workdir / "guard.json"),
+        "STRIX_TELEMETRY": "0",
+        "NO_COLOR": "1",
+        "PYTHONUNBUFFERED": "1",
+    }
+    if llm.get("api_key"):
+        env["LLM_API_KEY"] = str(llm["api_key"])
+    if llm.get("gateway_url"):
+        env["LLM_API_BASE"] = str(llm["gateway_url"])
+    return RunSpec(
+        run_id=run["id"],
+        workdir=workdir,
+        argv=argv,
+        env=env,
+        files={
+            "instruction.md": _instruction_text(project),
+            "guard.json": json.dumps(guard, indent=2),
+        },
+    )
+
+
+def log_tail(workdir: Path, lines: int = 12) -> str | None:
+    """Last meaningful lines of the engine log, for a failed run's error."""
+    try:
+        text = (workdir / "engine.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    kept = [ln.strip(" │╭╮╰╯─") for ln in text.splitlines()]
+    kept = [ln for ln in kept if ln.strip()]
+    return "\n".join(kept[-lines:]) or None
+
+
+def find_run_dir(workdir: Path) -> Path | None:
+    base = workdir / RUNS_DIR_NAME
+    if not base.is_dir():
+        return None
+    dirs = [d for d in base.iterdir() if run_record_path(d).is_file()]
+    return max(dirs, key=lambda d: run_record_path(d).stat().st_mtime) if dirs else None
+
+
+class Launcher(Protocol):
+    def start(self, spec: RunSpec) -> str: ...
+
+    def poll(self, handle: str) -> int | None:
+        """None while running, else the exit code."""
+        ...
+
+    def stop(self, handle: str) -> None: ...
+
+
+class LocalLauncher:
+    """Runs the engine as a child process of the API (development / single host)."""
+
+    def __init__(self) -> None:
+        self._procs: dict[str, subprocess.Popen[bytes]] = {}
+        self._lock = threading.Lock()
+
+    def start(self, spec: RunSpec) -> str:
+        spec.workdir.mkdir(parents=True, exist_ok=True)
+        for name, content in spec.files.items():
+            (spec.workdir / name).write_text(content, encoding="utf-8")
+        log = (spec.workdir / "engine.log").open("ab")
+        env = {**os.environ, **spec.env}
+        proc = subprocess.Popen(  # noqa: S603  # nosec B603
+            spec.argv,
+            cwd=spec.workdir,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        log.close()
+        handle = f"pid:{proc.pid}"
+        with self._lock:
+            self._procs[handle] = proc
+        return handle
+
+    def poll(self, handle: str) -> int | None:
+        proc = self._procs.get(handle)
+        if proc is None:
+            return -1  # unknown after an API restart: treat as ended
+        return proc.poll()
+
+    def stop(self, handle: str) -> None:
+        proc = self._procs.get(handle)
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            killpg = getattr(os, "killpg", None)
+            if killpg is not None:
+                killpg(proc.pid, signal.SIGINT)  # let the engine wind down and write its report
+            else:
+                proc.terminate()
+            proc.wait(timeout=30)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            proc.kill()

@@ -31,6 +31,7 @@ from strix.config import load_settings
 from strix.config.models import DEFAULT_MODEL_RETRY, StrixProvider, configure_sdk_model_defaults
 from strix.core.action_approval_files import command_files
 from strix.core.inputs import make_model_settings
+from strix.core.scope_guard import load_guard
 from strix.tools.test_objects.tools import matching_test_objects
 
 
@@ -524,6 +525,11 @@ class ActionApprovalGuard:
 
 async def check_action(ctx: Any, tool_name: str, args: dict[str, Any]) -> str | None:
     """Tool-side entry point; contexts without a scan guard remain unchanged."""
+    scope_guard = load_guard()
+    if scope_guard is not None:
+        blocked = scope_guard.check(tool_name, args)
+        if blocked is not None:
+            return blocked
     guard: ActionApprovalGuard | None = getattr(
         _context(ctx).get("coordinator"), "action_approvals", None
     )

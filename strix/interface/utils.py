@@ -1624,7 +1624,7 @@ def check_docker_connection() -> Any:
 
         panel = Panel(
             error_text,
-            title="[bold white]STRIX",
+            title="[bold white]SENKO",
             title_align="left",
             border_style="red",
             padding=(1, 2),

@@ -275,7 +275,7 @@ def _fail(console: Console, exc: codex.CodexAuthError) -> int:
     console.print(
         Panel(
             error_text,
-            title="[bold white]STRIX",
+            title="[bold white]SENKO",
             title_align="left",
             border_style="red",
             padding=(1, 2),
@@ -302,7 +302,7 @@ def _print_success(console: Console) -> None:
     console.print(
         Panel(
             text,
-            title="[bold white]STRIX",
+            title="[bold white]SENKO",
             title_align="left",
             border_style="#22c55e",
             padding=(1, 2),
@@ -390,26 +390,22 @@ _CALLBACK_HTML = """<!doctype html>
   .close { margin: 24px 0 0; color: #5a5a5a; font-size: .78rem; text-align: center; }
 </style></head>
 <body>
-  <a class="topbar" href="https://strix.ai" target="_blank" rel="noopener"
-     aria-label="Strix — strix.ai">
+  <div class="topbar" aria-label="Senko">
     <!--LOGO-->
-    <span>Strix</span>
-  </a>
-  <div class="brand">Strix</div>
+    <span>Senko</span>
+  </div>
+  <div class="brand">Senko</div>
   <h1>You're signed in</h1>
   <main class="card">
     <div class="badge">✓</div>
-    <p class="msg">Strix is connected to your ChatGPT subscription. Head back to your
+    <p class="msg">Senko is connected to your ChatGPT subscription. Head back to your
       terminal — your security test runs there.</p>
     <div class="rule"></div>
     <p class="tagline">Autonomous AI hackers that <b>find and fix</b> your app's
       vulnerabilities.</p>
     <nav class="links">
-      <a href="https://strix.ai" target="_blank" rel="noopener">strix.ai</a>
-      <span class="dot">·</span>
-      <a href="https://docs.strix.ai" target="_blank" rel="noopener">docs</a>
-      <span class="dot">·</span>
-      <a href="https://discord.gg/strix-ai" target="_blank" rel="noopener">community</a>
+      <a href="https://github.com/themorajr/senko" target="_blank"
+         rel="noopener">github.com/themorajr/senko</a>
     </nav>
   </main>
   <p class="close">You can close this tab.</p>

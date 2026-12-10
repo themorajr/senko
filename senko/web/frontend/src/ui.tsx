@@ -1,0 +1,114 @@
+import type { ReactNode } from "react";
+import type { Problem } from "./api";
+
+export function cx(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" ");
+}
+
+export function Card({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cx("rounded-xl border border-line bg-panel p-5", className)}>{children}</div>
+  );
+}
+
+export function Field({
+  label,
+  hint,
+  problems,
+  name,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  problems?: Problem[];
+  name?: string;
+  children: ReactNode;
+}) {
+  const errors = (problems ?? []).filter((p) => p.field === name);
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-sm font-medium text-slate-200">{label}</span>
+      {children}
+      {hint && errors.length === 0 && <span className="block text-xs text-slate-500">{hint}</span>}
+      {errors.map((e, i) => (
+        <span key={i} className="block text-xs text-red-400">
+          {e.message}
+        </span>
+      ))}
+    </label>
+  );
+}
+
+export const inputClass =
+  "w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-bolt focus:outline-none focus:ring-1 focus:ring-bolt";
+
+export function Button({
+  children,
+  onClick,
+  kind = "primary",
+  disabled,
+  type = "button",
+}: {
+  children: ReactNode;
+  onClick?: () => void;
+  kind?: "primary" | "ghost" | "danger";
+  disabled?: boolean;
+  type?: "button" | "submit";
+}) {
+  const styles = {
+    primary: "bg-bolt text-black hover:bg-bolt-bright shadow-[0_0_18px_rgba(31,182,255,0.35)]",
+    ghost: "border border-line text-slate-200 hover:border-bolt hover:text-bolt-bright",
+    danger: "border border-red-500/40 text-red-300 hover:bg-red-500/10",
+  }[kind];
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      className={cx(
+        "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+        styles
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+const STATUS_STYLES: Record<string, string> = {
+  running: "bg-bolt/15 text-bolt-bright border-bolt/40",
+  queued: "bg-slate-500/10 text-slate-300 border-slate-500/30",
+  stopping: "bg-amber-500/10 text-amber-300 border-amber-500/30",
+  completed: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
+  stopped: "bg-slate-500/10 text-slate-300 border-slate-500/30",
+  failed: "bg-red-500/10 text-red-300 border-red-500/30",
+};
+
+export function StatusPill({ status }: { status: string }) {
+  return (
+    <span
+      className={cx(
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
+        STATUS_STYLES[status] ?? STATUS_STYLES.queued
+      )}
+    >
+      {status}
+    </span>
+  );
+}
+
+export function ErrorBox({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <div className="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-300">
+      {message}
+    </div>
+  );
+}
+
+export function toLines(value: string): string[] {
+  return value
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
