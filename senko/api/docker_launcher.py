@@ -1,0 +1,284 @@
+"""Run every Senko scan in its own Docker container.
+
+``DockerLauncher`` implements the same ``Launcher`` protocol as ``LocalLauncher``
+(``start`` / ``poll`` / ``stop``), so the API does not care which one it uses.
+
+How a run is laid out::
+
+    senko-api  ──(docker socket)──>  senko-run-<run id>   (senko-worker image)
+                                           │ engine (strix) ──(docker socket)──>
+                                           └──────────────>  sandbox container (senko-sandbox image)
+
+- The worker mounts the same data volume as the API, at the same path, so the
+  run directory (``<data>/runs/<run id>/``) and everything the engine writes
+  under ``strix_runs/`` is visible to the API exactly as with ``LocalLauncher``.
+- The worker and its sandbox share one Docker network (``senko-runs`` by default):
+  the engine reaches the sandbox's tool server by container IP on that network,
+  which works from inside a container, unlike a host port published on 127.0.0.1.
+- The handle is the worker container's name, so a run survives an API restart:
+  the API finds the container again and reads its exit code.
+
+Configuration (environment of the API process, all optional):
+
+``SENKO_WORKER_IMAGE``     worker image (default ``senko-worker:latest``)
+``SENKO_SANDBOX_IMAGE``    tool sandbox image the engine starts (default ``senko-sandbox:latest``)
+``SENKO_RUN_NETWORK``      network shared by a worker and its sandbox (default ``senko-runs``)
+``SENKO_DATA_VOLUME``      named volume or host path holding the data dir
+                           (default: the data dir itself, bind-mounted)
+``SENKO_DOCKER_SOCKET``    socket path given to the worker (default ``/var/run/docker.sock``)
+``SENKO_WORKER_MEM_LIMIT`` / ``SENKO_WORKER_CPUS``  optional caps on each worker
+``STRIX_SANDBOX_*``        passed through to the engine (sandbox CPU/memory/log limits)
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import re
+import sys
+import threading
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from senko.api.runs import RunSpec
+
+
+logger = logging.getLogger(__name__)
+
+HANDLE_PREFIX = "docker:"
+RUN_LABEL = "senko.run-id"
+SANDBOX_RUN_LABEL = "strix-run-id"  # set by strix.runtime.docker_client from STRIX_RUN_ID
+DEFAULT_WORKER_IMAGE = "senko-worker:latest"
+DEFAULT_SANDBOX_IMAGE = "senko-sandbox:latest"
+DEFAULT_NETWORK = "senko-runs"
+DEFAULT_SOCKET = "/var/run/docker.sock"
+STOP_GRACE_SECONDS = 30
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}  # nosec B104 - matched, not bound
+_PASSTHROUGH_PREFIXES = ("STRIX_SANDBOX_", "STRIX_DOCKER_SANDBOX_DEVICES")
+
+
+def container_name(run_id: str) -> str:
+    safe = re.sub(r"[^a-zA-Z0-9_.-]", "-", run_id).strip("-.") or "run"
+    return f"senko-run-{safe}"
+
+
+def reach_host(url: str) -> str:
+    """Point a loopback URL at the Docker host.
+
+    A gateway saved as ``http://localhost:4000`` means "this machine" to the
+    operator, but inside the worker container localhost is the container
+    itself. ``host.docker.internal`` is mapped to the host gateway on every
+    worker, so the same gateway stays reachable.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    host = (parts.hostname or "").lower()
+    if host not in _LOOPBACK_HOSTS:
+        return url
+    netloc = "host.docker.internal"
+    if parts.port:
+        netloc += f":{parts.port}"
+    if parts.username:
+        auth = parts.username + (f":{parts.password}" if parts.password else "")
+        netloc = f"{auth}@{netloc}"
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
+def worker_argv(argv: list[str]) -> list[str]:
+    """The engine command as the worker runs it (its own ``python``, not the API's)."""
+    if argv and argv[0] == sys.executable:
+        return ["python", *argv[1:]]
+    return list(argv)
+
+
+class DockerLauncher:
+    """Starts one worker container per run through the Docker API."""
+
+    def __init__(
+        self,
+        data_dir: Path | str,
+        *,
+        worker_image: str | None = None,
+        sandbox_image: str | None = None,
+        network: str | None = None,
+        data_volume: str | None = None,
+        docker_socket: str | None = None,
+        client: Any = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        env: Mapping[str, str] = os.environ if environ is None else environ
+        self.data_dir = Path(data_dir).resolve()
+        self.worker_image = worker_image or env.get("SENKO_WORKER_IMAGE") or DEFAULT_WORKER_IMAGE
+        self.sandbox_image = (
+            sandbox_image or env.get("SENKO_SANDBOX_IMAGE") or DEFAULT_SANDBOX_IMAGE
+        )
+        self.network = network or env.get("SENKO_RUN_NETWORK") or DEFAULT_NETWORK
+        self.data_volume = data_volume or env.get("SENKO_DATA_VOLUME") or str(self.data_dir)
+        self.docker_socket = docker_socket or env.get("SENKO_DOCKER_SOCKET") or DEFAULT_SOCKET
+        self.mem_limit = env.get("SENKO_WORKER_MEM_LIMIT", "").strip() or None
+        self.cpus = env.get("SENKO_WORKER_CPUS", "").strip() or None
+        self.passthrough = {
+            k: v for k, v in env.items() if k.startswith(_PASSTHROUGH_PREFIXES) and v.strip()
+        }
+        self._client = client
+        self._lock = threading.Lock()
+        self._exit_codes: dict[str, int] = {}
+
+    # -- docker plumbing ---------------------------------------------------
+
+    @property
+    def client(self) -> Any:
+        if self._client is None:
+            from strix.runtime.docker_connection import connect_docker  # noqa: PLC0415
+
+            self._client = connect_docker()
+        return self._client
+
+    def _ensure_network(self) -> None:
+        from docker.errors import NotFound  # noqa: PLC0415
+
+        try:
+            self.client.networks.get(self.network)
+        except NotFound:
+            logger.info("creating run network %s", self.network)
+            self.client.networks.create(self.network, driver="bridge", labels={"senko": "runs"})
+
+    def _container(self, handle: str) -> Any | None:
+        from docker.errors import NotFound  # noqa: PLC0415
+
+        try:
+            return self.client.containers.get(handle.removeprefix(HANDLE_PREFIX))
+        except NotFound:
+            return None
+
+    def _remove_sandboxes(self, run_id: str) -> None:
+        """Remove sandbox containers the engine left behind (e.g. after a kill)."""
+        try:
+            leftovers = self.client.containers.list(
+                all=True, filters={"label": f"{SANDBOX_RUN_LABEL}={run_id}"}
+            )
+        except Exception:  # noqa: BLE001 - cleanup is best effort
+            logger.warning("could not list sandboxes of run %s", run_id, exc_info=True)
+            return
+        for box in leftovers:
+            with contextlib.suppress(Exception):
+                box.remove(force=True)
+
+    # -- Launcher protocol -------------------------------------------------
+
+    def environment(self, spec: RunSpec) -> dict[str, str]:
+        env = {**self.passthrough, **spec.env}
+        if env.get("LLM_API_BASE"):
+            env["LLM_API_BASE"] = reach_host(env["LLM_API_BASE"])
+        env.update(
+            STRIX_IMAGE=self.sandbox_image,
+            STRIX_DOCKER_SANDBOX_NETWORK=self.network,
+            STRIX_RUN_ID=spec.run_id,
+            STRIX_RUN_TYPE="senko",
+            PYTHONUNBUFFERED="1",
+        )
+        return env
+
+    def container_kwargs(self, spec: RunSpec) -> dict[str, Any]:
+        workdir = spec.workdir.resolve()
+        if not workdir.is_relative_to(self.data_dir):
+            msg = f"run directory {workdir} is outside the data dir {self.data_dir}"
+            raise ValueError(msg)
+        log = PurePosixPath(workdir.as_posix()) / "engine.log"
+        # sh only redirects output to the run's engine.log, then execs the engine,
+        # so the engine is the process that receives the stop signal (via tini).
+        command = ["sh", "-c", f'exec "$@" >>"{log}" 2>&1', "senko-run", *worker_argv(spec.argv)]
+        kwargs: dict[str, Any] = {
+            "image": self.worker_image,
+            "name": container_name(spec.run_id),
+            "command": command,
+            "entrypoint": [],
+            "working_dir": workdir.as_posix(),
+            "environment": self.environment(spec),
+            "labels": {RUN_LABEL: spec.run_id, "senko": "worker"},
+            "network": self.network,
+            "extra_hosts": {"host.docker.internal": "host-gateway"},
+            "volumes": {
+                self.data_volume: {"bind": self.data_dir.as_posix(), "mode": "rw"},
+                self.docker_socket: {"bind": "/var/run/docker.sock", "mode": "rw"},
+            },
+            "init": True,
+            "detach": True,
+            "stdin_open": False,
+            "tty": False,
+        }
+        if self.mem_limit:
+            kwargs["mem_limit"] = self.mem_limit
+        if self.cpus:
+            with contextlib.suppress(ValueError):
+                kwargs["nano_cpus"] = int(float(self.cpus) * 1_000_000_000)
+        return kwargs
+
+    def start(self, spec: RunSpec) -> str:
+        spec.workdir.mkdir(parents=True, exist_ok=True)
+        for name, content in spec.files.items():
+            (spec.workdir / name).write_text(content, encoding="utf-8")
+        kwargs = self.container_kwargs(spec)
+        with self._lock:
+            self._ensure_network()
+            stale = self._container(kwargs["name"])
+            if stale is not None:  # a previous attempt with the same run id
+                stale.remove(force=True)
+            container = self.client.containers.run(**kwargs)
+        logger.info("run %s started in container %s", spec.run_id, container.name)
+        return f"{HANDLE_PREFIX}{container.name}"
+
+    def poll(self, handle: str) -> int | None:
+        if handle in self._exit_codes:
+            return self._exit_codes[handle]
+        container = self._container(handle)
+        if container is None:
+            return -1  # removed outside Senko: treat as ended
+        container.reload()
+        state = container.attrs.get("State", {})
+        if state.get("Status") in ("created", "running", "restarting", "paused"):
+            return None
+        code = int(state.get("ExitCode", -1))
+        self._exit_codes[handle] = code
+        run_id = container.labels.get(RUN_LABEL, "")
+        with contextlib.suppress(Exception):
+            container.remove()
+        if run_id:
+            self._remove_sandboxes(run_id)
+        return code
+
+    def stop(self, handle: str) -> None:
+        container = self._container(handle)
+        if container is None:
+            return
+        container.reload()
+        if container.status != "running":
+            return
+        try:
+            # SIGINT lets the engine wind down and write its report, as with LocalLauncher.
+            container.kill(signal="SIGINT")
+            container.wait(timeout=STOP_GRACE_SECONDS)
+        except Exception:  # noqa: BLE001 - timeout or API error: fall back to a hard kill
+            with contextlib.suppress(Exception):
+                container.kill()
+
+
+def launcher_from_env(data_dir: Path | str, environ: dict[str, str] | None = None) -> Any:
+    """``SENKO_LAUNCHER=docker`` selects DockerLauncher; anything else keeps LocalLauncher."""
+    env = dict(os.environ) if environ is None else environ
+    choice = env.get("SENKO_LAUNCHER", "local").strip().lower()
+    if choice == "docker":
+        return DockerLauncher(data_dir, environ=env)
+    if choice not in ("", "local"):
+        logger.warning("unknown SENKO_LAUNCHER=%r, using the local launcher", choice)
+    from senko.api.runs import LocalLauncher  # noqa: PLC0415
+
+    return LocalLauncher()

@@ -1,0 +1,73 @@
+# Senko with Docker: the web UI on http://localhost:8080, one container per scan.
+#
+#   docker compose up -d --build
+#
+# Images: senko-api (API + web), senko-worker (one per run), senko-sandbox (tools).
+# The API talks to Docker through the mounted socket to start a worker for each
+# run; the worker starts that run's tool sandbox on the senko-runs network.
+# Anyone who can reach the API can start containers on this host, so the port is
+# bound to 127.0.0.1 by default. Set SENKO_BIND=0.0.0.0 to open it on your LAN.
+name: senko
+
+services:
+  api:
+    build:
+      context: .
+      target: api
+    image: senko-api:${SENKO_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${SENKO_BIND:-127.0.0.1}:${SENKO_PORT:-8080}:8080"
+    environment:
+      SENKO_LAUNCHER: docker
+      SENKO_DATA_DIR: /data
+      SENKO_DATA_VOLUME: senko-data
+      SENKO_WORKER_IMAGE: senko-worker:${SENKO_TAG:-latest}
+      SENKO_SANDBOX_IMAGE: senko-sandbox:${SENKO_TAG:-latest}
+      SENKO_RUN_NETWORK: senko-runs
+      # Optional caps per run (worker / tool sandbox), e.g. 4g and 2:
+      SENKO_WORKER_MEM_LIMIT: ${SENKO_WORKER_MEM_LIMIT:-}
+      SENKO_WORKER_CPUS: ${SENKO_WORKER_CPUS:-}
+      STRIX_SANDBOX_MEM_LIMIT: ${STRIX_SANDBOX_MEM_LIMIT:-}
+      STRIX_SANDBOX_CPUS: ${STRIX_SANDBOX_CPUS:-}
+    volumes:
+      - senko-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      # An LLM gateway running on this machine: use http://host.docker.internal:<port>
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - runs
+    depends_on:
+      worker-image:
+        condition: service_completed_successfully
+      sandbox-image:
+        condition: service_completed_successfully
+
+  # Build-only services: they make sure the images exist, then exit.
+  worker-image:
+    build:
+      context: .
+      target: worker
+    image: senko-worker:${SENKO_TAG:-latest}
+    command: ["true"]
+    restart: "no"
+    network_mode: none
+
+  sandbox-image:
+    build:
+      context: .
+      dockerfile: containers/sandbox.Dockerfile
+    image: senko-sandbox:${SENKO_TAG:-latest}
+    entrypoint: ["true"]
+    restart: "no"
+    network_mode: none
+
+networks:
+  runs:
+    name: senko-runs
+
+volumes:
+  senko-data:
+    name: senko-data

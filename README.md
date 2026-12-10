@@ -32,6 +32,38 @@ Senko keeps the Strix engine underneath and adds:
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/)
 - An LLM provider key (OpenAI, Anthropic, Bedrock, Vertex, OpenRouter, or a local model via LiteLLM)
 
+## Quick start (Docker)
+
+Runs the API and web UI in a container, and every scan in its own container.
+
+```bash
+docker compose up -d --build   # http://localhost:8080
+docker compose logs -f api     # API log
+docker compose down            # stop (data stays in the senko-data volume)
+```
+
+| Image | What it does |
+|---|---|
+| `senko-api` | API + web UI on port 8080. Starts one worker container per run through the Docker socket. |
+| `senko-worker` | Runs one scan (`senko-run-<run id>`), writes results to the shared `senko-data` volume, then exits and is removed. |
+| `senko-sandbox` | The tool sandbox each worker starts (nmap, httpx, browser, proxy, ...). By default the upstream Strix sandbox under the Senko name; build it from source with `docker build -f containers/Dockerfile -t senko-sandbox:latest .` |
+
+A worker and its sandbox talk over the `senko-runs` network. When a run ends or is stopped,
+Senko removes the worker and any sandbox it left behind. Runs keep going if the API
+container restarts.
+
+- **LLM gateway on the same machine:** `localhost` inside a container is the container itself.
+  Enter `http://host.docker.internal:<port>` as the gateway URL. (Senko also rewrites
+  `localhost` to that address for run containers.)
+- **Port:** bound to `127.0.0.1:8080`. Set `SENKO_BIND=0.0.0.0` (and `SENKO_PORT`) in `.env`
+  to open it on your network. Whoever reaches the API can start containers on this host,
+  so only do that behind your own access control.
+- **Limits per run (optional, in `.env`):** `SENKO_WORKER_MEM_LIMIT`, `SENKO_WORKER_CPUS`,
+  `STRIX_SANDBOX_MEM_LIMIT`, `STRIX_SANDBOX_CPUS`.
+- **Without Compose:** `SENKO_LAUNCHER=docker uv run senko serve` uses the same launcher from
+  the host (images `SENKO_WORKER_IMAGE` / `SENKO_SANDBOX_IMAGE`, network `SENKO_RUN_NETWORK`,
+  data volume `SENKO_DATA_VOLUME`). Without `SENKO_LAUNCHER`, runs start as local processes.
+
 ## Quick start (web UI)
 
 ```bash

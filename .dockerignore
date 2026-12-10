@@ -1,0 +1,16 @@
+.git
+**/node_modules
+**/__pycache__
+**/*.pyc
+.venv
+venv
+senko-data
+strix_runs
+build
+dist
+docs
+benchmarks
+tests
+.github
+*.log
+.env
