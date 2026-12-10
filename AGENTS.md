@@ -16,6 +16,9 @@ contribute to this repository.
   - `strix/core/scope_guard.py` — blocks tool actions outside Scope / inside Exclude
     (configured per run through `SENKO_GUARD` or `SENKO_GUARD_FILE`).
   - `strix/agents/prompts/scope.jinja` — hard-boundary scope prompt when a guard is set.
+  - `strix/skills/__init__.py` — `STRIX_DISABLED_SKILLS` (comma-separated `category/name`)
+    hides skills switched off on Senko's Skills page; custom skills come from
+    `<data>/skills` through `STRIX_SKILLS_DIR` (`senko/api/skills.py`). Both apply to every run.
   - `strix/interface/viewer` — run viewer without email verification, upsell or analytics.
 - `containers/` — sandbox image (Kali) used for each run; `containers/sandbox.Dockerfile` names it
   `senko-sandbox`.

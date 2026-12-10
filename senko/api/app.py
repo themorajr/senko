@@ -18,6 +18,8 @@ Endpoints (all JSON, under ``/api``):
 - ``POST     /runs/{id}/requests/{rid}/answer``  answer an agent's operator-input request
 - ``GET      /requests``                   open operator-input requests of every active run
 - ``GET      /targets/{id}/live``          the run a target page should show live
+- ``GET/POST /skills``, ``GET/DELETE /skills/{category}/{name}``, ``PUT .../enabled``
+  engine skills (global: custom and switched-off skills apply to every run)
 
 The browser app (SPA) is served from ``/`` when a built bundle is present.
 """
@@ -65,6 +67,22 @@ from senko.api.llm import (
     routing_slugs,
 )
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
+from senko.api.skills import (
+    NAME_PATTERN as SKILL_NAME_PATTERN,
+)
+from senko.api.skills import (
+    SETTINGS_KEY as SKILLS_KEY,
+)
+from senko.api.skills import (
+    SkillError,
+    delete_custom,
+    find_skill,
+    list_skills,
+    read_skill,
+    save_custom,
+    validate_custom,
+)
+from senko.api.skills import engine_env as skills_env
 from senko.api.sources import (
     ROOT_ENV,
     SourceError,
@@ -172,6 +190,18 @@ class TargetIn(BaseModel):
     whitebox: bool = False
     source_dir: str = Field(default="", max_length=1000)
     source_read_only: bool = True
+
+
+class SkillIn(BaseModel):
+    category: str = Field(default="custom", pattern=SKILL_NAME_PATTERN)
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
+    description: str = Field(default="", max_length=500)
+    content: str = Field(min_length=1, max_length=400_000)
+    replace: bool = False
+
+
+class SkillToggleIn(BaseModel):
+    enabled: bool
 
 
 class RunStartIn(BaseModel):
@@ -333,7 +363,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             stop_event.set()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.6.2", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.6.4", lifespan=lifespan)
     app.state.store = store
     app.state.sync_runs = sync_runs
 
@@ -471,6 +501,92 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             if default_id == profile_id:
                 default_id = rest[0]["id"]
             store.set_setting(PROFILES_KEY, {"default_id": default_id, "profiles": rest})
+
+    # -- skills (global: apply to every run of every tenant) ----------------------
+
+    skills_lock = threading.RLock()
+
+    def disabled_skills() -> list[str]:
+        stored = store.get_setting(SKILLS_KEY) or {}
+        return [str(k) for k in stored.get("disabled") or []]
+
+    def set_disabled(keys: set[str]) -> None:
+        store.set_setting(SKILLS_KEY, {"disabled": sorted(keys)})
+
+    def skills_payload() -> dict[str, Any]:
+        items = list_skills(data, disabled_skills())
+        return {
+            "skills": items,
+            "custom_count": sum(1 for s in items if s["source"] == "custom"),
+            "disabled_count": sum(1 for s in items if not s["enabled"]),
+            "running_runs": sum(1 for r in store.list_runs() if r["status"] in _ACTIVE),
+        }
+
+    def skill_key(category: str, name: str) -> str:
+        key = f"{category}/{name}"
+        if find_skill(data, key) is None:
+            raise HTTPException(status_code=404, detail="skill not found")
+        return key
+
+    @app.get("/api/skills")
+    def get_skills() -> dict[str, Any]:
+        return skills_payload()
+
+    @app.get("/api/skills/{category}/{name}")
+    def get_skill(category: str, name: str) -> dict[str, Any]:
+        skill = read_skill(data, skill_key(category, name), disabled_skills())
+        if skill is None:
+            raise HTTPException(status_code=404, detail="skill not found")
+        return skill
+
+    @app.put("/api/skills/{category}/{name}/enabled")
+    def toggle_skill(category: str, name: str, body: SkillToggleIn) -> dict[str, Any]:
+        key = skill_key(category, name)
+        with skills_lock:
+            current = read_skill(data, key, disabled_skills())
+            if current is not None and current["locked"] and not body.enabled:
+                raise HTTPException(
+                    status_code=409, detail="every agent needs this skill; it cannot be disabled"
+                )
+            keys = set(disabled_skills())
+            if body.enabled:
+                keys.discard(key)
+            else:
+                keys.add(key)
+            set_disabled(keys)
+        return skills_payload()
+
+    @app.post("/api/skills", status_code=201)
+    def add_skill(body: SkillIn) -> dict[str, Any]:
+        key = f"{body.category}/{body.name}"
+        with skills_lock:
+            existing = find_skill(data, key)
+            if existing is not None and existing[1] == "custom" and not body.replace:
+                raise HTTPException(
+                    status_code=409, detail=f"custom skill {key} exists; confirm to replace it"
+                )
+            try:
+                text = validate_custom(
+                    data, body.category, body.name, body.description, body.content
+                )
+            except SkillError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=[{"loc": ["body", exc.field], "msg": str(exc), "type": "value_error"}],
+                ) from exc
+            save_custom(data, body.category, body.name, text)
+        logger.info("custom skill saved: %s (global, all runs)", key)
+        skill = read_skill(data, key, disabled_skills())
+        return skill or {}
+
+    @app.delete("/api/skills/{category}/{name}", status_code=204)
+    def remove_skill(category: str, name: str) -> None:
+        key = skill_key(category, name)
+        with skills_lock:
+            if not delete_custom(data, key):
+                raise HTTPException(status_code=409, detail="built-in skills can only be disabled")
+            set_disabled(set(disabled_skills()) - {key})
+        logger.info("custom skill deleted: %s", key)
 
     # -- instructions ---------------------------------------------------------
 
@@ -695,6 +811,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             source_path=source,
         )
         save_redactions(spec.workdir, secret_values(auth))
+        spec.env.update(skills_env(data, disabled_skills()))
         try:
             handle = runner.start(spec)
         except Exception as exc:

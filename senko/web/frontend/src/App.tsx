@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Building2, Settings, Zap } from "lucide-react";
+import { BookOpen, Building2, Settings, Zap } from "lucide-react";
 import { api, type Meta } from "./api";
 import LlmSettingsPage from "./LlmSettingsPage";
 import NewTargetPage from "./NewTargetPage";
 import OperatorRequests from "./OperatorRequests";
+import SkillsPage from "./SkillsPage";
 import TargetPage from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
 import TenantsPage from "./TenantsPage";
@@ -14,11 +15,13 @@ type Route =
   | { page: "tenant"; id: string; tab: TenantTab }
   | { page: "new-target"; tenantId: string }
   | { page: "target"; id: string; autoStart?: boolean; tab?: "thunderline" }
-  | { page: "settings" };
+  | { page: "settings" }
+  | { page: "skills" };
 
 function parseHash(): Route {
   const [page, id, sub] = window.location.hash.replace(/^#\/?/, "").split("/");
   if (page === "settings") return { page: "settings" };
+  if (page === "skills") return { page: "skills" };
   if (page === "tenant" && id) {
     if (sub === "new-target") return { page: "new-target", tenantId: id };
     return { page: "tenant", id, tab: sub === "targets" ? "targets" : "dashboard" };
@@ -59,7 +62,13 @@ export default function App() {
   };
 
   const nav = [
-    { id: "tenants", label: "Tenants", icon: Building2, active: route.page !== "settings" },
+    {
+      id: "tenants",
+      label: "Tenants",
+      icon: Building2,
+      active: route.page !== "settings" && route.page !== "skills",
+    },
+    { id: "skills", label: "Skills", icon: BookOpen, active: route.page === "skills" },
     { id: "settings", label: "LLM Settings", icon: Settings, active: route.page === "settings" },
   ] as const;
 
@@ -98,6 +107,7 @@ export default function App() {
           <span className="font-semibold">Senko</span>
           <div className="ml-auto flex gap-3 text-sm">
             <button onClick={() => go({ page: "tenants" })}>Tenants</button>
+            <button onClick={() => go({ page: "skills" })}>Skills</button>
             <button onClick={() => go({ page: "settings" })}>Settings</button>
           </div>
         </div>
@@ -134,6 +144,7 @@ export default function App() {
             />
           )}
           {route.page === "settings" && <LlmSettingsPage meta={meta} />}
+          {route.page === "skills" && <SkillsPage />}
         </div>
       </main>
       <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
