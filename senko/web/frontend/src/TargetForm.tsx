@@ -13,6 +13,7 @@ export interface TargetForm {
   model: string;
   notes: string;
   profileId: string; // "" = the default profile
+  budget: string; // USD, "" or 0 = unlimited
 }
 
 export const emptyForm: TargetForm = {
@@ -26,7 +27,20 @@ export const emptyForm: TargetForm = {
   model: "",
   notes: "",
   profileId: "",
+  budget: "",
 };
+
+/** "" / 0 / invalid -> 0 (unlimited). */
+export function parseBudget(text: string): number {
+  const n = Number(text.trim().replace(/^[$]/, ""));
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+}
+
+export function formatUsd(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "–";
+  if (value === 0) return "$0";
+  return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
+}
 
 export function formFrom(draft: TargetDraft, keepName = true): TargetForm {
   return {
@@ -40,6 +54,7 @@ export function formFrom(draft: TargetDraft, keepName = true): TargetForm {
     model: draft.model,
     notes: draft.notes ?? "",
     profileId: draft.llm_profile_id ?? "",
+    budget: draft.budget_usd ? String(draft.budget_usd) : "",
   };
 }
 
@@ -55,6 +70,7 @@ export function draftFrom(f: TargetForm): TargetDraft {
     model: f.model,
     notes: f.notes.trim() || null,
     llm_profile_id: f.profileId || null,
+    budget_usd: parseBudget(f.budget),
   };
 }
 
@@ -141,7 +157,7 @@ export function TargetFields({
         <input className={inputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Customer portal" />
       </Field>
 
-      <div className="grid gap-5 md:grid-cols-2">
+      <div className="grid gap-5 md:grid-cols-[1fr_1fr_200px]">
         <Field label="Guard template" hint={guardInfo?.description} problems={problems} name="guard_template">
           <select className={inputClass} value={form.guard} onChange={(e) => set({ guard: e.target.value })}>
             {meta?.guard_templates.map((g) => (
@@ -171,6 +187,23 @@ export function TargetFields({
               </option>
             ))}
           </select>
+        </Field>
+        <Field
+          label="Budget (USD)"
+          hint={parseBudget(form.budget) ? "The run winds down and stops at this LLM spend." : "Empty or 0 = unlimited."}
+          problems={problems}
+          name="budget_usd"
+        >
+          <div className="relative">
+            <span className="pointer-events-none absolute left-3 top-2 text-sm text-slate-500">$</span>
+            <input
+              className={inputClass + " pl-7 font-mono"}
+              inputMode="decimal"
+              value={form.budget}
+              onChange={(e) => set({ budget: e.target.value })}
+              placeholder="0"
+            />
+          </div>
         </Field>
       </div>
 

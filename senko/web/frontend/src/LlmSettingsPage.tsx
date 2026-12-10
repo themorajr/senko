@@ -11,8 +11,18 @@ const blank: Draft = {
   provider: "openai",
   thinking_level: "high",
   default_model: "",
+  provider_routing: "",
   api_key: "",
 };
+
+const STYLE_LABELS: Record<string, string> = {
+  openai: "OpenAI-compatible",
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+};
+
+const isOpenRouter = (d: Draft) =>
+  d.provider === "openrouter" || (d.provider === "openai" && /(^|\.)openrouter\.ai$/i.test(host(d.gateway_url)));
 
 const toDraft = (p: LlmSettings): Draft => ({
   name: p.name,
@@ -20,6 +30,7 @@ const toDraft = (p: LlmSettings): Draft => ({
   provider: p.provider,
   thinking_level: p.thinking_level,
   default_model: p.default_model,
+  provider_routing: p.provider_routing ?? "",
   api_key: "",
 });
 
@@ -153,7 +164,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
             <Field label="Profile name">
               <input className={inputClass} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Local gateway" />
             </Field>
-            <Field label="Gateway URL" hint="OpenAI-compatible base URL, e.g. http://litellm:4000/v1">
+            <Field label="Gateway URL" hint="OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1 or http://litellm:4000/v1">
               <input
                 className={inputClass}
                 value={draft.gateway_url}
@@ -163,9 +174,9 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
             </Field>
             <Field label="API style">
               <select className={inputClass} value={draft.provider} onChange={(e) => set({ provider: e.target.value })}>
-                {(meta?.providers ?? ["openai", "anthropic"]).map((p) => (
+                {(meta?.providers ?? ["openai", "openrouter", "anthropic"]).map((p) => (
                   <option key={p} value={p}>
-                    {p === "openai" ? "OpenAI-compatible" : "Anthropic"}
+                    {STYLE_LABELS[p] ?? p}
                   </option>
                 ))}
               </select>
@@ -194,7 +205,14 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
           </Field>
 
           <div className="grid gap-5 md:grid-cols-[200px_1fr]">
-            <Field label="Thinking level" hint="Reasoning effort for models that support it.">
+            <Field
+              label="Thinking level"
+              hint={
+                isOpenRouter(draft)
+                  ? "Sent to OpenRouter as reasoning.effort."
+                  : "Reasoning effort for models that support it."
+              }
+            >
               <select className={inputClass} value={draft.thinking_level} onChange={(e) => set({ thinking_level: e.target.value })}>
                 {(meta?.thinking_levels ?? []).map((t) => (
                   <option key={t} value={t}>
@@ -214,6 +232,22 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
               <Combobox value={draft.default_model} options={current?.models ?? []} onChange={(m) => set({ default_model: m })} />
             </Field>
           </div>
+
+          <Field
+            label="Provider routing"
+            hint={
+              isOpenRouter(draft)
+                ? "OpenRouter provider slugs, comma separated, e.g. google-vertex/global. Only these serve the requests, with no fallback, so the prompt cache keeps hitting. Empty = automatic routing."
+                : "Optional. Sent as provider.only (no fallbacks) for OpenRouter-style gateways. Empty = not sent."
+            }
+          >
+            <input
+              className={inputClass}
+              value={draft.provider_routing}
+              onChange={(e) => set({ provider_routing: e.target.value })}
+              placeholder="google-vertex/global"
+            />
+          </Field>
 
           <ErrorBox message={error} />
           {notice && <p className="text-sm text-bolt-bright">{notice}</p>}

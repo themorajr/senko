@@ -41,12 +41,14 @@ _HEADINGS = {
     "run level": "run_level",
     "goal": "goal",
     "model": "model",
+    "budget": "budget_usd",
     "notes": "notes",
     "instructions": "notes",
     "instruction": "notes",
 }
 _HEADING_RE = re.compile(r"^\s*#*\s*([A-Za-z ]+?)\s*:\s*(.*)$")
 _LEVEL_ALIASES = {"medium": "med", "x-high": "xhigh", "x high": "xhigh"}
+_MONEY_RE = re.compile(r"(\d+(?:\.\d+)?)")
 _HOST_RE = re.compile(r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$", re.I)
 
 
@@ -80,6 +82,7 @@ def parse_instruction(text: str) -> dict[str, Any]:
     raw_level = (single("run_level") or "").lower()
     level = _LEVEL_ALIASES.get(raw_level, raw_level) or None
     guard = (single("guard_template") or "").lower() or None
+    money = _MONEY_RE.search((single("budget_usd") or "").replace(",", ""))
     return {
         "scope": items("scope"),
         "exclude": items("exclude"),
@@ -87,6 +90,7 @@ def parse_instruction(text: str) -> dict[str, Any]:
         "run_level": level,
         "goal": single("goal"),
         "model": single("model"),
+        "budget_usd": float(money.group(1)) if money else 0.0,
         "notes": "\n".join(sections.get("notes", [])).strip() or None,
     }
 

@@ -1,7 +1,10 @@
 # Senko with Docker: the web UI on http://localhost:8080, one container per scan.
 #
-#   docker compose up -d --build
+#   docker compose --profile build build   # build all three images (first time / after git pull)
+#   docker compose up -d                   # start: only the api container runs
 #
+# The worker and sandbox images are built by the build-only services in the
+# "build" profile, so a plain `docker compose up` shows just the api service.
 # Images: senko-api (API + web), senko-worker (one per run), senko-sandbox (tools).
 # The API talks to Docker through the mounted socket to start a worker for each
 # run; the worker starts that run's tool sandbox on the senko-runs network.
@@ -39,14 +42,21 @@ services:
     networks:
       - default
       - runs
-    depends_on:
-      worker-image:
-        condition: service_completed_successfully
-      sandbox-image:
-        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4)"
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
 
-  # Build-only services: they make sure the images exist, then exit.
+  # Build-only services (profile "build"): `docker compose --profile build build`
+  # makes the images; they are never started by a plain `docker compose up`.
   worker-image:
+    profiles: ["build"]
     build:
       context: .
       target: worker
@@ -56,6 +66,7 @@ services:
     network_mode: none
 
   sandbox-image:
+    profiles: ["build"]
     build:
       context: .
       dockerfile: containers/sandbox.Dockerfile

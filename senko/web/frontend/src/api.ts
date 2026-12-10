@@ -18,6 +18,8 @@ export interface LlmSettings {
   fetched_at: string | null;
   api_key_set: boolean;
   api_key_hint: string;
+  provider_routing: string;
+  api_style: string;
 }
 
 export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
@@ -35,6 +37,7 @@ export interface TargetDraft {
   notes: string | null;
   bulk: boolean;
   llm_profile_id?: string | null;
+  budget_usd?: number;
 }
 
 export interface Finding {
@@ -59,6 +62,8 @@ export interface Run {
   model: string;
   run_name: string | null;
   llm_profile?: string | null;
+  budget_usd?: number;
+  cost_usd?: number | null;
   exit_code: number | null;
   error: string | null;
   finding_count?: number;
@@ -225,6 +230,7 @@ export type LlmProfileIn = {
   provider: string;
   thinking_level: string;
   default_model: string;
+  provider_routing: string;
   api_key?: string;
 };
 
@@ -299,7 +305,8 @@ export const api = {
     ),
   finding: (runId: string, findingId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/findings/${encodeURIComponent(findingId)}`),
-  startRun: (targetId: string) => call<Run>("POST", `/api/targets/${targetId}/runs`),
+  startRun: (targetId: string, budgetUsd?: number) =>
+    call<Run>("POST", `/api/targets/${targetId}/runs`, budgetUsd === undefined ? undefined : { budget_usd: budgetUsd }),
   stopRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/stop`),
   targetLive: (targetId: string, runId?: string) =>
     call<Flow>("GET", `/api/targets/${targetId}/live${runId ? `?run_id=${runId}` : ""}`),

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS targets (
     notes          TEXT,
     bulk           INTEGER NOT NULL DEFAULT 0,
     created_at     TEXT NOT NULL,
-    llm_profile_id TEXT
+    llm_profile_id TEXT,
+    budget_usd     REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS targets_tenant ON targets(tenant_id);
 CREATE TABLE IF NOT EXISTS runs (
@@ -64,7 +65,9 @@ CREATE TABLE IF NOT EXISTS runs (
     created_at  TEXT NOT NULL,
     started_at  TEXT,
     ended_at    TEXT,
-    llm_profile TEXT
+    llm_profile TEXT,
+    budget_usd  REAL NOT NULL DEFAULT 0,
+    cost_usd    REAL
 );
 CREATE INDEX IF NOT EXISTS runs_target ON runs(target_id);
 """
@@ -168,10 +171,17 @@ class Store:
                 conn.execute("DROP TABLE runs_v2")
                 conn.execute("DROP TABLE projects")
         # v3 -> v4: LLM profile per target, profile name recorded per run.
-        for table, column in (("targets", "llm_profile_id"), ("runs", "llm_profile")):
+        # v4 -> v5: USD budget per target and run, spend per run.
+        for table, column, decl in (
+            ("targets", "llm_profile_id", "TEXT"),
+            ("runs", "llm_profile", "TEXT"),
+            ("targets", "budget_usd", "REAL NOT NULL DEFAULT 0"),
+            ("runs", "budget_usd", "REAL NOT NULL DEFAULT 0"),
+            ("runs", "cost_usd", "REAL"),
+        ):
             cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     # -- settings -------------------------------------------------------------
@@ -238,8 +248,8 @@ class Store:
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
-                " run_level, goal, model, notes, bulk, created_at, llm_profile_id)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -254,6 +264,7 @@ class Store:
                     int(bool(data.get("bulk"))),
                     now(),
                     data.get("llm_profile_id"),
+                    float(data.get("budget_usd") or 0),
                 ),
             )
         target = self.get_target(target_id)
@@ -264,8 +275,8 @@ class Store:
         with self._lock, self._conn:
             self._conn.execute(
                 "UPDATE targets SET name = ?, scope = ?, exclude_list = ?, guard_template = ?,"
-                " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?"
-                " WHERE id = ?",
+                " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
+                " budget_usd = ? WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),
@@ -277,6 +288,7 @@ class Store:
                     data.get("notes"),
                     int(bool(data.get("bulk"))),
                     data.get("llm_profile_id"),
+                    float(data.get("budget_usd") or 0),
                     target_id,
                 ),
             )
@@ -309,14 +321,20 @@ class Store:
         return data
 
     def create_run(
-        self, target_id: str, *, max_turns: int, model: str, llm_profile: str | None = None
+        self,
+        target_id: str,
+        *,
+        max_turns: int,
+        model: str,
+        llm_profile: str | None = None,
+        budget_usd: float = 0,
     ) -> dict[str, Any]:
         run_id = new_id("run")
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO runs(id, target_id, status, max_turns, model, created_at, llm_profile)"
-                " VALUES(?, ?, 'queued', ?, ?, ?, ?)",
-                (run_id, target_id, max_turns, model, now(), llm_profile),
+                "INSERT INTO runs(id, target_id, status, max_turns, model, created_at, llm_profile,"
+                " budget_usd) VALUES(?, ?, 'queued', ?, ?, ?, ?, ?)",
+                (run_id, target_id, max_turns, model, now(), llm_profile, budget_usd),
             )
         run = self.get_run(run_id)
         assert run is not None
