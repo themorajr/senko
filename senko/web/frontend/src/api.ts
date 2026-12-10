@@ -86,9 +86,17 @@ export interface TargetDraft {
   source_read_only?: boolean;
   /** Mission runs: workers the Planner may run at once (1-8, default 3). */
   max_workers?: number;
+  /** Only test between these times of day; empty = any time. */
+  test_window?: TestWindow | null;
   /** Sent on save. Secrets: omit (undefined) to keep the stored value. */
   auth?: AuthIn | null;
   auth_clear?: AuthSecret[];
+}
+
+export interface TestWindow {
+  start: string; // "23:00"
+  end: string; // "03:00" (before start = crosses midnight)
+  tz: string; // IANA zone, e.g. "Asia/Bangkok"
 }
 
 export type OtpMode = "none" | "totp" | "operator";
@@ -181,6 +189,8 @@ export interface Run {
   max_turns: number;
   model: string;
   run_name: string | null;
+  /** Why a paused run waits: "operator", "window" (test window) or "extend" (Main's question). */
+  pause_reason?: string;
   llm_profile?: string | null;
   budget_usd?: number;
   cost_usd?: number | null;
@@ -476,6 +486,8 @@ export const api = {
   boardArtifact: (runId: string, artifactId: string) =>
     call<BoardArtifact & { content: string; truncated: boolean }>("GET", `/api/runs/${runId}/board/artifacts/${artifactId}`),
   stopRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/stop`),
+  pauseRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/pause`),
+  resumeRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/resume`),
   targetLive: (targetId: string, runId?: string) =>
     call<Flow>("GET", `/api/targets/${targetId}/live${runId ? `?run_id=${runId}` : ""}`),
   agentEvents: (runId: string, agentId: string) =>

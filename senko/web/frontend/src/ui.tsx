@@ -49,12 +49,14 @@ export function Button({
   kind = "primary",
   disabled,
   type = "button",
+  title,
 }: {
   children: ReactNode;
   onClick?: () => void;
   kind?: "primary" | "ghost" | "danger";
   disabled?: boolean;
   type?: "button" | "submit";
+  title?: string;
 }) {
   const styles = {
     primary: "bg-bolt text-black hover:bg-bolt-bright shadow-[0_0_18px_rgba(31,182,255,0.35)]",
@@ -64,6 +66,7 @@ export function Button({
   return (
     <button
       type={type}
+      title={title}
       onClick={onClick}
       disabled={disabled}
       className={cx(
@@ -80,6 +83,8 @@ const STATUS_STYLES: Record<string, string> = {
   running: "bg-bolt/15 text-bolt-bright border-bolt/40",
   queued: "bg-slate-500/10 text-slate-300 border-slate-500/30",
   stopping: "bg-amber-500/10 text-amber-300 border-amber-500/30",
+  pausing: "bg-amber-500/10 text-amber-300 border-amber-500/30",
+  paused: "bg-violet-500/10 text-violet-300 border-violet-500/30",
   completed: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
   stopped: "bg-slate-500/10 text-slate-300 border-slate-500/30",
   failed: "bg-red-500/10 text-red-300 border-red-500/30",

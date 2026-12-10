@@ -20,6 +20,9 @@ export interface TargetForm {
   sourceDir: string; // relative to the server's sources folder
   sourceReadOnly: boolean;
   workers: string; // mission runs: workers at once (1-8)
+  windowStart: string; // "" = any time
+  windowEnd: string;
+  windowTz: string;
   auth: AuthForm;
 }
 
@@ -87,6 +90,9 @@ export const emptyForm: TargetForm = {
   sourceDir: "",
   sourceReadOnly: true,
   workers: "3",
+  windowStart: "",
+  windowEnd: "",
+  windowTz: localZone(),
 };
 
 /** "" / 0 / invalid -> 0 (unlimited). */
@@ -99,6 +105,14 @@ export function formatUsd(value: number | null | undefined): string {
   if (value === null || value === undefined) return "–";
   if (value === 0) return "$0";
   return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
+}
+
+function localZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
 }
 
 export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth?: AuthPublic | null): TargetForm {
@@ -119,6 +133,9 @@ export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth
     sourceDir: draft.source_dir ?? "",
     sourceReadOnly: draft.source_read_only ?? true,
     workers: String(draft.max_workers ?? 3),
+    windowStart: draft.test_window?.start ?? "",
+    windowEnd: draft.test_window?.end ?? "",
+    windowTz: draft.test_window?.tz || localZone(),
   };
 }
 
@@ -168,6 +185,7 @@ export function draftFrom(f: TargetForm): TargetDraft {
     source_dir: f.sourceDir.trim(),
     source_read_only: f.sourceReadOnly,
     max_workers: Math.min(8, Math.max(1, Math.round(Number(f.workers)) || 3)),
+    test_window: f.windowStart && f.windowEnd ? { start: f.windowStart, end: f.windowEnd, tz: f.windowTz.trim() || "UTC" } : null,
   };
 }
 
@@ -370,6 +388,29 @@ export function TargetFields({
       </div>
 
       <AuthFields auth={form.auth} set={(patch) => set({ auth: { ...form.auth, ...patch } })} problems={problems} />
+
+      <Field
+        label="Test window"
+        hint={
+          form.windowStart && form.windowEnd
+            ? "Runs only test inside this window: Senko pauses the run when it closes and resumes it when it opens. An end before the start crosses midnight."
+            : "Optional. Empty = any time. For example 23:00 to 03:00."
+        }
+        problems={problems}
+        name="test_window"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="time" className={inputClass + " !w-32"} value={form.windowStart} onChange={(e) => set({ windowStart: e.target.value })} aria-label="Window start" />
+          <span className="text-sm text-slate-500">to</span>
+          <input type="time" className={inputClass + " !w-32"} value={form.windowEnd} onChange={(e) => set({ windowEnd: e.target.value })} aria-label="Window end" />
+          <input className={inputClass + " !w-56 font-mono"} value={form.windowTz} onChange={(e) => set({ windowTz: e.target.value })} placeholder="Asia/Bangkok" aria-label="Time zone" />
+          {(form.windowStart || form.windowEnd) && (
+            <Button kind="ghost" type="button" onClick={() => set({ windowStart: "", windowEnd: "" })}>
+              Clear
+            </Button>
+          )}
+        </div>
+      </Field>
 
       <Field label="Notes for the agents" hint="Focus areas, rules of engagement. Put logins under Authentication.">
         <textarea className={inputClass + " min-h-[80px]"} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />

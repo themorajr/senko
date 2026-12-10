@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Bug, ClipboardList, History, KeyRound, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
+import { Activity, ArrowLeft, Bug, ClipboardList, Clock, History, KeyRound, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
@@ -10,7 +10,12 @@ import ThunderlinePanel from "./Thunderline";
 import { SeverityBadge, SeverityChips } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
-const ACTIVE = new Set(["queued", "running", "stopping"]);
+const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
+const PAUSE_REASONS: Record<string, string> = {
+  operator: "paused by you",
+  window: "waiting for the test window",
+  extend: "waiting for your answer: extend or finish",
+};
 
 export type Tab = "findings" | "board" | "flow" | "live" | "thunderline" | "runs";
 
@@ -123,6 +128,11 @@ export default function TargetPage({
           <p className="mt-1 text-sm text-slate-400">
             Guard: {target.guard_template} · Level: {target.run_level} · Model: {target.model} · Budget:{" "}
             {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"} · Workers: {target.max_workers ?? 3}
+            {target.test_window?.start && (
+              <span className="ml-1 inline-flex items-center gap-1" title="Senko pauses the run outside this window and resumes it when it opens">
+                · <Clock className="h-3.5 w-3.5" /> {target.test_window.start}-{target.test_window.end} ({target.test_window.tz})
+              </span>
+            )}
             {target.bulk && " · Bulk"}
             {target.auth?.enabled && (
               <span className="ml-1 inline-flex items-center gap-1 text-bolt-bright" title="Agents log in with the test account">
@@ -415,12 +425,38 @@ export default function TargetPage({
                   >
                     <Workflow className="h-3.5 w-3.5" /> Agent flow
                   </Button>
-                  {ACTIVE.has(r.status) && r.status !== "stopping" && (
+                  {r.status === "running" && r.mode !== "blackboard" && (
+                    <Button
+                      kind="ghost"
+                      title="Stop the engine but keep the session; Resume continues where it stopped"
+                      onClick={() => api.pauseRun(r.id).then(load).catch((e) => setError(e instanceof ApiError ? e.message : String(e)))}
+                    >
+                      <Pause className="h-3.5 w-3.5" /> Pause
+                    </Button>
+                  )}
+                  {r.status === "paused" && r.pause_reason !== "extend" && (
+                    <Button
+                      kind="ghost"
+                      onClick={() => api.resumeRun(r.id).then(load).catch((e) => setError(e instanceof ApiError ? e.message : String(e)))}
+                    >
+                      <Play className="h-3.5 w-3.5" /> Resume
+                    </Button>
+                  )}
+                  {ACTIVE.has(r.status) && r.status !== "stopping" && r.status !== "pausing" && (
                     <Button kind="danger" onClick={() => api.stopRun(r.id).then(load).catch((e) => setError(String(e.message ?? e)))}>
                       <Square className="h-3.5 w-3.5" /> Stop
                     </Button>
                   )}
                 </div>
+                {r.status === "paused" && (
+                  <p className="mt-2 text-xs text-violet-300">
+                    Paused: {PAUSE_REASONS[r.pause_reason ?? ""] ?? "paused"}
+                    {r.pause_reason === "window" && target.test_window?.start
+                      ? ` (${target.test_window.start}-${target.test_window.end} ${target.test_window.tz})`
+                      : ""}
+                    .
+                  </p>
+                )}
                 {r.status === "failed" && r.error && (
                   <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-black/60 p-3 font-mono text-xs text-red-300">{r.error}</pre>
                 )}
