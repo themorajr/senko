@@ -14,6 +14,9 @@ Endpoints (all JSON, under ``/api``):
 - ``GET      /runs/{id}/flow``             agent-flow graph + live agent list
 - ``GET      /runs/{id}/agents/{aid}/events``  one agent's live transcript
 - ``GET/POST /runs/{id}/steer``            operator instructions to running agents
+- ``GET/POST /runs/{id}/chat``             Thunderline: two-way chat with the run's agents
+- ``POST     /runs/{id}/requests/{rid}/answer``  answer an agent's operator-input request
+- ``GET      /requests``                   open operator-input requests of every active run
 - ``GET      /targets/{id}/live``          the run a target page should show live
 
 The browser app (SPA) is served from ``/`` when a built bundle is present.
@@ -21,9 +24,7 @@ The browser app (SPA) is served from ``/`` when a built bundle is present.
 
 from __future__ import annotations
 
-import json
 import logging
-import secrets
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
@@ -35,6 +36,16 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from senko.api.auth import (
+    OTP_MODES,
+    empty_auth,
+    load_redactions,
+    merge_auth,
+    redact,
+    save_redactions,
+    secret_values,
+)
+from senko.api.channel import pending_requests, queue_item, read_chat, read_requests
 from senko.api.db import Store, compact_findings, new_id, now
 from senko.api.flow import FlowCache, agent_events, read_steering, run_log
 from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
@@ -51,12 +62,7 @@ from senko.api.llm import (
     routing_slugs,
 )
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
-from strix.core.operator_inbox import (
-    DONE_DIR_NAME,
-    MAX_MESSAGE_CHARS,
-    inbox_dir,
-    write_json_atomic,
-)
+from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
 from strix.core.scope_guard import TEMPLATES
 from strix.interface.viewer.transcript import (
     build_run_state,
@@ -113,6 +119,27 @@ class SteerIn(BaseModel):
     agent_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
+class ChatIn(SteerIn):
+    pass
+
+
+class AnswerIn(BaseModel):
+    value: str = Field(min_length=1, max_length=MAX_ANSWER_CHARS)
+
+
+class AuthIn(BaseModel):
+    """Target Authentication. Secrets: ``None`` keeps the stored value."""
+
+    login_url: str = Field(default="", max_length=2000)
+    instructions: str = Field(default="", max_length=8000)
+    username: str = Field(default="", max_length=500)
+    otp_mode: Literal["none", "totp", "operator"] = "none"
+    password: str | None = Field(default=None, max_length=1000)
+    cookies: str | None = Field(default=None, max_length=16000)
+    headers: str | None = Field(default=None, max_length=16000)
+    totp_secret: str | None = Field(default=None, max_length=200)
+
+
 class TargetIn(BaseModel):
     name: str = Field(default="", max_length=120)
     scope: list[str]
@@ -125,6 +152,8 @@ class TargetIn(BaseModel):
     bulk: bool = False
     llm_profile_id: str | None = None
     budget_usd: float = Field(default=0, ge=0, le=100_000, allow_inf_nan=False)
+    auth: AuthIn | None = None
+    auth_clear: list[Literal["password", "cookies", "headers", "totp_secret"]] = []
 
 
 class RunStartIn(BaseModel):
@@ -277,7 +306,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             stop_event.set()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.6.1", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.6.2", lifespan=lifespan)
     app.state.store = store
     app.state.sync_runs = sync_runs
 
@@ -290,6 +319,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "run_levels": [{"id": k, **v} for k, v in RUN_LEVELS.items()],
             "thinking_levels": list(THINKING_LEVELS),
             "providers": list(PROVIDERS),
+            "otp_modes": list(OTP_MODES),
         }
 
     @app.get("/api/settings/llm")
@@ -432,8 +462,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             for t in store.list_targets(tenant_id)
         ]
 
-    def clean_target(body: TargetIn) -> dict[str, Any]:
-        data = body.model_dump()
+    def clean_target(
+        body: TargetIn, stored_auth: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Validated target fields, plus its merged authentication settings."""
+        data = body.model_dump(exclude={"auth", "auth_clear"})
         data["scope"] = [s.strip() for s in data["scope"] if s.strip()]
         data["exclude"] = [s.strip() for s in data["exclude"] if s.strip()]
         data["llm_profile_id"] = data["llm_profile_id"] or None
@@ -453,22 +486,35 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             problems.append(
                 {"field": "scope", "message": "Add at least one URL, domain or IP (not only CIDR)."}
             )
+        auth, auth_problems = merge_auth(
+            stored_auth or empty_auth(),
+            body.auth.model_dump() if body.auth else None,
+            list(body.auth_clear),
+        )
+        problems += auth_problems
         if problems:
             raise HTTPException(status_code=422, detail=problems)
-        return data
+        return data, auth
 
     @app.post("/api/tenants/{tenant_id}/targets", status_code=201)
     def create_target(tenant_id: str, body: TargetIn) -> dict[str, Any]:
         _tenant_or_404(tenant_id)
-        return store.create_target(tenant_id, clean_target(body))
+        data, auth = clean_target(body)
+        created = store.create_target(tenant_id, data)
+        store.set_target_auth(created["id"], auth)
+        return _target_or_404(created["id"])
 
     @app.put("/api/targets/{target_id}")
     def update_target(target_id: str, body: TargetIn) -> dict[str, Any]:
-        """Edit every field of a target. A run in progress keeps its old settings."""
+        """Edit every field of a target. A run in progress keeps its old settings.
+
+        Secret auth fields left out keep their stored value; ``auth_clear`` removes them.
+        """
         _target_or_404(target_id)
-        updated = store.update_target(target_id, clean_target(body))
-        assert updated is not None
-        return updated
+        data, auth = clean_target(body, store.get_target_auth(target_id))
+        store.update_target(target_id, data)
+        store.set_target_auth(target_id, auth)
+        return _target_or_404(target_id)
 
     @app.get("/api/targets/{target_id}")
     def get_target(target_id: str) -> dict[str, Any]:
@@ -526,7 +572,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             llm_profile=llm["name"],
             budget_usd=budget,
         )
-        spec = build_run_spec(target, run, llm, data, store.get_tenant(target["tenant_id"]))
+        auth = store.get_target_auth(target_id)
+        spec = build_run_spec(
+            target, run, llm, data, store.get_tenant(target["tenant_id"]), auth=auth
+        )
+        save_redactions(spec.workdir, secret_values(auth))
         try:
             handle = runner.start(spec)
         except Exception as exc:
@@ -563,6 +613,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             threading.Thread(target=runner.stop, args=(run["handle"],), daemon=True).start()
         return _run_or_404(run_id)
 
+    def masked(run_id: str, payload: Any) -> Any:
+        """Mask the target's secrets (and operator answers) in run data."""
+        return redact(payload, load_redactions(data / "runs" / run_id))
+
     @app.get("/api/runs/{run_id}/data/{kind}")
     def run_data(run_id: str, kind: str) -> Any:
         _run_or_404(run_id)
@@ -570,13 +624,13 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if run_dir is None:
             return {"ready": False}
         if kind == "summary":
-            return read_run_summary(run_dir)
+            return masked(run_id, read_run_summary(run_dir))
         if kind == "transcript":
-            return build_run_state(run_dir)
+            return masked(run_id, build_run_state(run_dir))
         if kind == "vulnerabilities":
-            return read_vulnerabilities(run_dir)
+            return masked(run_id, read_vulnerabilities(run_dir))
         if kind == "report":
-            return {"markdown": read_report_markdown(run_dir)}
+            return masked(run_id, {"markdown": read_report_markdown(run_dir)})
         raise HTTPException(status_code=404, detail="unknown data kind")
 
     @app.get("/api/runs/{run_id}/findings/{finding_id}")
@@ -586,7 +640,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         vulns = read_vulnerabilities(run_dir) if run_dir else []
         for vuln in vulns:
             if isinstance(vuln, dict) and str(vuln.get("id")) == finding_id:
-                return vuln
+                return dict(masked(run_id, vuln))
         raise HTTPException(status_code=404, detail="finding not found")
 
     # -- live view, agent flow, steering -------------------------------------
@@ -603,7 +657,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         }
         if run_dir is None:
             return {**base, "ready": False, "nodes": [], "edges": [], "agents": [], "steering": []}
-        return {**base, **flows.get(run_dir)}
+        return {**base, **masked(run["id"], flows.get(run_dir))}
 
     @app.get("/api/runs/{run_id}/flow")
     def run_flow(run_id: str) -> dict[str, Any]:
@@ -632,7 +686,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         run_dir = _run_dir_of(run_id)
         if run_dir is None:
             return {"agent": None, "events": [], "truncated": False}
-        return agent_events(run_dir, agent_id, after=max(0, after))
+        return dict(masked(run_id, agent_events(run_dir, agent_id, after=max(0, after))))
 
     @app.get("/api/runs/{run_id}/log")
     def run_log_view(run_id: str, after: int = 0) -> dict[str, Any]:
@@ -647,44 +701,106 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "engine_log": log_tail(data / "runs" / run_id, 60),
         }
         if run_dir is None:
-            return {**base, "agents": [], "events": [], "truncated": False}
-        return {**base, **run_log(run_dir, after=max(0, after))}
+            return dict(masked(run_id, {**base, "agents": [], "events": [], "truncated": False}))
+        return dict(masked(run_id, {**base, **run_log(run_dir, after=max(0, after))}))
 
     @app.get("/api/runs/{run_id}/steer")
     def list_steering(run_id: str) -> list[dict[str, Any]]:
         _run_or_404(run_id)
         run_dir = _run_dir_of(run_id)
-        return read_steering(run_dir) if run_dir else []
+        return list(masked(run_id, read_steering(run_dir))) if run_dir else []
 
-    @app.post("/api/runs/{run_id}/steer", status_code=202)
-    def steer(run_id: str, body: SteerIn) -> dict[str, Any]:
+    def _live_run_dir(run_id: str) -> Path:
         run = _run_or_404(run_id)
         if run["status"] not in ("running", "queued"):
             raise HTTPException(status_code=409, detail=f"run is {run['status']}")
         run_dir = _run_dir_of(run_id)
         if run_dir is None:
             raise HTTPException(status_code=409, detail="the run has not started its agents yet")
+        return run_dir
+
+    def _send(run_id: str, body: SteerIn, kind: str) -> dict[str, Any]:
+        run_dir = _live_run_dir(run_id)
         message = body.message.strip()
         if not message:
-            raise HTTPException(status_code=422, detail="write an instruction")
-        steer_id = f"st_{secrets.token_hex(6)}"
-        item = {
-            "id": steer_id,
-            "agent_id": body.agent_id,
-            "message": message,
-            "created_at": now(),
+            raise HTTPException(status_code=422, detail="write a message")
+        item = {"kind": kind, "agent_id": body.agent_id, "message": message}
+        prefix = "ch" if kind == "chat" else "st"
+        return queue_item(run_dir, item, prefix=prefix, wait_seconds=steer_wait_seconds)
+
+    @app.post("/api/runs/{run_id}/steer", status_code=202)
+    def steer(run_id: str, body: SteerIn) -> dict[str, Any]:
+        return _send(run_id, body, "steer")
+
+    # -- Thunderline: two-way chat and operator-input requests ----------------
+
+    @app.get("/api/runs/{run_id}/chat")
+    def run_chat(run_id: str) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        run_dir = _run_dir_of(run_id)
+        base = {
+            "run_id": run_id,
+            "run_status": run["status"],
+            "active": run["status"] in _ACTIVE,
+            "ready": run_dir is not None,
         }
-        folder = inbox_dir(run_dir)
-        write_json_atomic(folder / f"{steer_id}.json", item)
-        # The engine polls every second; wait briefly so the answer is final.
-        done = folder / DONE_DIR_NAME / f"{steer_id}.json"
-        deadline = time.monotonic() + steer_wait_seconds
-        while time.monotonic() < deadline:
-            if done.is_file():
-                with suppress(OSError, ValueError):
-                    return dict(json.loads(done.read_text(encoding="utf-8")))
-            time.sleep(0.2)
-        return {**item, "status": "queued", "error": None}
+        if run_dir is None:
+            return {**base, "messages": []}
+        return {**base, "messages": masked(run_id, read_chat(run_dir))}
+
+    @app.post("/api/runs/{run_id}/chat", status_code=202)
+    def chat(run_id: str, body: ChatIn) -> dict[str, Any]:
+        return _send(run_id, body, "chat")
+
+    @app.get("/api/requests")
+    def open_requests() -> list[dict[str, Any]]:
+        """Pending operator-input requests of every active run (for the popup)."""
+        out: list[dict[str, Any]] = []
+        for run in store.list_runs():
+            if run["status"] not in _ACTIVE:
+                continue
+            run_dir = _run_dir_of(run["id"])
+            if run_dir is None:
+                continue
+            target = store.get_target(run["target_id"]) or {}
+            tenant = store.get_tenant(target.get("tenant_id") or "") or {}
+            out.extend(
+                {
+                    **masked(run["id"], item),
+                    "run_id": run["id"],
+                    "target_id": run["target_id"],
+                    "target_name": target.get("name"),
+                    "tenant_name": tenant.get("name"),
+                }
+                for item in pending_requests(run_dir)
+            )
+        return out
+
+    @app.post("/api/runs/{run_id}/requests/{request_id}/answer", status_code=202)
+    def answer_request(run_id: str, request_id: str, body: AnswerIn) -> dict[str, Any]:
+        run_dir = _live_run_dir(run_id)
+        request = next((r for r in read_requests(run_dir) if r.get("id") == request_id), None)
+        if request is None:
+            raise HTTPException(status_code=404, detail="request not found")
+        if request.get("status") != "pending":
+            raise HTTPException(status_code=409, detail=f"the request is {request['status']}")
+        value = body.value.strip()
+        if not value:
+            raise HTTPException(status_code=422, detail="type the answer")
+        # Mask the answer in everything served later (it lands in the transcript).
+        save_redactions(data / "runs" / run_id, [value])
+        result = queue_item(
+            run_dir,
+            {"kind": "answer", "request_id": request_id, "value": value},
+            prefix="an",
+            wait_seconds=steer_wait_seconds,
+        )
+        return {
+            "id": result.get("id"),
+            "request_id": request_id,
+            "status": result.get("status"),
+            "error": result.get("error"),
+        }
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

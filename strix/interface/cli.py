@@ -13,6 +13,7 @@ from rich.live import Live
 from rich.panel import Panel
 from rich.text import Text
 
+from strix.agents.factory import register_agent_tools
 from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
@@ -20,6 +21,7 @@ from strix.core.operator_inbox import watch_operator_inbox
 from strix.core.runner import run_strix_scan
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
+from strix.tools.operator import operator_tools
 
 from .utils import (
     build_live_stats_text,
@@ -248,7 +250,9 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
 
             update_thread = threading.Thread(target=update_status, daemon=True)
             update_thread.start()
-            # Lets the Senko API steer this headless run's agents through files.
+            # Lets the Senko API steer this headless run's agents through files,
+            # and the agents answer back (Thunderline, operator input, TOTP).
+            register_agent_tools(*operator_tools())
             inbox_task = asyncio.create_task(
                 watch_operator_inbox(coordinator, report_state.get_run_dir())
             )

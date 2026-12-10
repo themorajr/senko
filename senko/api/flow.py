@@ -24,7 +24,7 @@ import json
 import threading
 from typing import TYPE_CHECKING, Any
 
-from strix.core.operator_inbox import DONE_DIR_NAME, OPERATOR_PREFIX, inbox_dir
+from strix.core.operator_inbox import CHAT_PREFIX, DONE_DIR_NAME, OPERATOR_PREFIX, inbox_dir
 from strix.core.paths import runtime_state_dir
 from strix.interface.viewer.transcript import (
     build_run_state,
@@ -73,11 +73,12 @@ def read_steering(run_dir: Path) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for path in folder.glob("*.json"):
         item = _load_json(path, {})
-        if isinstance(item, dict):
+        if isinstance(item, dict) and item.get("kind") != "answer":
             items.append({**item, "status": "queued", "error": None})
     for path in (folder / DONE_DIR_NAME).glob("*.json"):
         item = _load_json(path, {})
-        if isinstance(item, dict):
+        # Answers to input requests are private to the waiting agent.
+        if isinstance(item, dict) and item.get("kind") != "answer":
             items.append(item)
     items.sort(key=lambda i: str(i.get("created_at") or i.get("processed_at") or ""))
     return items
@@ -94,7 +95,10 @@ def _result_dict(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _strip_operator(text: str) -> str:
-    return text[len(OPERATOR_PREFIX) :].strip() if text.startswith(OPERATOR_PREFIX) else text
+    for prefix in (OPERATOR_PREFIX, CHAT_PREFIX):
+        if text.startswith(prefix):
+            return text[len(prefix) :].strip()
+    return text
 
 
 def _agent_rows(
@@ -360,7 +364,7 @@ def _event_rows(state: dict[str, Any], agent_id: str | None, after: int) -> list
         if event["type"] == "chat":
             content = str(data.get("content") or "")
             role = data.get("role")
-            operator = role == "user" and content.startswith(OPERATOR_PREFIX)
+            operator = role == "user" and content.startswith((OPERATOR_PREFIX, CHAT_PREFIX))
             row["kind"] = "operator" if operator or role == "user" else str(role)
             row["text"] = _clip(_strip_operator(content), EVENT_TEXT_CHARS)
         elif event["type"] == "tool":

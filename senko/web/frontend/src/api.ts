@@ -5,6 +5,7 @@ export interface Meta {
   run_levels: { id: string; label: string; max_turns: number; needs_goal: boolean }[];
   thinking_levels: string[];
   providers: string[];
+  otp_modes?: string[];
 }
 
 export interface LlmSettings {
@@ -38,6 +39,76 @@ export interface TargetDraft {
   bulk: boolean;
   llm_profile_id?: string | null;
   budget_usd?: number;
+  /** Sent on save. Secrets: omit (undefined) to keep the stored value. */
+  auth?: AuthIn | null;
+  auth_clear?: AuthSecret[];
+}
+
+export type OtpMode = "none" | "totp" | "operator";
+export type AuthSecret = "password" | "cookies" | "headers" | "totp_secret";
+
+/** What the server returns: secrets are never sent back, only whether they are set. */
+export interface AuthPublic {
+  login_url: string;
+  instructions: string;
+  username: string;
+  otp_mode: OtpMode;
+  password_set: boolean;
+  cookies_set: boolean;
+  headers_set: boolean;
+  totp_secret_set: boolean;
+  enabled: boolean;
+}
+
+export interface AuthIn {
+  login_url: string;
+  instructions: string;
+  username: string;
+  otp_mode: OtpMode;
+  password?: string;
+  cookies?: string;
+  headers?: string;
+  totp_secret?: string;
+}
+
+export interface InputRequest {
+  id: string;
+  agent_id: string | null;
+  agent_name: string | null;
+  question: string;
+  kind: "otp" | "captcha" | "text";
+  status: "pending" | "answered" | "timeout" | "expired" | "cancelled";
+  created_at: string;
+  expires_at: string;
+  timeout_seconds: number;
+  seconds_left?: number;
+  closed_at?: string;
+  run_id?: string;
+  target_id?: string;
+  target_name?: string;
+  tenant_name?: string;
+}
+
+export interface ChatEntry {
+  id: string;
+  role: "operator" | "agent";
+  kind: "chat" | "steer" | "reply" | "request";
+  agent_id: string | null;
+  agent_name?: string | null;
+  reply_to?: string | null;
+  message: string;
+  status?: "queued" | "delivered" | "rejected";
+  error?: string | null;
+  request?: InputRequest;
+  created_at: string | null;
+}
+
+export interface Chat {
+  run_id: string;
+  run_status: string;
+  active: boolean;
+  ready: boolean;
+  messages: ChatEntry[];
 }
 
 export interface Finding {
@@ -97,7 +168,8 @@ export interface Tenant {
   last_activity: string | null;
 }
 
-export interface Target extends TargetDraft {
+export interface Target extends Omit<TargetDraft, "auth"> {
+  auth?: AuthPublic;
   id: string;
   tenant_id: string;
   created_at: string;
@@ -317,6 +389,16 @@ export const api = {
     ),
   steer: (runId: string, message: string, agentId?: string | null) =>
     call<Steering>("POST", `/api/runs/${runId}/steer`, { message, agent_id: agentId ?? null }),
+  chat: (runId: string) => call<Chat>("GET", `/api/runs/${runId}/chat`),
+  sendChat: (runId: string, message: string, agentId?: string | null) =>
+    call<Steering>("POST", `/api/runs/${runId}/chat`, { message, agent_id: agentId ?? null }),
+  openRequests: () => call<InputRequest[]>("GET", "/api/requests"),
+  answerRequest: (runId: string, requestId: string, value: string) =>
+    call<{ id: string; request_id: string; status: string; error: string | null }>(
+      "POST",
+      `/api/runs/${runId}/requests/${requestId}/answer`,
+      { value }
+    ),
   runSummary: (runId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/data/summary`),
 };

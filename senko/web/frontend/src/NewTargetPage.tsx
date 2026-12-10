@@ -61,7 +61,7 @@ export default function NewTargetPage({
       const res = await api.parseInstruction(text);
       setForm((f) => {
         const next = formFrom(res.target, false);
-        return { ...next, name: f.name, profileId: f.profileId, model: res.target.model || f.model };
+        return { ...next, name: f.name, profileId: f.profileId, model: res.target.model || f.model, auth: f.auth };
       });
       setProblems(res.problems);
       setMode("form");
