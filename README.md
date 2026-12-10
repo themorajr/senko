@@ -127,10 +127,15 @@ Pick the mode next to **Start run**:
 - **Blackboard (beta)**: the run is a board of tasks. Each task runs as its own Strix *worker*
   (one task, fresh context, no sub-agents), which records facts (endpoints, tech, accounts) and
   findings on the shared board as it goes and always ends with a **handoff**: done, partial or
-  blocked, what it tried, and the next steps it suggests. The planner turns handoffs into the next
-  tasks; you can add or cancel tasks on the **Board** tab and search every worker's raw log there.
-  Findings are merged by endpoint + parameter + vulnerability class. Workers at once:
-  `SENKO_MAX_WORKERS` (default 1).
+  blocked, what it tried, and the next steps it suggests. The **Planner** (an LLM on the target's
+  profile and model, a fresh session on every wake) reads the board and handoffs and adds the next
+  tasks with prerequisites, skipping duplicates. **Main** speaks only at checkpoints: forks the
+  Planner escalates, Critical findings, every 25% of the turn budget, and when the turn budget runs
+  out with work left it asks you in the popup whether to extend (no answer in 10 minutes = finish).
+  At the end Main writes the mission report (Board tab, **Final report**). You can add or cancel
+  tasks on the **Board** tab and search every worker's raw log there. Findings are merged by
+  endpoint + parameter + vulnerability class. Workers at once: `SENKO_MAX_WORKERS` (default 1).
+  `SENKO_PLANNER=rules` plans with fixed rules instead of the LLM.
 
 Data: with Docker Compose, a PostgreSQL database (service `db`, volume `senko-pg`); on the first
 start an existing SQLite `senko.db` is copied in once and kept as `senko.db.migrated`. Without
