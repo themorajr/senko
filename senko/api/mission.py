@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from senko.api.board import ROLES, Board, norm_severity, vuln_class
 from senko.api.brain import (
+    MAX_PENDING,
     Brain,
     MissionView,
     Plan,
@@ -91,6 +92,7 @@ BUDGET_STEPS = (25, 50, 75)  # % of the turn budget at which Main logs a checkpo
 EXTEND_OPTION = "Extend by {turns} turns"
 FINISH_OPTION = "Finish now and write the report"
 REPORT_FILE = "report.md"
+STOPPED_NOTE = "the planner stopped it"
 
 
 def internal_url() -> str:
@@ -302,6 +304,13 @@ def charter_text(target: dict[str, Any], run: dict[str, Any]) -> str:
     lines.append(f"Run level: {target.get('run_level')} · model: {run.get('model')}")
     if str(target.get("goal") or "").strip():
         lines.append(f"Goal: {str(target['goal']).strip()}")
+    if str(target.get("notes") or "").strip():
+        lines += [
+            "OPERATOR INSTRUCTIONS (follow these first; they override everything below,",
+            "including stop conditions such as 'stop after one finding' and exclusions",
+            "such as 'exclude XSS'):",
+            str(target["notes"]).strip(),
+        ]
     lines += [
         "Rules of engagement:",
         "- Test only what is in scope; leave out-of-scope hosts and paths alone.",
@@ -659,7 +668,13 @@ class Missions:
             handoff = self.board.write_handoff(
                 task,
                 source="auto",
-                **auto_handoff(run, code, run_dir, self.worker_workdir(run["id"], task["id"])),
+                **auto_handoff(
+                    run,
+                    code,
+                    run_dir,
+                    self.worker_workdir(run["id"], task["id"]),
+                    stopped_by_planner=str(task.get("note") or "").startswith(STOPPED_NOTE),
+                ),
             )
         artifact_ids = self._artifacts(run, task, run_dir)
         self.board.refresh_handoff_links(task["id"], artifact_ids)
@@ -853,7 +868,18 @@ class Missions:
             not seeded
             or bool(self.board.unplanned_handoffs(run["id"]))
             or any(d["kind"] == "escalation" for d in self.board.unhandled_decisions(run["id"]))
+            or self._reported_count(run["id"]) > self._reported_seen(run["id"])
         )
+
+    def _reported_count(self, run_id: str) -> int:
+        """Findings a worker proved and filed (not just suspected leads)."""
+        return sum(
+            1 for f in self.board.findings(run_id) if f["status"] in ("reported", "verified")
+        )
+
+    def _reported_seen(self, run_id: str) -> int:
+        plans = [e for e in self.board.events(run_id, actor="planner") if e["kind"] == "plan"]
+        return int(plans[-1]["detail"].get("reported") or 0) if plans else 0
 
     def _plan(self, run: dict[str, Any], brain: Brain | None) -> None:
         handoffs = self.board.unplanned_handoffs(run["id"])
@@ -861,15 +887,23 @@ class Missions:
             d for d in self.board.unhandled_decisions(run["id"]) if d["kind"] == "escalation"
         ]
         first = not self.board.tasks(run["id"])
+        reported = self._reported_count(run["id"])
         meta: dict[str, Any] = {
             "handoff_ids": [h["id"] for h in handoffs],
             "decision_ids": [d["id"] for d in decisions],
             "first": first,
+            "reported": reported,
         }
         if brain is None:
             self._after_plan(run, None, None, rules=True, **meta)
             return
         view = self.view(run, handoffs, decisions)
+        new_reports = reported - self._reported_seen(run["id"])
+        if new_reports > 0 and not first:
+            view.wake = (
+                f"{new_reports} new finding(s) were reported (proved) since your last wake. "
+                "Check the operator instructions' stop conditions first."
+            )
         self._submit(run, "plan", partial(brain.plan, view, first=first), **meta)
 
     def _after_plan(
@@ -881,6 +915,7 @@ class Missions:
         handoff_ids: list[str],
         decision_ids: list[str],
         first: bool,
+        reported: int = 0,
         rules: bool = False,
     ) -> None:
         if plan is None:
@@ -912,9 +947,21 @@ class Missions:
                 "escalated": bool(plan.escalate),
                 "finished": plan.finished,
                 "handoffs": handoff_ids,
+                "reported": reported,
+                "stop_workers": plan.stop_workers,
             },
             cost_usd=plan.cost_usd or None,
         )
+        if plan.finished and plan.stop_workers:
+            self._stop_workers(run, f"{STOPPED_NOTE}: the mission's stop condition is met")
+            self._close(run, f"Finishing: the Planner reports the stop condition is met. {summary}")
+
+    def _stop_workers(self, run: dict[str, Any], note: str) -> None:
+        for task in self.board.tasks(run["id"]):
+            if task["status"] == "in_progress" and task.get("handle"):
+                self.board.update_task(task["id"], note=note)
+                with contextlib.suppress(Exception):
+                    self.launcher.stop(task["handle"])
 
     def _rules_plan(self, run: dict[str, Any], handoff_ids: list[str], *, first: bool) -> Plan:
         """The 7A rules as a Plan (no LLM, or the LLM call failed)."""
@@ -946,8 +993,11 @@ class Missions:
         refs: dict[str, str] = {}
         added: list[dict[str, str]] = []
         count = len(tasks)
+        pending = sum(1 for t in tasks if t["status"] == "pending")
+        cancel_ids = {task_id for task_id, _ in plan.cancel}
+        pending -= sum(1 for t in tasks if t["status"] == "pending" and t["id"] in cancel_ids)
         for planned in plan.rules_tasks:
-            if count >= MAX_TASKS:
+            if count >= MAX_TASKS or pending >= MAX_PENDING:
                 break
             if _norm_title(planned.title) in taken and planned.parent_id is None:
                 continue
@@ -955,8 +1005,9 @@ class Missions:
             taken.add(_norm_title(planned.title))
             added.append({"id": task["id"], "title": task["title"]})
             count += 1
+            pending += 1
         for item in plan.tasks:
-            if count >= MAX_TASKS:
+            if count >= MAX_TASKS or pending >= MAX_PENDING:
                 break
             parent = by_id.get(item.continue_from or "")
             handoff = self.board.handoff_for(parent["id"]) if parent else None
@@ -985,6 +1036,7 @@ class Missions:
             taken.add(_norm_title(item.title))
             added.append({"id": task["id"], "title": task["title"]})
             count += 1
+            pending += 1
         cancelled: list[str] = []
         cancels = list(plan.cancel)
         if plan.finished and not added:
@@ -996,7 +1048,7 @@ class Missions:
             ]
         for task_id, reason in cancels:
             found = by_id.get(task_id) or self.board.get_task(task_id)
-            if found and found["run_id"] == run["id"] and task["status"] == "pending":
+            if found and found["run_id"] == run["id"] and found["status"] == "pending":
                 note = (
                     f"cancelled by the planner: {reason}" if reason else "cancelled by the planner"
                 )
@@ -1437,6 +1489,8 @@ def auto_handoff(
     code: int,
     run_dir: Path | None,
     workdir: Path,
+    *,
+    stopped_by_planner: bool = False,
 ) -> dict[str, Any]:
     """The handoff of a worker that stopped without writing one."""
     said: list[str] = []
@@ -1454,6 +1508,8 @@ def auto_handoff(
     last = _clip(said[-1], 1500) if said else "The worker left no notes."
     if run["status"] == "stopping":
         status, why = "partial", "The run was stopped by the operator."
+    elif stopped_by_planner:
+        status, why = "partial", "The planner stopped the worker: the stop condition was met."
     elif code in (0, 2):
         status, why = "partial", "The worker used up its turn budget without a handoff."
     else:

@@ -54,6 +54,7 @@ from senko.api.auth import (
     secret_values,
 )
 from senko.api.board import ROLES, Board
+from senko.api.board_flow import build_board_flow, split_agent_id
 from senko.api.channel import pending_requests, queue_item, read_chat, read_requests
 from senko.api.database import database_url
 from senko.api.db import compact_findings, new_id, now, open_store
@@ -1064,6 +1065,15 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         return find_run_dir(data / "runs" / run_id)
 
     def _flow_payload(run: dict[str, Any]) -> dict[str, Any]:
+        if run["mode"] == "blackboard":
+            # Main -> Planner -> tasks; every worker in Live agents (7B-hf1).
+            payload = build_board_flow(run, board, missions, flows)
+            return {
+                "run_id": run["id"],
+                "run_status": run["status"],
+                "active": run["status"] in _ACTIVE,
+                **masked(run["id"], payload),
+            }
         run_dir = _run_dir_of(run["id"])
         base = {
             "run_id": run["id"],
@@ -1098,10 +1108,22 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/runs/{run_id}/agents/{agent_id}/events")
     def run_agent_events(run_id: str, agent_id: str, after: int = 0) -> dict[str, Any]:
         _run_or_404(run_id)
-        run_dir = _run_dir_of(run_id)
+        run_dir, inner = _agent_dir(run_id, agent_id)
         if run_dir is None:
             return {"agent": None, "events": [], "truncated": False}
-        return dict(masked(run_id, agent_events(run_dir, agent_id, after=max(0, after))))
+        result = agent_events(run_dir, inner, after=max(0, after))
+        if inner != agent_id and isinstance(result.get("agent"), dict):
+            result["agent"] = {**result["agent"], "id": agent_id}
+        return dict(masked(run_id, result))
+
+    def _agent_dir(run_id: str, agent_id: str | None) -> tuple[Path | None, str]:
+        """The run dir an agent lives in (a worker's for ``<task>.<agent>`` ids)."""
+        parts = split_agent_id(agent_id or "")
+        if parts is not None:
+            task = board.get_task(parts[0])
+            if task is not None and task["run_id"] == run_id:
+                return missions.worker_run_dir(run_id, parts[0]), parts[1]
+        return _run_dir_of(run_id), agent_id or ""
 
     @app.get("/api/runs/{run_id}/log")
     def run_log_view(run_id: str, after: int = 0) -> dict[str, Any]:
@@ -1139,10 +1161,16 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     def _send(run_id: str, body: SteerIn, kind: str) -> dict[str, Any]:
         run_dir = _live_run_dir(run_id)
+        agent_id = body.agent_id
+        if split_agent_id(agent_id or "") is not None:
+            worker_dir, agent_id = _agent_dir(run_id, agent_id)
+            if worker_dir is None:
+                raise HTTPException(status_code=409, detail="that worker has not started")
+            run_dir = worker_dir
         message = body.message.strip()
         if not message:
             raise HTTPException(status_code=422, detail="write a message")
-        item = {"kind": kind, "agent_id": body.agent_id, "message": message}
+        item = {"kind": kind, "agent_id": agent_id, "message": message}
         prefix = "ch" if kind == "chat" else "st"
         return queue_item(run_dir, item, prefix=prefix, wait_seconds=steer_wait_seconds)
 
