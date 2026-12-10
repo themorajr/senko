@@ -17,6 +17,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
+from senko.api.auth import instruction_section
 from senko.api.levels import RUN_LEVELS
 from senko.api.llm import engine_env
 
@@ -35,7 +36,24 @@ class RunSpec:
     files: dict[str, str] = field(default_factory=dict)
 
 
-def _instruction_text(target: dict[str, Any], tenant: dict[str, Any] | None = None) -> str:
+OPERATOR_CHANNEL = [
+    "",
+    "## Operator channel (Thunderline)",
+    "A human operator watches this scan in Senko and may write to you. A message marked",
+    "[Operator message via Thunderline] expects an answer: reply briefly with",
+    "reply_to_operator (what you are doing, what you found, or what you changed), then",
+    "carry on. [Operator instruction] messages are orders: follow them.",
+    "If you are blocked on something only a human can give (an OTP sent by SMS or e-mail,",
+    "a CAPTCHA), call request_operator_input: only you pause, until the operator answers or",
+    "the timeout passes. On timeout, continue with work that needs no login.",
+]
+
+
+def _instruction_text(
+    target: dict[str, Any],
+    tenant: dict[str, Any] | None = None,
+    auth: dict[str, Any] | None = None,
+) -> str:
     level = RUN_LEVELS[target["run_level"]]
     lines = [f"# Senko target: {target['name']}"]
     if tenant:
@@ -60,6 +78,8 @@ def _instruction_text(target: dict[str, Any], tenant: dict[str, Any] | None = No
         ]
     if target.get("notes"):
         lines += ["", "## Notes from the operator", str(target["notes"]).strip()]
+    lines += instruction_section(auth or {})
+    lines += OPERATOR_CHANNEL
     return "\n".join(lines) + "\n"
 
 
@@ -74,6 +94,8 @@ def build_run_spec(
     llm: dict[str, Any],
     data_dir: Path,
     tenant: dict[str, Any] | None = None,
+    *,
+    auth: dict[str, Any] | None = None,
 ) -> RunSpec:
     workdir = data_dir / "runs" / run["id"]
     guard = {
@@ -102,13 +124,16 @@ def build_run_spec(
         "NO_COLOR": "1",
         "PYTHONUNBUFFERED": "1",
     }
+    if auth and auth.get("otp_mode") == "totp" and auth.get("totp_secret"):
+        # Only the generate_totp tool reads it; it never enters the conversation.
+        env["SENKO_TOTP_SECRET"] = str(auth["totp_secret"])
     return RunSpec(
         run_id=run["id"],
         workdir=workdir,
         argv=argv,
         env=env,
         files={
-            "instruction.md": _instruction_text(target, tenant),
+            "instruction.md": _instruction_text(target, tenant, auth),
             "guard.json": json.dumps(guard, indent=2),
         },
     )

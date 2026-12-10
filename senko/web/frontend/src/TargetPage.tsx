@@ -1,26 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Bug, History, Pencil, Play, ScrollText, Square, Trash2, Workflow, X } from "lucide-react";
+import { Activity, ArrowLeft, Bug, History, KeyRound, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type Target } from "./api";
 import RunLogDrawer from "./RunLog";
 import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
 import AgentFlow, { FlowLegend } from "./AgentFlow";
 import LivePanel from "./LivePanel";
+import ThunderlinePanel from "./Thunderline";
 import { SeverityBadge, SeverityChips } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping"]);
 
-type Tab = "findings" | "flow" | "live" | "runs";
+type Tab = "findings" | "flow" | "live" | "thunderline" | "runs";
 
 export default function TargetPage({
   meta,
   targetId,
   autoStart,
+  initialTab,
   onBack,
 }: {
   meta: Meta | null;
   targetId: string;
   autoStart: boolean;
+  initialTab?: Tab;
   onBack: (tenantId: string | null) => void;
 }) {
   const [target, setTarget] = useState<Target | null>(null);
@@ -31,7 +34,7 @@ export default function TargetPage({
   const [runBudget, setRunBudget] = useState(""); // "" = the target's budget
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
-  const [tab, setTab] = useState<Tab>(autoStart ? "flow" : "findings");
+  const [tab, setTab] = useState<Tab>(initialTab ?? (autoStart ? "flow" : "findings"));
   const [flowRunId, setFlowRunId] = useState<string | undefined>(undefined);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [liveAgent, setLiveAgent] = useState<string | null>(null);
@@ -43,7 +46,7 @@ export default function TargetPage({
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
   }, [targetId, flowRunId]);
 
-  const watching = tab === "flow" || tab === "live";
+  const watching = tab === "flow" || tab === "live" || tab === "thunderline";
   const flowActive = !!flow?.active;
   useEffect(() => {
     if (!watching) return;
@@ -106,6 +109,12 @@ export default function TargetPage({
             Guard: {target.guard_template} · Level: {target.run_level} · Model: {target.model} · Budget:{" "}
             {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"}
             {target.bulk && " · Bulk"}
+            {target.auth?.enabled && (
+              <span className="ml-1 inline-flex items-center gap-1 text-bolt-bright" title="Agents log in with the test account">
+                · <KeyRound className="h-3.5 w-3.5" /> Auth
+                {target.auth.otp_mode === "totp" ? " + TOTP" : target.auth.otp_mode === "operator" ? " + OTP from you" : ""}
+              </span>
+            )}
             {(() => {
               const live = target.runs?.find((r) => ACTIVE.has(r.status));
               return live ? ` · Spent ${formatUsd(live.cost_usd ?? 0)}${live.budget_usd ? ` of ${formatUsd(live.budget_usd)}` : ""}` : "";
@@ -152,6 +161,7 @@ export default function TargetPage({
             ["findings", "Findings", Bug],
             ["flow", "Agent flow", Workflow],
             ["live", "Live agents", Activity],
+            ["thunderline", "Thunderline", Zap],
             ["runs", "Runs", History],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -164,7 +174,7 @@ export default function TargetPage({
             )}
           >
             <Icon className="h-4 w-4" /> {label}
-            {(id === "flow" || id === "live") && running && (
+            {(id === "flow" || id === "live" || id === "thunderline") && running && (
               <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
               </span>
@@ -284,6 +294,10 @@ export default function TargetPage({
 
       {tab === "live" && flow?.ready && (
         <LivePanel flow={flow} agentId={liveAgent} onSelectAgent={setLiveAgent} onSteered={loadFlow} />
+      )}
+
+      {tab === "thunderline" && flow?.ready && flow.run_id && (
+        <ThunderlinePanel runId={flow.run_id} agents={flow.agents} active={!!flow.active} />
       )}
 
       {tab === "runs" && (
@@ -498,7 +512,7 @@ function EditTargetDrawer({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [form, setForm] = useState<TargetForm>(() => formFrom(target));
+  const [form, setForm] = useState<TargetForm>(() => formFrom(target, true, target.auth));
   const [profiles, setProfiles] = useState<LlmProfiles | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string | null>(null);

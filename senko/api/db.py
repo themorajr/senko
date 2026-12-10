@@ -15,12 +15,14 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from senko.api.auth import load_auth, public_auth
+
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -48,7 +50,8 @@ CREATE TABLE IF NOT EXISTS targets (
     bulk           INTEGER NOT NULL DEFAULT 0,
     created_at     TEXT NOT NULL,
     llm_profile_id TEXT,
-    budget_usd     REAL NOT NULL DEFAULT 0
+    budget_usd     REAL NOT NULL DEFAULT 0,
+    auth           TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS targets_tenant ON targets(tenant_id);
 CREATE TABLE IF NOT EXISTS runs (
@@ -172,17 +175,21 @@ class Store:
                 conn.execute("DROP TABLE projects")
         # v3 -> v4: LLM profile per target, profile name recorded per run.
         # v4 -> v5: USD budget per target and run, spend per run.
+        # v5 -> v6: Target Authentication (JSON with write-only secrets).
         for table, column, decl in (
             ("targets", "llm_profile_id", "TEXT"),
             ("runs", "llm_profile", "TEXT"),
             ("targets", "budget_usd", "REAL NOT NULL DEFAULT 0"),
             ("runs", "budget_usd", "REAL NOT NULL DEFAULT 0"),
             ("runs", "cost_usd", "REAL"),
+            ("targets", "auth", "TEXT NOT NULL DEFAULT '{}'"),
         ):
             cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        # Parallel steps bump the version too: never lower it.
+        current = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        conn.execute(f"PRAGMA user_version = {max(current, SCHEMA_VERSION)}")
 
     # -- settings -------------------------------------------------------------
 
@@ -241,6 +248,8 @@ class Store:
             data[key] = json.loads(data[key])
         data["exclude"] = data.pop("exclude_list")
         data["bulk"] = bool(data["bulk"])
+        # Secrets stay in the database: read them with get_target_auth().
+        data["auth"] = public_auth(load_auth(data.get("auth")))
         return data
 
     def create_target(self, tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -293,6 +302,17 @@ class Store:
                 ),
             )
         return self.get_target(target_id)
+
+    def get_target_auth(self, target_id: str) -> dict[str, Any]:
+        """The target's full authentication settings, secrets included."""
+        row = self._one("SELECT auth FROM targets WHERE id = ?", (target_id,))
+        return load_auth(row["auth"] if row else None)
+
+    def set_target_auth(self, target_id: str, auth: dict[str, Any]) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE targets SET auth = ? WHERE id = ?", (json.dumps(auth), target_id)
+            )
 
     def get_target(self, target_id: str) -> dict[str, Any] | None:
         row = self._one("SELECT * FROM targets WHERE id = ?", (target_id,))

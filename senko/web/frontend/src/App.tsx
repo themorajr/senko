@@ -3,6 +3,7 @@ import { Building2, Settings, Zap } from "lucide-react";
 import { api, type Meta } from "./api";
 import LlmSettingsPage from "./LlmSettingsPage";
 import NewTargetPage from "./NewTargetPage";
+import OperatorRequests from "./OperatorRequests";
 import TargetPage from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
 import TenantsPage from "./TenantsPage";
@@ -12,7 +13,7 @@ type Route =
   | { page: "tenants" }
   | { page: "tenant"; id: string; tab: TenantTab }
   | { page: "new-target"; tenantId: string }
-  | { page: "target"; id: string; autoStart?: boolean }
+  | { page: "target"; id: string; autoStart?: boolean; tab?: "thunderline" }
   | { page: "settings" };
 
 function parseHash(): Route {
@@ -22,7 +23,7 @@ function parseHash(): Route {
     if (sub === "new-target") return { page: "new-target", tenantId: id };
     return { page: "tenant", id, tab: sub === "targets" ? "targets" : "dashboard" };
   }
-  if (page === "target" && id) return { page: "target", id };
+  if (page === "target" && id) return { page: "target", id, tab: sub === "thunderline" ? "thunderline" : undefined };
   return { page: "tenants" };
 }
 
@@ -33,7 +34,7 @@ function toHash(route: Route): string {
     case "new-target":
       return `#/tenant/${route.tenantId}/new-target`;
     case "target":
-      return `#/target/${route.id}`;
+      return `#/target/${route.id}${route.tab ? `/${route.tab}` : ""}`;
     default:
       return `#/${route.page}`;
   }
@@ -125,15 +126,17 @@ export default function App() {
           {route.page === "target" && (
             <TargetPage
               meta={meta}
-              key={route.id}
+              key={route.id + (route.tab ?? "")}
               targetId={route.id}
               autoStart={route.autoStart === true}
+              initialTab={route.tab}
               onBack={(tenantId) => go(tenantId ? { page: "tenant", id: tenantId, tab: "targets" } : { page: "tenants" })}
             />
           )}
           {route.page === "settings" && <LlmSettingsPage meta={meta} />}
         </div>
       </main>
+      <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
     </div>
   );
 }

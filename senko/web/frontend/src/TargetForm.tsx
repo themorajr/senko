@@ -1,6 +1,6 @@
-import { TriangleAlert } from "lucide-react";
-import type { LlmProfiles, LlmSettings, Meta, Problem, TargetDraft } from "./api";
-import { Combobox, Field, inputClass, toLines } from "./ui";
+import { KeyRound, TriangleAlert } from "lucide-react";
+import type { AuthPublic, AuthSecret, LlmProfiles, LlmSettings, Meta, OtpMode, Problem, TargetDraft } from "./api";
+import { Combobox, Field, cx, inputClass, toLines } from "./ui";
 
 export interface TargetForm {
   name: string;
@@ -14,6 +14,54 @@ export interface TargetForm {
   notes: string;
   profileId: string; // "" = the default profile
   budget: string; // USD, "" or 0 = unlimited
+  auth: AuthForm;
+}
+
+/** Target Authentication. Secret fields start empty: the server never sends them back. */
+export interface AuthForm {
+  enabled: boolean;
+  loginUrl: string;
+  instructions: string;
+  username: string;
+  otpMode: OtpMode;
+  password: string;
+  cookies: string;
+  headers: string;
+  totpSecret: string;
+  saved: Record<AuthSecret, boolean>; // which secrets the server already holds
+  clear: AuthSecret[];
+}
+
+export const emptyAuth: AuthForm = {
+  enabled: false,
+  loginUrl: "",
+  instructions: "",
+  username: "",
+  otpMode: "none",
+  password: "",
+  cookies: "",
+  headers: "",
+  totpSecret: "",
+  saved: { password: false, cookies: false, headers: false, totp_secret: false },
+  clear: [],
+};
+
+export function authFormFrom(auth?: AuthPublic | null): AuthForm {
+  if (!auth) return emptyAuth;
+  return {
+    ...emptyAuth,
+    enabled: auth.enabled,
+    loginUrl: auth.login_url,
+    instructions: auth.instructions,
+    username: auth.username,
+    otpMode: auth.otp_mode,
+    saved: {
+      password: auth.password_set,
+      cookies: auth.cookies_set,
+      headers: auth.headers_set,
+      totp_secret: auth.totp_secret_set,
+    },
+  };
 }
 
 export const emptyForm: TargetForm = {
@@ -28,6 +76,7 @@ export const emptyForm: TargetForm = {
   notes: "",
   profileId: "",
   budget: "",
+  auth: emptyAuth,
 };
 
 /** "" / 0 / invalid -> 0 (unlimited). */
@@ -42,7 +91,7 @@ export function formatUsd(value: number | null | undefined): string {
   return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
 }
 
-export function formFrom(draft: TargetDraft, keepName = true): TargetForm {
+export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth?: AuthPublic | null): TargetForm {
   return {
     name: keepName ? draft.name : "",
     scope: draft.scope.join("\n"),
@@ -55,7 +104,36 @@ export function formFrom(draft: TargetDraft, keepName = true): TargetForm {
     notes: draft.notes ?? "",
     profileId: draft.llm_profile_id ?? "",
     budget: draft.budget_usd ? String(draft.budget_usd) : "",
+    auth: authFormFrom(auth),
   };
+}
+
+const SECRETS: [AuthSecret, keyof AuthForm][] = [
+  ["password", "password"],
+  ["cookies", "cookies"],
+  ["headers", "headers"],
+  ["totp_secret", "totpSecret"],
+];
+
+function authPayload(a: AuthForm): Pick<TargetDraft, "auth" | "auth_clear"> {
+  if (!a.enabled) {
+    // Switched off: forget everything, secrets included.
+    return {
+      auth: { login_url: "", instructions: "", username: "", otp_mode: "none" },
+      auth_clear: SECRETS.map(([k]) => k),
+    };
+  }
+  const auth: NonNullable<TargetDraft["auth"]> = {
+    login_url: a.loginUrl.trim(),
+    instructions: a.instructions.trim(),
+    username: a.username.trim(),
+    otp_mode: a.otpMode,
+  };
+  for (const [key, field] of SECRETS) {
+    const value = String(a[field]).trim();
+    if (value) (auth as unknown as Record<string, string>)[key] = value; // empty = keep stored
+  }
+  return { auth, auth_clear: a.clear };
 }
 
 export function draftFrom(f: TargetForm): TargetDraft {
@@ -71,6 +149,7 @@ export function draftFrom(f: TargetForm): TargetDraft {
     notes: f.notes.trim() || null,
     llm_profile_id: f.profileId || null,
     budget_usd: parseBudget(f.budget),
+    ...authPayload(f.auth),
   };
 }
 
@@ -242,9 +321,205 @@ export function TargetFields({
         </Field>
       </div>
 
-      <Field label="Notes for the agents" hint="Credentials, focus areas, rules of engagement.">
+      <AuthFields auth={form.auth} set={(patch) => set({ auth: { ...form.auth, ...patch } })} problems={problems} />
+
+      <Field label="Notes for the agents" hint="Focus areas, rules of engagement. Put logins under Authentication.">
         <textarea className={inputClass + " min-h-[80px]"} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
       </Field>
+    </div>
+  );
+}
+
+const OTP_MODES: { id: OtpMode; label: string; hint: string }[] = [
+  { id: "none", label: "No 2FA", hint: "The login has no second factor." },
+  {
+    id: "totp",
+    label: "Authenticator (TOTP secret)",
+    hint: "The agent makes codes itself from the secret. The secret is never shown to the AI model.",
+  },
+  {
+    id: "operator",
+    label: "Ask me (SMS / e-mail OTP)",
+    hint: "The agent pauses and Senko pops up a box with a countdown so you can type the code.",
+  },
+];
+
+function SecretInput({
+  label,
+  name,
+  secret,
+  auth,
+  set,
+  problems,
+  multiline,
+  placeholder,
+  hint,
+}: {
+  label: string;
+  name: keyof AuthForm;
+  secret: AuthSecret;
+  auth: AuthForm;
+  set: (patch: Partial<AuthForm>) => void;
+  problems: Problem[];
+  multiline?: boolean;
+  placeholder?: string;
+  hint?: string;
+}) {
+  const saved = auth.saved[secret];
+  const clearing = auth.clear.includes(secret);
+  const value = String(auth[name]);
+  const shown = saved && !clearing ? "Saved, hidden. Type to replace, leave empty to keep." : placeholder;
+  return (
+    <div className="space-y-1">
+      <Field label={label} hint={hint} problems={problems} name={`auth.${secret}`}>
+        {multiline ? (
+          <textarea
+            className={inputClass + " min-h-[72px] font-mono text-xs"}
+            value={value}
+            onChange={(e) => set({ [name]: e.target.value, clear: auth.clear.filter((c) => c !== secret) })}
+            placeholder={shown}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        ) : (
+          <input
+            type="password"
+            className={inputClass + " font-mono"}
+            value={value}
+            onChange={(e) => set({ [name]: e.target.value, clear: auth.clear.filter((c) => c !== secret) })}
+            placeholder={shown}
+            autoComplete="new-password"
+          />
+        )}
+      </Field>
+      {saved && (
+        <button
+          type="button"
+          className={cx("text-[11px]", clearing ? "text-amber-300" : "text-slate-500 hover:text-red-300")}
+          onClick={() =>
+            set({
+              clear: clearing ? auth.clear.filter((c) => c !== secret) : [...auth.clear, secret],
+              [name]: "",
+            })
+          }
+        >
+          {clearing ? "Will be removed on save (undo)" : "Remove saved value"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function AuthFields({
+  auth,
+  set,
+  problems,
+}: {
+  auth: AuthForm;
+  set: (patch: Partial<AuthForm>) => void;
+  problems: Problem[];
+}) {
+  const mode = OTP_MODES.find((m) => m.id === auth.otpMode) ?? OTP_MODES[0];
+  return (
+    <div className="rounded-xl border border-line bg-black/30">
+      <label className="flex cursor-pointer items-center gap-3 px-4 py-3">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-[#1fb6ff]"
+          checked={auth.enabled}
+          onChange={(e) => set({ enabled: e.target.checked })}
+        />
+        <KeyRound className="h-4 w-4 text-bolt" />
+        <span className="text-sm font-medium text-slate-200">Authentication</span>
+        <span className="text-xs text-slate-500">Let the agents log in with a test account</span>
+      </label>
+      {auth.enabled && (
+        <div className="space-y-4 border-t border-line px-4 py-4">
+          <div className="grid gap-4 md:grid-cols-[1fr_1fr_1fr]">
+            <Field label="Login page" problems={problems} name="auth.login_url">
+              <input
+                className={inputClass + " font-mono"}
+                value={auth.loginUrl}
+                onChange={(e) => set({ loginUrl: e.target.value })}
+                placeholder="https://app.example.com/login"
+              />
+            </Field>
+            <Field label="Test username" problems={problems} name="auth.username">
+              <input
+                className={inputClass}
+                value={auth.username}
+                onChange={(e) => set({ username: e.target.value })}
+                autoComplete="off"
+                placeholder="pentest01@example.com"
+              />
+            </Field>
+            <SecretInput label="Test password" name="password" secret="password" auth={auth} set={set} problems={problems} />
+          </div>
+          <Field
+            label="Login steps"
+            hint="Anything the agent must know before logging in, e.g. 'Pick tenant ACME first, then Sign in with e-mail'."
+            problems={problems}
+            name="auth.instructions"
+          >
+            <textarea
+              className={inputClass + " min-h-[64px]"}
+              value={auth.instructions}
+              onChange={(e) => set({ instructions: e.target.value })}
+            />
+          </Field>
+          <div className="grid gap-4 md:grid-cols-2">
+            <SecretInput
+              label="Cookies (optional)"
+              name="cookies"
+              secret="cookies"
+              auth={auth}
+              set={set}
+              problems={problems}
+              multiline
+              placeholder="session=abc123; csrftoken=xyz"
+              hint="An already logged-in session, as name=value pairs."
+            />
+            <SecretInput
+              label="Headers (optional)"
+              name="headers"
+              secret="headers"
+              auth={auth}
+              set={set}
+              problems={problems}
+              multiline
+              placeholder={"Authorization: Bearer eyJ...\nX-Api-Key: 123"}
+              hint="One per line. Sent on every request to the target."
+            />
+          </div>
+          <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
+            <Field label="Two-factor (OTP)" hint={mode.hint} problems={problems} name="auth.otp_mode">
+              <select className={inputClass} value={auth.otpMode} onChange={(e) => set({ otpMode: e.target.value as OtpMode })}>
+                {OTP_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {auth.otpMode === "totp" && (
+              <SecretInput
+                label="TOTP secret"
+                name="totpSecret"
+                secret="totp_secret"
+                auth={auth}
+                set={set}
+                problems={problems}
+                placeholder="JBSWY3DPEHPK3PXP..."
+                hint="The base32 key behind the authenticator QR code."
+              />
+            )}
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Secrets are write-only: after you save, Senko never sends them back to the browser, and masks them in run logs.
+            Use a dedicated test account.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
