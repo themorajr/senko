@@ -123,6 +123,14 @@ The Exclude list always wins. A URL with a path (for example `https://app.exampl
 
 Pick the mode next to **Start run**:
 
+- **Mission (Main → Planner → Workers)** (default): one long Strix session with a fixed team.
+  The root agent is **Main**: it reads the target's Notes as orders, takes your Thunderline
+  messages, decides the hard calls and writes the final report; it does no hands-on testing.
+  Main starts exactly one **Planner**, which plans and spawns the **workers** like classic Strix
+  does (at most the target's **Workers at once**, default 3; workers cannot spawn agents). Agents
+  share facts, leads and search through the run's Blackboard and can message each other. When
+  the Planner's context fills up it writes a handover memo and Main starts the next Planner from
+  it; the old Planner stays in Agent flow for review. Live agents shows each agent's role.
 - **Classic (Strix)**: one Strix root agent plans the test and spawns sub-agents itself.
 - **Blackboard (beta)**: the run is a board of tasks. Each task runs as its own Strix *worker*
   (one task, fresh context, no sub-agents), which records facts (endpoints, tech, accounts) and

@@ -79,7 +79,6 @@ MAIN_TOOLS = frozenset(
         "list_coverage",
         "list_reports",
         "get_report",
-        "scope_rules",
     }
 )
 WORKER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner"})
