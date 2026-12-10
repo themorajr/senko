@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -247,6 +247,9 @@ _ADDED_COLUMNS = (
     ("bb_handoffs", "planned", "INTEGER NOT NULL DEFAULT 0"),
     # v10 (STEP 7B-2): workers the Planner may run at once in a mission (1-8).
     ("targets", "max_workers", "INTEGER NOT NULL DEFAULT 3"),
+    # v11 (STEP 7C-1): test window per target, why a run is paused.
+    ("targets", "test_window", "TEXT NOT NULL DEFAULT '{}'"),
+    ("runs", "pause_reason", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -270,7 +273,7 @@ def _pg(ddl: str) -> str:
     return ddl.replace(" REAL", " DOUBLE PRECISION")
 
 
-_TARGET_JSON = ("scope", "exclude_list")
+_TARGET_JSON = ("scope", "exclude_list", "test_window")
 DEFAULT_MAX_WORKERS = 3
 FINDING_FIELDS = ("id", "title", "severity", "cvss", "target", "endpoint", "method", "timestamp")
 
@@ -522,8 +525,8 @@ class Store:
             self.db.execute(
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
                 " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd,"
-                " whitebox, source_dir, source_read_only, max_workers)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " whitebox, source_dir, source_read_only, max_workers, test_window)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -541,6 +544,7 @@ class Store:
                     float(data.get("budget_usd") or 0),
                     *_whitebox_values(data),
                     _workers(data),
+                    json.dumps(data.get("test_window") or {}),
                 ),
             )
         target = self.get_target(target_id)
@@ -553,7 +557,7 @@ class Store:
                 "UPDATE targets SET name = ?, scope = ?, exclude_list = ?, guard_template = ?,"
                 " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
                 " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?,"
-                " max_workers = ? WHERE id = ?",
+                " max_workers = ?, test_window = ? WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),
@@ -568,6 +572,7 @@ class Store:
                     float(data.get("budget_usd") or 0),
                     *_whitebox_values(data),
                     _workers(data),
+                    json.dumps(data.get("test_window") or {}),
                     target_id,
                 ),
             )

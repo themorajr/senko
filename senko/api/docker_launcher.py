@@ -312,6 +312,8 @@ class DockerLauncher:
         kwargs = self.container_kwargs(spec)
         with self._lock:
             self._ensure_network()
+            # A resumed run reuses its container name: forget the old exit code.
+            self._exit_codes.pop(f"{HANDLE_PREFIX}{kwargs['name']}", None)
             stale = self._container(kwargs["name"])
             if stale is not None:  # a previous attempt with the same run id
                 stale.remove(force=True)

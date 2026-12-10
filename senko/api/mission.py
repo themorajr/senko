@@ -33,6 +33,7 @@ import json
 import logging
 import os
 import re
+import secrets
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
@@ -638,8 +639,15 @@ class Missions:
         """Give a mission run's engine its Blackboard task, charter and agent limits.
 
         The whole session is one board task: its token lets every agent of the
-        session record facts and leads and search the board.
+        session record facts and leads and search the board. A resumed run reuses
+        its task with a fresh token.
         """
+        current = self.session_task(run["id"])
+        if current is not None:
+            fresh = secrets.token_urlsafe(24)
+            self.board.update_task(current["id"], status="in_progress", token=fresh, ended_at=None)
+            self._session_env(run, target, spec, current["id"], fresh)
+            return
         task = self.board.add_task(
             run["id"],
             title=SESSION_TITLE,
@@ -650,13 +658,18 @@ class Missions:
         token = self.board.claim(task["id"])
         if token is None:  # a fresh task is always claimable
             raise RuntimeError("could not claim the mission session task")
+        self._session_env(run, target, spec, task["id"], token)
+
+    def _session_env(
+        self, run: dict[str, Any], target: dict[str, Any], spec: Any, task_id: str, token: str
+    ) -> None:
         spec.files[CHARTER_FILE] = charter_text(target, run)
         spec.env.update(
             {
                 MISSION_ENV: "1",
                 MISSION_WORKERS_ENV: str(target.get("max_workers") or DEFAULT_MISSION_WORKERS),
                 MISSION_CHARTER_ENV: str(spec.workdir / CHARTER_FILE),
-                URL_ENV: f"{internal_url()}/api/worker/{task['id']}",
+                URL_ENV: f"{internal_url()}/api/worker/{task_id}",
                 TOKEN_ENV: token,
             }
         )

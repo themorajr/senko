@@ -73,7 +73,15 @@ from senko.api.llm import (
     public_settings,
     routing_slugs,
 )
-from senko.api.mission import MODES, Missions, PlannedTask, apply_worker_write
+from senko.api.mission import (
+    DECISION_SECONDS,
+    EXTEND_OPTION,
+    FINISH_OPTION,
+    MODES,
+    Missions,
+    PlannedTask,
+    apply_worker_write,
+)
 from senko.api.notify import (
     MIN_SEVERITIES,
     Notifier,
@@ -111,6 +119,8 @@ from senko.api.sources import (
     upload_limits,
     zip_folder,
 )
+from senko.api.window import describe as describe_window
+from senko.api.window import in_window, normalize_window
 from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
 from strix.core.scope_guard import TEMPLATES
 from strix.interface.viewer.transcript import (
@@ -213,6 +223,21 @@ def with_mission_roles(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "agents": agents, "nodes": nodes}
 
 
+# STEP 7C-1: pause/resume, test windows, mission budget checkpoints and extension.
+BUDGET_STEPS = (25, 50, 75, 90)
+EXTEND_MIN_TURNS = 50
+PAUSE_NOTES = {
+    "operator": "Paused by the operator; the session is kept for resume.",
+    "window": "Paused: outside the target's test window. Resumes when it opens.",
+}
+
+
+class TestWindowIn(BaseModel):
+    start: str = Field(default="", max_length=5)
+    end: str = Field(default="", max_length=5)
+    tz: str = Field(default="UTC", max_length=64)
+
+
 class TargetIn(BaseModel):
     name: str = Field(default="", max_length=120)
     scope: list[str]
@@ -232,6 +257,8 @@ class TargetIn(BaseModel):
     source_read_only: bool = True
     # Workers the Planner may run at once in a mission run (STEP 7B-2).
     max_workers: int = Field(default=3, ge=1, le=8)
+    # Test window (STEP 7C-1): {"start": "23:00", "end": "03:00", "tz": "Asia/Bangkok"}.
+    test_window: TestWindowIn | None = None
 
 
 class SkillIn(BaseModel):
@@ -437,8 +464,14 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         spec_extras=lambda spec: spec.env.update(skills_env(data, disabled_skills())),
     )
 
-    def sync_runs() -> None:  # noqa: PLR0912
+    def sync_runs() -> None:  # noqa: PLR0912, PLR0915
         for run in store.list_runs():
+            if run["status"] == "paused":
+                try:
+                    _paused_tick(run)
+                except Exception:
+                    logger.exception("paused run %s could not continue", run["id"])
+                continue
             if run["status"] not in _ACTIVE or not run["handle"]:
                 continue
             if run["mode"] == "blackboard":
@@ -460,8 +493,17 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             cost = run_cost(summary)
             if cost is not None and cost != run.get("cost_usd"):
                 updates["cost_usd"] = cost
+            if run["mode"] == "mission" and cost is not None:
+                _budget_checkpoint(run, cost, run_dir)
+            if code is None and run["status"] == "running":
+                target = store.get_target(run["target_id"]) or {}
+                if not in_window(target.get("test_window")):
+                    _pause(run, "window")
             status = None
-            if code is not None:
+            if code is not None and run["status"] == "pausing":
+                # The engine stopped for a pause: keep the session, no end time.
+                updates.update(status="paused", exit_code=code)
+            elif code is not None:
                 engine_status = str(summary.get("status") or "")
                 if run["status"] == "stopping":
                     status = "stopped"
@@ -472,6 +514,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 updates.update(status=status, exit_code=code, ended_at=now())
                 if status == "failed":
                     updates["error"] = log_tail(workdir)
+                elif run["mode"] == "mission" and status == "stopped" and run_dir is not None:
+                    # Out of turns or budget: Main asks whether to extend (popup).
+                    _ask_extend(run)
+                    status = None
+                    updates.update(status="paused", pause_reason="extend")
+                    updates.pop("ended_at")
             elif run["status"] == "queued":
                 updates["status"] = "running"
             if run["mode"] == "mission":
@@ -482,6 +530,104 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                     logger.exception("mission board sync failed for %s", run["id"])
             store.update_run(run["id"], **updates)
             notifier.run_changed(run, updates)
+
+    def _extend_turns(run: dict[str, Any]) -> int:
+        return max(int(run["max_turns"] or 0) // 2, EXTEND_MIN_TURNS)
+
+    def _ask_extend(run: dict[str, Any]) -> None:
+        turns = _extend_turns(run)
+        budget = float(run.get("budget_usd") or 0)
+        spent = float(run.get("cost_usd") or 0)
+        limit = f"{run['max_turns']} turns per agent"
+        if budget > 0:
+            limit += f", ${spent:.2f} of ${budget:.2f} spent"
+        question = (
+            f"The mission stopped at its limit ({limit}) before Main finished. "
+            "Extend and continue from where it stopped, or finish now?"
+        )
+        option = EXTEND_OPTION.format(turns=turns)
+        board.add_decision(
+            run["id"],
+            kind="extend",
+            question=question,
+            options=[option, FINISH_OPTION],
+            default_option=FINISH_OPTION,
+            timeout_seconds=DECISION_SECONDS,
+            detail={"turns": turns},
+        )
+        board.add_event(run["id"], actor="main", kind="extend", summary=question)
+
+    def _paused_tick(run: dict[str, Any]) -> None:
+        """A paused run: resume it when its window opens or the operator extends it."""
+        reason = run.get("pause_reason") or ""
+        if reason == "window":
+            target = store.get_target(run["target_id"])
+            if target is None:
+                _finish_paused(run, "stopped")
+            elif in_window(target.get("test_window")):
+                _launch(run, target)
+            return
+        if reason != "extend":
+            return
+        for decision in board.expired_decisions(run["id"]):
+            board.answer_decision(decision["id"], decision["default_option"], by="timeout")
+        for decision in board.unhandled_decisions(run["id"]):
+            if decision["kind"] != "extend":
+                continue
+            board.mark_handled(decision["id"])
+            if str(decision.get("answer") or "").startswith("Extend"):
+                turns = int(decision["detail"].get("turns") or _extend_turns(run))
+                fields: dict[str, Any] = {"max_turns": int(run["max_turns"]) + turns}
+                budget = float(run.get("budget_usd") or 0)
+                if budget > 0:
+                    fields["budget_usd"] = round(budget * 1.5, 2)
+                store.update_run(run["id"], **fields)
+                board.add_event(
+                    run["id"],
+                    actor="main",
+                    kind="extend",
+                    summary=f"Extended by {turns} turns; continuing.",
+                )
+                target = store.get_target(run["target_id"])
+                if target is None:
+                    _finish_paused(run, "stopped")
+                else:
+                    _launch({**run, **fields}, target)
+            else:
+                by = "the operator" if decision["answered_by"] == "operator" else "timeout"
+                board.add_event(run["id"], actor="main", kind="finish", summary=f"Finished ({by}).")
+                _finish_paused(run, "completed")
+            return
+
+    def _budget_checkpoint(run: dict[str, Any], cost: float, run_dir: Path | None) -> None:
+        """Mission runs: Main logs 25/50/75/90% of the USD budget and tells the team."""
+        budget = float(run.get("budget_usd") or 0)
+        if budget <= 0 or run_dir is None:
+            return
+        crossed = [step for step in BUDGET_STEPS if cost >= budget * step / 100]
+        if not crossed:
+            return
+        done = {
+            int(e["detail"].get("step") or 0)
+            for e in board.events(run["id"], actor="main")
+            if e["kind"] == "budget"
+        }
+        step = crossed[-1]
+        if step in done or (done and max(done) >= step):
+            return
+        note = (
+            f"Budget checkpoint: {step}% of the ${budget:.2f} LLM budget is used "
+            f"(${cost:.2f}). Main: keep the team on the strongest leads"
+            + (" and prepare to wrap up with finish_scan." if step >= 75 else ".")
+        )
+        board.add_event(run["id"], actor="main", kind="budget", summary=note, detail={"step": step})
+        with contextlib.suppress(Exception):
+            queue_item(
+                run_dir,
+                {"kind": "steer", "agent_id": None, "message": note},
+                prefix="st",
+                wait_seconds=0,
+            )
 
     def poll_loop() -> None:
         while not stop_event.wait(poll_seconds):
@@ -501,7 +647,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.7.3", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.7.4", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -890,6 +1036,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 check_source(data["source_dir"], src_root)
         except SourceError as exc:
             problems.append({"field": "source_dir", "message": str(exc)})
+        try:
+            data["test_window"] = normalize_window(data.get("test_window"))
+        except ValueError as exc:
+            problems.append({"field": "test_window", "message": str(exc)})
         if data["whitebox"] and not data["name"]:  # code-only: name it after the folder
             data["name"] = data["source_dir"].rsplit("/", 1)[-1]
         if problems:
@@ -973,7 +1123,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             )
         if any(r["status"] in _ACTIVE for r in store.list_runs(target_id=target_id)):
             raise HTTPException(status_code=409, detail="this target already has a run in progress")
-        source = whitebox_source(target)
+        whitebox_source(target)  # a broken whitebox folder fails here, before the run exists
         mode = body.mode if body else "strix"
         run = store.create_run(
             target_id,
@@ -994,6 +1144,26 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 store.update_run(run["id"], **failed)
                 notifier.run_changed(run, failed)
                 raise HTTPException(status_code=500, detail="the run could not start") from exc
+        if not in_window(target.get("test_window")):
+            # Outside the target's test window: wait, start when it opens (STEP 7C-1).
+            store.update_run(run["id"], status="paused", pause_reason="window")
+            return store.get_run(run["id"]) or run
+        try:
+            _launch(run, target)
+        except Exception as exc:
+            failed = {"status": "failed", "error": str(exc), "ended_at": now()}
+            store.update_run(run["id"], **failed)
+            notifier.run_changed(run, failed)
+            raise HTTPException(status_code=500, detail="the run could not start") from exc
+        return store.get_run(run["id"]) or run
+
+    def _launch(run: dict[str, Any], target: dict[str, Any]) -> None:
+        """Start (or, with a run dir from an earlier start, resume) a classic/mission run."""
+        llm = get_profile(target.get("llm_profile_id")) or llm_settings()
+        auth = store.get_target_auth(target["id"])
+        workdir = data / "runs" / run["id"]
+        run_dir = find_run_dir(workdir)
+        resume = run_dir.name if run_dir is not None and (run_dir / "run.json").is_file() else None
         spec = build_run_spec(
             target,
             run,
@@ -1001,21 +1171,20 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             data,
             store.get_tenant(target["tenant_id"]),
             auth=auth,
-            source_path=source,
+            source_path=whitebox_source(target),
+            resume=resume,
         )
         save_redactions(spec.workdir, secret_values(auth))
         spec.env.update(skills_env(data, disabled_skills()))
-        try:
-            if mode == "mission":
-                missions.start_session(run, target, spec)
-            handle = runner.start(spec)
-        except Exception as exc:
-            failed = {"status": "failed", "error": str(exc), "ended_at": now()}
-            store.update_run(run["id"], **failed)
-            notifier.run_changed(run, failed)
-            raise HTTPException(status_code=500, detail="the run could not start") from exc
-        store.update_run(run["id"], handle=handle, status="running", started_at=now())
-        return store.get_run(run["id"]) or run
+        if run["mode"] == "mission":
+            missions.start_session(run, target, spec)
+        handle = runner.start(spec)
+        fields: dict[str, Any] = {"handle": handle, "status": "running", "pause_reason": ""}
+        if not run.get("started_at"):
+            fields["started_at"] = now()
+        store.update_run(run["id"], **fields)
+        if resume and run["mode"] == "mission":
+            board.add_event(run["id"], actor="main", kind="resume", summary="Run resumed.")
 
     @app.get("/api/targets/{target_id}/runs")
     def target_runs(target_id: str) -> list[dict[str, Any]]:
@@ -1040,12 +1209,64 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         run = _run_or_404(run_id)
         if run["status"] not in _ACTIVE:
             raise HTTPException(status_code=409, detail=f"run is already {run['status']}")
+        if run["status"] == "paused":
+            _finish_paused(run, "stopped")
+            return _run_or_404(run_id)
         store.update_run(run_id, status="stopping")
         if run["mode"] == "blackboard":
             stopping = {**run, "status": "stopping"}
             threading.Thread(target=missions.stop, args=(stopping,), daemon=True).start()
         elif run["handle"]:
             threading.Thread(target=runner.stop, args=(run["handle"],), daemon=True).start()
+        return _run_or_404(run_id)
+
+    def _pause(run: dict[str, Any], reason: str) -> None:
+        store.update_run(run["id"], status="pausing", pause_reason=reason)
+        if run["handle"]:
+            threading.Thread(target=runner.stop, args=(run["handle"],), daemon=True).start()
+        if run["mode"] == "mission":
+            board.add_event(run["id"], actor="main", kind="pause", summary=PAUSE_NOTES[reason])
+
+    def _finish_paused(run: dict[str, Any], status: str) -> None:
+        for decision in board.decisions(run["id"], status="pending"):
+            board.answer_decision(decision["id"], FINISH_OPTION, by="operator")
+        updates = {"status": status, "ended_at": now(), "pause_reason": ""}
+        store.update_run(run["id"], **updates)
+        if run["mode"] == "mission":
+            missions.sync_session(run, None, status)
+        notifier.run_changed(run, updates)
+
+    @app.post("/api/runs/{run_id}/pause")
+    def pause_run(run_id: str) -> dict[str, Any]:
+        """Pause a classic/mission run: the engine stops, its session is kept for resume."""
+        run = _run_or_404(run_id)
+        if run["mode"] == "blackboard":
+            raise HTTPException(status_code=409, detail="blackboard runs cannot be paused")
+        if run["status"] != "running":
+            raise HTTPException(status_code=409, detail=f"run is {run['status']}")
+        _pause(run, "operator")
+        return _run_or_404(run_id)
+
+    @app.post("/api/runs/{run_id}/resume")
+    def resume_run(run_id: str) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        if run["status"] != "paused":
+            raise HTTPException(status_code=409, detail=f"run is {run['status']}")
+        if run["pause_reason"] == "extend":
+            raise HTTPException(status_code=409, detail="answer Main's question first")
+        target = _target_or_404(run["target_id"])
+        window = target.get("test_window")
+        if not in_window(window):
+            raise HTTPException(
+                status_code=409,
+                detail=f"outside the test window {describe_window(window)}; "
+                "the run resumes by itself when it opens",
+            )
+        try:
+            _launch(run, target)
+        except Exception as exc:
+            logger.exception("run %s could not resume", run_id)
+            raise HTTPException(status_code=500, detail="the run could not resume") from exc
         return _run_or_404(run_id)
 
     def masked(run_id: str, payload: Any) -> Any:
@@ -1372,7 +1593,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             items: list[dict[str, Any]] = []
             for run_dir in _request_dirs(run):
                 items.extend(masked(run["id"], item) for item in pending_requests(run_dir))
-            if run["mode"] == "blackboard":
+            if run["mode"] in ("blackboard", "mission"):
                 items.extend(
                     _decision_request(d) for d in board.decisions(run["id"], status="pending")
                 )

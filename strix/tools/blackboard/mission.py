@@ -24,6 +24,7 @@ Blackboard through the same tools as worker mode.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 import logging
@@ -50,6 +51,7 @@ CHARTER_ENV = "SENKO_MISSION_CHARTER_FILE"
 DEFAULT_WORKERS = 3
 PLANNER_NAME = "Planner"
 STEER_DELAY_S = 2.0
+MEMO_FILE = "mission_memo.md"  # in the engine's working directory
 _TERMINAL = frozenset({"completed", "stopped", "crashed", "failed"})
 
 # Main coordinates; these are the only tools it keeps (no sandbox, browser or proxy).
@@ -260,7 +262,9 @@ class MissionPolicy:
                     f"A Planner is already running ({planners[0]}); only one at a time. "
                     "Send it your orders with send_message_to_agent."
                 )
-            self.planners += 1
+            # After a resume the tree already holds the earlier Planners.
+            existing = sum(1 for n in coordinator.names.values() if str(n).startswith(PLANNER_NAME))
+            self.planners = max(self.planners, existing) + 1
             number = self.planners
             kwargs["name"] = PLANNER_NAME if number == 1 else f"{PLANNER_NAME} {number}"
             handover = ""
@@ -329,6 +333,8 @@ async def handover_planner(ctx: RunContextWrapper, memo: str) -> str:
         return json.dumps({"success": False, "error": "write the memo"})
     if _POLICY is not None:
         _POLICY.memo = text
+    with contextlib.suppress(OSError):  # survives a pause/resume of the session
+        Path(MEMO_FILE).write_text(text, encoding="utf-8")
     if worker_env() is not None:
         await post(
             "facts",
@@ -349,6 +355,8 @@ def mission_scan_kwargs() -> dict[str, Any] | None:
     if not mission_enabled():
         return None
     _POLICY = MissionPolicy(workers=_workers(), charter=_charter())
+    with contextlib.suppress(OSError):
+        _POLICY.memo = Path(MEMO_FILE).read_text(encoding="utf-8").strip() or None
     return {
         "root_instructions_override": MAIN_RULES,
         "select_tools": _POLICY.select_tools,
