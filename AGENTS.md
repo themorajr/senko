@@ -24,6 +24,12 @@ contribute to this repository.
     hides skills switched off on Senko's Skills page; custom skills come from
     `<data>/skills` through `STRIX_SKILLS_DIR` (`senko/api/skills.py`). Both apply to every run.
   - `strix/interface/viewer` — run viewer without email verification, upsell or analytics.
+  - `strix/tools/blackboard/mission.py` — mission mode (`SENKO_MISSION=1`, STEP 7B-2): one
+    session, root = Main (coordination tools only), one Planner, at most
+    `SENKO_MISSION_WORKERS` workers (no spawning). `MissionPolicy` is passed to
+    `run_strix_scan(agent_policy=...)`: `wrap_factory` (role per child), `before_spawn` (limits,
+    role prompts + charter from `SENKO_MISSION_CHARTER_FILE`), `on_compacted` (execution.py hook;
+    tells a compacted Planner to `handover_planner`).
   - `strix/tools/blackboard/` — worker mode: with `SENKO_BLACKBOARD_URL`/`_TOKEN` set, the engine
     runs one Blackboard task (root prompted as a hands-on agent via `run_strix_scan(root_as_worker=True)`,
     no spawn tools, `finish_task` writes the handoff; tools `record_facts`, `record_lead`,
