@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 ApprovalEventSink = Callable[[dict[str, Any]], None]
 ACTION_APPROVAL_TOOLS = frozenset(
-    {"exec_command", "write_stdin", "repeat_request", "call_mcp", "apply_patch"}
+    {"exec_command", "write_stdin", "repeat_request", "call_mcp", "apply_patch", "run_tool"}
 )
 
 
@@ -254,13 +254,20 @@ def _summary(tool: str, args: dict[str, Any]) -> str:
     return _INVISIBLE_RE.sub(lambda m: f"\\u{ord(m[0]):04x}", _action_text(tool, args))
 
 
-def _action_text(tool: str, args: dict[str, Any]) -> str:
+def _run_tool_text(args: dict[str, Any]) -> str:
+    name = args.get("name", "")
+    return f"{args.get('cmd', '')}\n--- {name} source ---\n{args.get('source', '')}"
+
+
+def _action_text(tool: str, args: dict[str, Any]) -> str:  # noqa: PLR0911
     if tool == "apply_patch":
         return str(args.get("input", ""))
     if tool == "exec_command":
         return str(args.get("cmd", ""))
     if tool == "write_stdin":
         return str(args.get("chars", ""))
+    if tool == "run_tool":  # Senko tool library: the command and the script it runs
+        return _run_tool_text(args)
     # A person approves what the summary says, so it carries the call's own input.
     if tool == "call_mcp":
         arguments = json.dumps(args.get("arguments") or {}, ensure_ascii=False, default=str)

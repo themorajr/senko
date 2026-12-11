@@ -295,11 +295,45 @@ class ScopeGuard:
                 )
         return None
 
+    def check_code(self, code: str) -> str | None:
+        """Block reason for a script's source (Senko tool library), or None.
+
+        Code is full of dotted names that look like hosts (``requests.get``,
+        ``os.path``), so only explicit URLs and IP addresses count here. Single-label
+        URL hosts are placeholders in examples (``https://TARGET/path``), not targets.
+        """
+        urls = _URL_RE.findall(code)
+        hosts = {h for u in urls if (h := _url_host(u)) and ("." in h or ":" in h)}
+        hosts.update(_IPV4_RE.findall(code))
+        hit = self._excluded_url(urls)
+        if hit:
+            return f"{hit} is in the Exclude list"
+        for host in sorted(hosts):
+            if self._excluded(host):
+                return f"{host} is in the Exclude list"
+        if self.template == "off" or not self.scope:
+            return None
+        for host in sorted(hosts):
+            if not self._in_scope(host):
+                return (
+                    f"{host} (named in the script) is outside the authorized scope "
+                    f"({TEMPLATES[self.template]['label']}); take hosts as arguments instead"
+                )
+        return None
+
     def check(self, tool_name: str, args: dict[str, Any]) -> str | None:
         if tool_name == "apply_patch":
             # Patches edit local files; hosts named in code are not requests.
             return None
-        reason = self.check_text("\n".join(_strings(args)))
+        if tool_name == "save_tool":
+            # Senko tool library: a saved script must not hard-code out-of-scope hosts.
+            reason = self.check_code(str(args.get("source") or ""))
+        elif tool_name == "run_tool":
+            reason = self.check_text(str(args.get("args") or "")) or self.check_code(
+                str(args.get("source") or "")
+            )
+        else:
+            reason = self.check_text("\n".join(_strings(args)))
         if reason is None:
             return None
         logger.warning("scope guard blocked %s: %s", tool_name, reason)

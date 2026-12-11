@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
+import { Activity, ArrowLeft, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
@@ -10,6 +10,7 @@ import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
 import CoveragePanel, { ComparePanel } from "./CoveragePanel";
 import TrafficPanel from "./TrafficPanel";
+import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
 import { SeverityBadge, SeverityChips } from "./charts";
@@ -22,7 +23,7 @@ const PAUSE_REASONS: Record<string, string> = {
   extend: "waiting for your answer: extend or finish",
 };
 
-export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "runs";
+export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "tools" | "runs";
 
 const MODE_LABELS: Record<RunMode, string> = {
   mission: "Mission (team)",
@@ -228,6 +229,7 @@ export default function TargetPage({
             ["live", "Live agents", Activity],
             ["thunderline", "Thunderline", Zap],
             ["traffic", "Traffic", ArrowLeftRight],
+            ["tools", "Tools", Wrench],
             ["runs", "Runs", History],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -410,6 +412,8 @@ export default function TargetPage({
       )}
 
       {tab === "assets" && <AssetsPanel targetId={targetId} live={!!running} />}
+
+      {tab === "tools" && <ToolsPanel targetId={targetId} live={!!running} />}
 
       {tab === "traffic" && <TrafficPanel runs={target.runs ?? []} runId={trafficRunId} onPickRun={setTrafficRunId} />}
 

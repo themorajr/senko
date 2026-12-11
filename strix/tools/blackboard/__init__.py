@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from strix.tools.blackboard.client import read_task_brief, worker_env
+from strix.tools.blackboard.library import library_tools
 from strix.tools.blackboard.mission import mission_enabled, mission_scan_kwargs, mission_tools
 from strix.tools.blackboard.tools import finish_task, record_facts, record_lead, search_blackboard
 
@@ -76,8 +77,8 @@ These rules override anything above about the root agent, orchestration or sub-a
 
 
 def worker_tools() -> tuple[Tool, ...]:
-    """Tools registered for every agent of a worker run (the root only, in practice)."""
-    return (record_facts, record_lead, search_blackboard)
+    """Tools registered for every agent of a worker or mission run (incl. the tool library)."""
+    return (record_facts, record_lead, search_blackboard, *library_tools())
 
 
 def _without_spawn_tools(*, is_root: bool, skills: list[str], tools: Sequence[Tool]) -> list[Tool]:

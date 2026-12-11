@@ -83,6 +83,8 @@ MAIN_TOOLS = frozenset(
         "list_coverage",
         "list_reports",
         "get_report",
+        "list_tools",
+        "view_tool",
     }
 )
 WORKER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner", "verify_finding"})
@@ -118,6 +120,9 @@ sandbox, browser or proxy tools. Your team is one Planner, which runs the worker
   still needs_follow_up, tell the Planner to have them recorded or followed up first.
 - When the Planner reports the mission done (or the budget runs out), write the final
   report with finish_scan: what was tested, every proved finding, what was not covered.
+- The team keeps a shared tool library (list_tools): scripts saved by workers in this
+  and earlier missions. Mention tools that were saved or adapted in the final report in
+  one line; do not manage the library yourself.
 - The operator sees the team under these names: Nexus (you), Cortex (the Planner),
   Strikers (the workers), Sentinel (the Verifier), the Grid (the shared blackboard) and
   Relays (a worker's hand-back of its results). Use them in replies to the operator and
@@ -143,6 +148,9 @@ workers; you are the only Planner.
   Check list_coverage before you finish; assign follow-up for needs_follow_up rows
   (the worker moves the row with update_coverage), and record coverage yourself for
   anything you reviewed.
+- Tool library: list_tools shows scripts the team saved (also from earlier missions
+  and other targets). When one clearly fits a task, name it in the worker's task
+  ("run_tool idor_id_walker on /api/orders/{{id}}"). Note useful tools in your memo.
 - Follow Main's and the operator's orders first, including stop conditions and
   exclusions. Bring hard calls to Main with send_message_to_agent.
 - When the goal is met or nothing worth testing is left, stop your workers and report
@@ -169,9 +177,20 @@ The Planner gave you one focused task. Do it hands-on with your tools.
   Coverage tab and the final report are built from these rows only; record_facts does
   not count as coverage.
 - Use search_blackboard before repeating work another agent did.
+- TOOL LIBRARY (optional, a time saver, never a detour):
+  * Before writing a non-trivial script, list_tools once with a few keywords. Use a
+    tool only if it clearly fits your task; otherwise write your own at once.
+  * run_tool runs it in your sandbox. If it fails here, you may adapt it (view_tool,
+    edit, save_tool) at most twice; after that, stop fixing it and write what you need.
+  * When a script of yours worked and would help again (fuzzer, login/session helper,
+    token forger, parser, PoC builder), save it once with save_tool: target URL,
+    parameters, cookies and credentials as arguments, never hard-coded. A fix to the
+    same tool keeps its name; a site-specific variant gets a new name with based_on.
+    Do not save one-off commands.
 - Follow the orders in the charter, including exclusions and stop conditions.
 - Before agent_finish, check that every surface you tested is in the coverage ledger.
-  Finish with agent_finish: what you did, what you found, what is left.
+  Finish with agent_finish: what you did, what you found, what is left, and the
+  library tools you used, saved or adapted (one line, names only).
 """
 
 VERIFIER_RULES = """\
@@ -189,6 +208,8 @@ report. Reproduce it yourself, independently, hands-on with your tools:
   (requests and responses, trimmed). If the finding's surface has a coverage row, move
   it with update_coverage when your verdict changes its outcome (false_positive ->
   no_issue_found). Then agent_finish with a one-line summary.
+- A library tool (list_tools) may help you reproduce, but read it first (view_tool):
+  your check must stay independent and safe.
 - You cannot spawn agents. Stay on this one finding.
 """
 

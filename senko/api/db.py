@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -219,6 +219,50 @@ CREATE TABLE IF NOT EXISTS bb_decisions (
 CREATE INDEX IF NOT EXISTS bb_decisions_run ON bb_decisions(run_id)
 """
 
+# Tool library (v13): scripts agents saved to reuse. One library for every target:
+# a tool remembers the target it was made on (origin) but every mission can run it.
+# Each save is a new version; older sources stay in agent_tool_versions.
+_TOOLS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_tools (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL UNIQUE,
+    description      TEXT NOT NULL,
+    language         TEXT NOT NULL,
+    usage            TEXT NOT NULL DEFAULT '',
+    tags             TEXT NOT NULL DEFAULT '[]',
+    source           TEXT NOT NULL,
+    version          INTEGER NOT NULL DEFAULT 1,
+    based_on         TEXT NOT NULL DEFAULT '',
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    origin_target_id TEXT REFERENCES targets(id) ON DELETE SET NULL,
+    origin_run_id    TEXT,
+    created_by       TEXT NOT NULL DEFAULT '',
+    target_id        TEXT REFERENCES targets(id) ON DELETE SET NULL,
+    run_id           TEXT,
+    updated_by       TEXT NOT NULL DEFAULT '',
+    uses             INTEGER NOT NULL DEFAULT 0,
+    ok_count         INTEGER NOT NULL DEFAULT 0,
+    fail_count       INTEGER NOT NULL DEFAULT 0,
+    last_used_at     TEXT,
+    last_used_by     TEXT,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_tool_versions (
+    tool_id     TEXT NOT NULL REFERENCES agent_tools(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    usage       TEXT NOT NULL DEFAULT '',
+    source      TEXT NOT NULL,
+    language    TEXT NOT NULL,
+    target_id   TEXT,
+    run_id      TEXT,
+    saved_by    TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (tool_id, version)
+)
+"""
+
 # Full-text search over the indexed worker logs. URL and path punctuation is split
 # into words first, so "/bank/login" is found by "bank login" (see Board.search).
 _PG_FTS = """
@@ -274,6 +318,8 @@ MIGRATED_TABLES = (
     "bb_artifacts",
     "bb_events",
     "bb_decisions",
+    "agent_tools",
+    "agent_tool_versions",
 )
 
 
@@ -349,6 +395,7 @@ class Store:
             with db.transaction():
                 db.script(_pg(_SCHEMA))
                 db.script(_pg(_BOARD_SCHEMA))
+                db.script(_pg(_TOOLS_SCHEMA))
                 for table, column, decl in _ADDED_COLUMNS:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {_pg(decl)}")
                 db.script(_PG_FTS)
@@ -363,6 +410,7 @@ class Store:
         if legacy:
             self._migrate_projects()
         db.script(_BOARD_SCHEMA)
+        db.script(_TOOLS_SCHEMA)
         for table, column, decl in _ADDED_COLUMNS:
             if column not in db.columns(table):
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")

@@ -591,6 +591,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
+  tools: (targetId?: string, q = "") => {
+    const params = new URLSearchParams();
+    if (targetId) params.set("target_id", targetId);
+    if (q) params.set("q", q);
+    return call<{ tools: AgentTool[]; limit: number }>("GET", `/api/tools?${params}`);
+  },
+  tool: (id: string) => call<AgentToolDetail>("GET", `/api/tools/${id}`),
+  toolVersion: (id: string, version: number) => call<AgentToolVersion>("GET", `/api/tools/${id}/versions/${version}`),
+  setToolEnabled: (id: string, enabled: boolean) => call<AgentTool>("PUT", `/api/tools/${id}/enabled`, { enabled }),
+  deleteTool: (id: string) => call<{ deleted: boolean }>("DELETE", `/api/tools/${id}`),
   meta: () => call<Meta>("GET", "/api/meta"),
   authStatus: () => call<AuthStatus>("GET", "/api/auth/status"),
   login: (password: string) => call<AuthStatus>("POST", "/api/auth/login", { password }),
@@ -863,4 +873,51 @@ export interface BoardSearch {
   logs: { id: string; task_id: string | null; kind: string; title: string; snippet: string }[];
   facts: BoardFact[];
   findings: BoardFinding[];
+}
+
+// Tool library: scripts agents saved for reuse (one library for all targets).
+export interface AgentTool {
+  id: string;
+  name: string;
+  description: string;
+  language: "python" | "bash" | string;
+  usage: string;
+  tags: string[];
+  version: number;
+  based_on: string;
+  enabled: boolean;
+  origin_target_id: string | null;
+  origin_target_name: string | null;
+  origin_run_id: string | null;
+  created_by: string;
+  target_id: string | null;
+  target_name: string | null;
+  run_id: string | null;
+  updated_by: string;
+  uses: number;
+  ok_count: number;
+  fail_count: number;
+  last_used_at: string | null;
+  last_used_by: string | null;
+  created_at: string;
+  updated_at: string;
+  from_this_target: boolean;
+}
+
+export interface AgentToolVersion {
+  tool_id: string;
+  version: number;
+  description: string;
+  language: string;
+  target_id: string | null;
+  run_id: string | null;
+  saved_by: string;
+  created_at: string;
+  source?: string;
+  usage?: string;
+}
+
+export interface AgentToolDetail extends AgentTool {
+  source: string;
+  versions: AgentToolVersion[];
 }

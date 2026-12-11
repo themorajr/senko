@@ -133,6 +133,9 @@ from senko.api.sources import (
     upload_limits,
     zip_folder,
 )
+from senko.api.toolbox import LIST_LIMIT as TOOL_LIST_LIMIT
+from senko.api.toolbox import MAX_SOURCE as MAX_TOOL_SOURCE
+from senko.api.toolbox import MAX_TOOLS, ToolError, ToolLibrary, agent_line, agent_view
 from senko.api.traffic import get_request as traffic_request
 from senko.api.traffic import list_traffic
 from senko.api.window import describe as describe_window
@@ -371,6 +374,26 @@ class WorkerVerifyIn(BaseModel):
     evidence: str = Field(max_length=8000)
 
 
+class WorkerToolIn(BaseModel):
+    name: str = Field(max_length=60)
+    description: str = Field(max_length=2000)
+    language: str = Field(max_length=20)
+    source: str = Field(max_length=MAX_TOOL_SOURCE * 2)
+    usage: str = Field(default="", max_length=4000)
+    tags: list[str] = Field(default=[], max_length=20)
+    based_on: str = Field(default="", max_length=60)
+    agent: str = Field(default="", max_length=120)
+
+
+class WorkerToolUseIn(BaseModel):
+    ok: bool
+    agent: str = Field(default="", max_length=120)
+
+
+class ToolEnabledIn(BaseModel):
+    enabled: bool
+
+
 class WorkerHandoffIn(BaseModel):
     status: Literal["done", "partial", "blocked"]
     summary: str = Field(max_length=8000)
@@ -406,6 +429,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         src_root.mkdir(parents=True, exist_ok=True)
     store = open_store(data, database_url())
     board = Board(store)
+    tools = ToolLibrary(store)
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
     flows = FlowCache()
@@ -752,7 +776,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.8.2", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.9.0", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -2254,6 +2278,189 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             **board.search_board(run_ids, q),
         }
         return dict(masked(task["run_id"], result))
+
+    # Tool library: scripts agents saved for reuse; one library for all targets.
+
+    def _target_secrets(target_id: str | None, run_id: str) -> list[str]:
+        run_ids = {run_id}
+        if target_id:
+            run_ids.update(r["id"] for r in store.list_runs(target_id=target_id))
+        return sorted({v for r in run_ids for v in load_redactions(data / "runs" / r)})
+
+    def _clip_line(text: str, limit: int = 300) -> str:
+        line = " ".join(text.split())
+        return line if len(line) <= limit else line[: limit - 1] + "…"
+
+    def _worker_target(task: dict[str, Any]) -> str | None:
+        run = store.get_run(task["run_id"])
+        return run["target_id"] if run else None
+
+    @app.post("/api/worker/{task_id}/tools")
+    def worker_save_tool(
+        task_id: str,
+        body: WorkerToolIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        target_id = _worker_target(task)
+        secrets_seen = _target_secrets(target_id, task["run_id"])
+        fields = redact(
+            {"description": body.description, "usage": body.usage, "source": body.source},
+            secrets_seen,
+        )
+        masked_any = fields["source"] != body.source or fields["usage"] != body.usage
+        try:
+            tool = tools.save(
+                name=body.name,
+                description=fields["description"],
+                language=body.language,
+                source=fields["source"],
+                usage=fields["usage"],
+                tags=body.tags,
+                based_on=body.based_on,
+                target_id=target_id,
+                run_id=task["run_id"],
+                agent=body.agent,
+            )
+        except ToolError as exc:
+            return {"success": False, "error": str(exc)}
+        if not tool["unchanged"]:
+            if tool["created"] and tool.get("based_on"):
+                verb = f"adapted {tool['based_on']} into new tool"
+            elif tool["created"]:
+                verb = "saved new tool"
+            else:
+                verb = f"updated tool (v{tool['version']})"
+            board.add_event(
+                task["run_id"],
+                actor=role_for_name(body.agent or ""),
+                kind="tool",
+                summary=_clip_line(
+                    f"{body.agent or 'An agent'} {verb} {tool['name']}: {tool['description']}"
+                ),
+                detail={
+                    "tool_id": tool["id"],
+                    "name": tool["name"],
+                    "version": tool["version"],
+                    "based_on": tool.get("based_on") or None,
+                },
+            )
+        result: dict[str, Any] = {
+            "success": True,
+            "name": tool["name"],
+            "version": tool["version"],
+            "created": tool["created"],
+            "unchanged": tool["unchanged"],
+        }
+        if masked_any:
+            result["note"] = (
+                "Secret values of this target (passwords, cookies, tokens) were replaced with "
+                "a mask in the saved copy. Pass secrets to the tool as arguments instead."
+            )
+        return result
+
+    @app.get("/api/worker/{task_id}/tools")
+    def worker_list_tools(
+        task_id: str,
+        q: str = "",
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        found = tools.search(
+            query=q[:200],
+            target_id=_worker_target(task),
+            enabled_only=True,
+            limit=TOOL_LIST_LIMIT,
+        )
+        names = tools.target_names(found)
+        return {
+            "success": True,
+            "query": q,
+            "tools": [agent_line(t, names) for t in found],
+            "note": "view_tool NAME for source; run_tool NAME ARGS to run. Use one only if it "
+            "clearly fits your task.",
+        }
+
+    @app.get("/api/worker/{task_id}/tools/{name}")
+    def worker_get_tool(
+        task_id: str,
+        name: str,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _worker_task(task_id, x_senko_worker_token)
+        tool = tools.by_name(name)
+        if tool is None or not tool["enabled"]:
+            return {"success": False, "error": f"no tool named {name!r}; use list_tools"}
+        return {"success": True, **agent_view(tool, tools.target_names([tool]), source=True)}
+
+    @app.post("/api/worker/{task_id}/tools/{name}/used")
+    def worker_tool_used(
+        task_id: str,
+        name: str,
+        body: WorkerToolUseIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _worker_task(task_id, x_senko_worker_token)
+        tool = tools.by_name(name)
+        if tool is None:
+            return {"success": False, "error": "unknown tool"}
+        tools.record_use(tool["id"], ok=body.ok, agent=body.agent)
+        return {"success": True}
+
+    def _tool_row(
+        tool: dict[str, Any], names: dict[str, str], target_id: str | None
+    ) -> dict[str, Any]:
+        row = {k: v for k, v in tool.items() if k != "source"}
+        row["origin_target_name"] = names.get(tool.get("origin_target_id") or "")
+        row["target_name"] = names.get(tool.get("target_id") or "")
+        row["from_this_target"] = bool(target_id) and target_id in (
+            tool.get("origin_target_id"),
+            tool.get("target_id"),
+        )
+        return row
+
+    @app.get("/api/tools")
+    def list_tools(target_id: str | None = None, q: str = "") -> dict[str, Any]:
+        found = tools.search(query=q[:200], target_id=target_id)
+        names = tools.target_names(found)
+        return {"tools": [_tool_row(t, names, target_id) for t in found], "limit": MAX_TOOLS}
+
+    def _tool_or_404(tool_id: str) -> dict[str, Any]:
+        tool = tools.get(tool_id)
+        if tool is None:
+            raise HTTPException(status_code=404, detail="tool not found")
+        return tool
+
+    @app.get("/api/tools/{tool_id}")
+    def get_tool(tool_id: str) -> dict[str, Any]:
+        tool = _tool_or_404(tool_id)
+        names = tools.target_names([tool])
+        return {
+            **_tool_row(tool, names, None),
+            "source": tool["source"],
+            "versions": tools.versions(tool_id),
+        }
+
+    @app.get("/api/tools/{tool_id}/versions/{version}")
+    def get_tool_version(tool_id: str, version: int) -> dict[str, Any]:
+        _tool_or_404(tool_id)
+        row = tools.version(tool_id, version)
+        if row is None:
+            raise HTTPException(status_code=404, detail="version not found")
+        return row
+
+    @app.put("/api/tools/{tool_id}/enabled")
+    def set_tool_enabled(tool_id: str, body: ToolEnabledIn) -> dict[str, Any]:
+        _tool_or_404(tool_id)
+        tool = tools.set_enabled(tool_id, body.enabled)
+        assert tool is not None
+        return _tool_row(tool, tools.target_names([tool]), None)
+
+    @app.delete("/api/tools/{tool_id}")
+    def delete_tool(tool_id: str) -> dict[str, Any]:
+        _tool_or_404(tool_id)
+        tools.delete(tool_id)
+        return {"deleted": True}
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
