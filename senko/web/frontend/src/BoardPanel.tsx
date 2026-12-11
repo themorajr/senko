@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, FileText, Plus, Search, X } from "lucide-rea
 import { TERMS, roleStyle } from "./roles";
 import { api, ApiError, type Board, type BoardArtifact, type BoardDecision, type BoardEvent, type BoardSearch, type BoardTask } from "./api";
 import { SeverityBadge } from "./charts";
+import GridFindings, { sentinelBusy } from "./GridFindings";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
 // The Blackboard of a blackboard-mode run: what Main and the Planner decided (7B),
@@ -28,7 +29,8 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
   }, [runId]);
 
-  const active = !!board?.active;
+  // Keep polling while the run or one of its on-demand Sentinels works.
+  const active = !!board?.active || !!board?.findings.some(sentinelBusy);
   useEffect(() => {
     load();
     if (board && !active) return;
@@ -58,7 +60,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
         <span className="text-slate-300"><b className="text-white">{board.facts.length}</b> facts</span>
         <span className="text-slate-300"><b className="text-white">{board.findings.length}</b> findings</span>
         <span className="text-slate-300"><b className="text-white">{board.turns_used}</b> turns used</span>
-        {active && board.mode !== "mission" && (
+        {board.active && board.mode !== "mission" && (
           <Button kind="ghost" onClick={() => setAdding((v) => !v)}>
             <Plus className="h-3.5 w-3.5" /> Add task
           </Button>
@@ -77,7 +79,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
         />
       )}
 
-      <MissionLog runId={runId} events={board.events ?? []} decisions={board.decisions ?? []} active={active} onAnswered={load} />
+      <MissionLog runId={runId} events={board.events ?? []} decisions={board.decisions ?? []} active={!!board.active} onAnswered={load} />
 
       <section className="space-y-2">
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Tasks</h3>
@@ -160,25 +162,9 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
         </div>
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Findings</h3>
-          <div className="overflow-hidden rounded-xl border border-line">
-            {board.findings.map((f) => (
-              <div key={f.id} className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-sm last:border-b-0" title={f.summary ?? ""}>
-                <SeverityBadge severity={f.severity} />
-                <StatusPill status={f.status} />
-                <span className="min-w-0 flex-1 truncate text-slate-100">{f.title}</span>
-                <span className="max-w-[30%] truncate font-mono text-xs text-slate-500" title={f.endpoint ?? ""}>
-                  {f.method ? `${f.method} ` : ""}
-                  {f.endpoint}
-                  {f.parameter ? ` [${f.parameter}]` : ""}
-                </span>
-              </div>
-            ))}
-            {!board.findings.length && <p className="bg-panel px-3 py-2 text-sm text-slate-500">None yet.</p>}
-          </div>
-        </section>
+      <GridFindings runId={runId} board={board} onChanged={load} />
+
+      <div className="grid gap-4">
         <section className="space-y-2">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Facts</h3>
           <div className="max-h-96 overflow-auto rounded-xl border border-line">

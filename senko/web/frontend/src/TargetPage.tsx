@@ -453,6 +453,15 @@ export default function TargetPage({
                   {(r.mode === "blackboard" || r.mode === "mission") && (
                     <span className="rounded border border-bolt/40 px-1.5 py-0.5 text-[11px] uppercase text-bolt-bright">{r.mode}</span>
                   )}
+                  {r.mode === "verify" && (
+                    <span
+                      className={cx("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] uppercase", roleStyle("verifier").border, roleStyle("verifier").text)}
+                      title="An on-demand Sentinel that verifies one finding of an earlier mission"
+                    >
+                      {roleStyle("verifier").label}
+                      {r.status === "queued" && (r.pause_reason === "window" ? " · waits for the test window" : " · in queue")}
+                    </span>
+                  )}
                   <span className="text-xs text-slate-500">
                     {r.max_turns} turns · {r.model}
                     {r.llm_profile ? ` (${r.llm_profile})` : ""} · {r.finding_count ?? 0} findings
@@ -478,11 +487,11 @@ export default function TargetPage({
                       View findings
                     </Button>
                   )}
-                  {r.mode === "blackboard" && (
+                  {(r.mode === "blackboard" || (r.mode === "verify" && r.parent_run_id)) && (
                     <Button
                       kind="ghost"
                       onClick={() => {
-                        setBoardRunId(r.id);
+                        setBoardRunId(r.mode === "verify" ? r.parent_run_id : r.id);
                         setTab("board");
                       }}
                     >
