@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -86,6 +86,14 @@ CREATE INDEX IF NOT EXISTS runs_target ON runs(target_id);
 CREATE TABLE IF NOT EXISTS schema_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS finding_states (
+    target_id  TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    fkey       TEXT NOT NULL,
+    status     TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (target_id, fkey)
 );
 """
 
@@ -258,6 +266,7 @@ MIGRATED_TABLES = (
     "tenants",
     "targets",
     "runs",
+    "finding_states",
     "bb_tasks",
     "bb_handoffs",
     "bb_facts",
@@ -663,6 +672,39 @@ class Store:
             args = (tenant_id,)
         rows = self._all(sql + " ORDER BY runs.created_at DESC", args)
         return [self._run(r) for r in rows]
+
+    # -- finding status (STEP 8) ----------------------------------------------
+
+    def finding_states(self, target_ids: list[str]) -> dict[tuple[str, str], dict[str, Any]]:
+        """Operator status of findings, keyed by (target id, finding key)."""
+        if not target_ids:
+            return {}
+        marks = ", ".join("?" for _ in target_ids)
+        rows = self._all(
+            f"SELECT * FROM finding_states WHERE target_id IN ({marks})",  # noqa: S608  # nosec B608
+            tuple(target_ids),
+        )
+        return {(r["target_id"], r["fkey"]): r for r in rows}
+
+    def set_finding_state(
+        self, target_id: str, fkey: str, status: str, note: str
+    ) -> dict[str, Any]:
+        stamp = now()
+        with self.db.transaction():
+            self.db.execute(
+                "INSERT INTO finding_states(target_id, fkey, status, note, updated_at)"
+                " VALUES(?, ?, ?, ?, ?) ON CONFLICT(target_id, fkey) DO UPDATE SET"
+                " status = excluded.status, note = excluded.note,"
+                " updated_at = excluded.updated_at",
+                (target_id, fkey, status, note, stamp),
+            )
+        return {
+            "target_id": target_id,
+            "fkey": fkey,
+            "status": status,
+            "note": note,
+            "updated_at": stamp,
+        }
 
 
 def open_store(data_dir: Path, database_url: str | None = None) -> Store:

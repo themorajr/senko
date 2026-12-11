@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Bug, ClipboardList, Clock, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
+import { Activity, ArrowLeft, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
@@ -9,6 +9,8 @@ import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
 import CoveragePanel, { ComparePanel } from "./CoveragePanel";
+import TrafficPanel from "./TrafficPanel";
+import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
 import { SeverityBadge, SeverityChips } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
@@ -20,7 +22,7 @@ const PAUSE_REASONS: Record<string, string> = {
   extend: "waiting for your answer: extend or finish",
 };
 
-export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "runs";
+export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "runs";
 
 const MODE_LABELS: Record<RunMode, string> = {
   mission: "Mission (team)",
@@ -65,6 +67,9 @@ export default function TargetPage({
   const [runMode, setRunMode] = useState<RunMode>(() => storedMode(localStorage.getItem(modeKey)));
   const [boardRunId, setBoardRunId] = useState<string | undefined>(undefined);
   const [coverageRunId, setCoverageRunId] = useState<string | undefined>(undefined);
+  const [trafficRunId, setTrafficRunId] = useState<string | undefined>(undefined);
+  const [view, setView] = useState<"run" | "all">("run");
+  const [registerRows, setRegisterRows] = useState<Finding[] | null>(null);
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -83,7 +88,8 @@ export default function TargetPage({
   const load = useCallback(() => {
     api.target(targetId).then(setTarget).catch((e) => setError(String(e.message ?? e)));
     api.targetFindings(targetId, runId).then(setFindings).catch(() => undefined);
-  }, [targetId, runId]);
+    if (view === "all") api.targetRegister(targetId).then((r) => setRegisterRows(r.findings)).catch(() => undefined);
+  }, [targetId, runId, view]);
 
   const start = useCallback(async () => {
     setBusy(true);
@@ -95,6 +101,7 @@ export default function TargetPage({
       setFlowRunId(undefined);
       setBoardRunId(undefined);
       setCoverageRunId(undefined);
+      setTrafficRunId(undefined);
       setTab("flow");
       load();
     } catch (e) {
@@ -119,9 +126,14 @@ export default function TargetPage({
 
   if (!target) return <ErrorBox message={error} />;
   const running = target.active;
-  const sorted = [...(findings?.findings ?? [])].sort(
-    (a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || (b.cvss ?? 0) - (a.cvss ?? 0)
+  const closed = (f: Finding) => CLOSED_STATUSES.has(f.status ?? "open") || f.verification === "false_positive";
+  const sorted = [...((view === "all" ? registerRows : findings?.findings) ?? [])].sort(
+    (a, b) =>
+      Number(closed(a)) - Number(closed(b)) ||
+      SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
+      (b.cvss ?? 0) - (a.cvss ?? 0)
   );
+  const openRunId = (f: Finding) => (view === "all" ? f.run_id : findings?.run_id) ?? null;
 
   return (
     <div className="space-y-6">
@@ -215,6 +227,7 @@ export default function TargetPage({
             ["flow", "Agent flow", Workflow],
             ["live", "Live agents", Activity],
             ["thunderline", "Thunderline", Zap],
+            ["traffic", "Traffic", ArrowLeftRight],
             ["runs", "Runs", History],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -227,7 +240,7 @@ export default function TargetPage({
             )}
           >
             <Icon className="h-4 w-4" /> {label}
-            {(id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage") && running && (
+            {(id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && running && (
               <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
               </span>
@@ -270,8 +283,43 @@ export default function TargetPage({
 
           <section className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold text-white">Findings</h2>
-              {findings?.run_id && (
+              <div className="flex items-center gap-3">
+                <h2 className="text-lg font-semibold text-white">Findings</h2>
+                <div className="inline-flex overflow-hidden rounded-lg border border-line text-xs">
+                  {(
+                    [
+                      ["run", "Latest run"],
+                      ["all", "All runs"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      onClick={() => setView(id)}
+                      className={cx("px-2.5 py-1", view === id ? "bg-bolt/15 text-bolt-bright" : "text-slate-400 hover:text-white")}
+                      title={id === "all" ? "Every distinct finding over all runs, with its status" : "The findings of one run"}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a className={linkButton} href={api.targetCsvUrl(target.id)} download title="Every finding over all runs, with its status (opens in Excel)">
+                  <Download className="h-3.5 w-3.5" /> CSV
+                </a>
+                <a className={linkButton} href={api.targetReportUrl(target.id, "html", false)} target="_blank" rel="noreferrer" title="Open the report (print it to PDF from the browser)">
+                  <FileText className="h-3.5 w-3.5" /> Report
+                </a>
+                <a className={linkButton} href={api.targetReportUrl(target.id, "html")} download>
+                  <Download className="h-3.5 w-3.5" /> HTML
+                </a>
+                <a className={linkButton} href={api.targetReportUrl(target.id, "md")} download>
+                  <Download className="h-3.5 w-3.5" /> Markdown
+                </a>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {view === "run" && findings?.run_id && (
                 <span className="text-xs text-slate-500">
                   from run {findings.run_id.slice(4)} {findings.run_status && `(${findings.run_status})`}
                   {runId && (
@@ -281,6 +329,7 @@ export default function TargetPage({
                   )}
                 </span>
               )}
+              {view === "all" && <span className="text-xs text-slate-500">Each finding once, newest report first. Closed ones are listed last.</span>}
             </div>
             {!sorted.length && (
               <Card className="text-sm text-slate-500">{running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}</Card>
@@ -289,12 +338,17 @@ export default function TargetPage({
               <div className="overflow-hidden rounded-xl border border-line">
                 {sorted.map((f) => (
                   <button
-                    key={f.id}
+                    key={(f.fkey ?? "") + f.id + (f.run_id ?? "")}
                     onClick={() => setOpen(f)}
-                    className="flex w-full items-center gap-3 border-b border-line bg-panel px-4 py-3 text-left last:border-b-0 hover:bg-white/[0.03]"
+                    className={cx(
+                      "flex w-full items-center gap-3 border-b border-line bg-panel px-4 py-3 text-left last:border-b-0 hover:bg-white/[0.03]",
+                      closed(f) && "opacity-55"
+                    )}
                   >
                     <SeverityBadge severity={f.severity} />
-                    <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{f.title}</span>
+                    <span className={cx("min-w-0 flex-1 truncate text-sm text-slate-100", closed(f) && "line-through decoration-slate-600")}>{f.title}</span>
+                    {view === "all" && (f.seen_in ?? 0) > 1 && <span className="text-[11px] text-slate-500">{f.seen_in} runs</span>}
+                    <StatusBadge finding={f} />
                     <VerifyBadge status={f.verification} />
                     {f.endpoint && <span className="hidden max-w-[30%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
                     {f.cvss != null && <span className="font-mono text-xs text-slate-400">CVSS {f.cvss}</span>}
@@ -356,6 +410,8 @@ export default function TargetPage({
       )}
 
       {tab === "assets" && <AssetsPanel targetId={targetId} live={!!running} />}
+
+      {tab === "traffic" && <TrafficPanel runs={target.runs ?? []} runId={trafficRunId} onPickRun={setTrafficRunId} />}
 
       {tab === "coverage" && <CoveragePanel runs={target.runs ?? []} runId={coverageRunId} onPickRun={setCoverageRunId} />}
 
@@ -450,6 +506,17 @@ export default function TargetPage({
                       <ListChecks className="h-3.5 w-3.5" /> Coverage
                     </Button>
                   )}
+                  {r.started_at && (
+                    <Button
+                      kind="ghost"
+                      onClick={() => {
+                        setTrafficRunId(r.id);
+                        setTab("traffic");
+                      }}
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" /> Traffic
+                    </Button>
+                  )}
                   {r.status === "running" && r.mode !== "blackboard" && (
                     <Button
                       kind="ghost"
@@ -503,7 +570,18 @@ export default function TargetPage({
           }}
         />
       )}
-      {open && findings?.run_id && <FindingDrawer runId={findings.run_id} finding={open} onClose={() => setOpen(null)} />}
+      {open && openRunId(open) && (
+        <FindingDrawer
+          runId={openRunId(open)!}
+          targetId={target.id}
+          finding={open}
+          onClose={() => setOpen(null)}
+          onStatus={(f) => {
+            setOpen(f);
+            load();
+          }}
+        />
+      )}
       {flowFinding && (
         <FindingDrawer runId={flowFinding.runId} finding={flowFinding.finding} onClose={() => setFlowFinding(null)} />
       )}
@@ -552,7 +630,22 @@ const SECTIONS: [string, string][] = [
   ["evidence", "Evidence"],
 ];
 
-function FindingDrawer({ runId, finding, onClose }: { runId: string; finding: Finding; onClose: () => void }) {
+const linkButton =
+  "inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-bolt hover:text-bolt-bright";
+
+function FindingDrawer({
+  runId,
+  targetId,
+  finding,
+  onClose,
+  onStatus,
+}: {
+  runId: string;
+  targetId?: string;
+  finding: Finding;
+  onClose: () => void;
+  onStatus?: (f: Finding) => void;
+}) {
   const [full, setFull] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -573,6 +666,8 @@ function FindingDrawer({ runId, finding, onClose }: { runId: string; finding: Fi
     ["Confidence", text("confidence")],
     ["Fix effort", text("fix_effort")],
     ["Reported", finding.timestamp],
+    ["First seen", finding.first_seen],
+    ["Last seen", finding.last_seen],
     ["By agent", text("agent_name")],
   ].filter(([, v]) => v != null && v !== "");
 
@@ -591,6 +686,7 @@ function FindingDrawer({ runId, finding, onClose }: { runId: string; finding: Fi
             <X className="h-5 w-5" />
           </button>
         </div>
+        {targetId && onStatus && <StatusEditor key={finding.fkey} targetId={targetId} finding={finding} onSaved={onStatus} />}
         <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
           {meta.map(([k, v]) => (
             <div key={String(k)}>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bell, BookOpen, Building2, Settings, Zap } from "lucide-react";
-import { api, type Meta } from "./api";
+import { Bell, BookOpen, Building2, LogOut, Settings, Shield, ShieldAlert, Zap } from "lucide-react";
+import { api, LOGIN_EVENT, type AuthStatus, type Meta } from "./api";
+import SecurityPage, { LoginPage } from "./SecurityPage";
 import LlmSettingsPage from "./LlmSettingsPage";
 import NewTargetPage from "./NewTargetPage";
 import NotificationsPage from "./NotificationsPage";
@@ -18,16 +19,18 @@ type Route =
   | { page: "target"; id: string; autoStart?: boolean; tab?: TargetTab }
   | { page: "settings" }
   | { page: "notifications" }
+  | { page: "security" }
   | { page: "skills" };
 
 // Tabs a link can open (Discord alerts link to findings / runs).
-const TARGET_TABS: TargetTab[] = ["findings", "assets", "coverage", "board", "flow", "live", "thunderline", "runs"];
+const TARGET_TABS: TargetTab[] = ["findings", "assets", "coverage", "board", "flow", "live", "thunderline", "traffic", "runs"];
 
 function parseHash(): Route {
   const [page, id, sub] = window.location.hash.replace(/^#\/?/, "").split("/");
   if (page === "settings") return { page: "settings" };
   if (page === "skills") return { page: "skills" };
   if (page === "notifications") return { page: "notifications" };
+  if (page === "security") return { page: "security" };
   if (page === "tenant" && id) {
     if (sub === "new-target") return { page: "new-target", tenantId: id };
     return { page: "tenant", id, tab: sub === "targets" ? "targets" : "dashboard" };
@@ -52,13 +55,27 @@ function toHash(route: Route): string {
 export default function App() {
   const [route, setRoute] = useState<Route>(parseHash);
   const [meta, setMeta] = useState<Meta | null>(null);
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const signedIn = !!auth && (!auth.enabled || auth.authenticated);
 
   useEffect(() => {
-    api.meta().then(setMeta).catch(() => undefined);
+    api
+      .authStatus()
+      .then(setAuth)
+      .catch(() => setAuth({ enabled: false, authenticated: true, env_managed: false, set_at: null, session_hours: 12, min_length: 10 }));
+    const onLogin = () => setAuth((a) => (a ? { ...a, enabled: true, authenticated: false } : a));
+    window.addEventListener(LOGIN_EVENT, onLogin);
     const onHash = () => setRoute(parseHash());
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener(LOGIN_EVENT, onLogin);
+    };
   }, []);
+
+  useEffect(() => {
+    if (signedIn) api.meta().then(setMeta).catch(() => undefined);
+  }, [signedIn]);
 
   const go = (next: Route) => {
     setRoute(next);
@@ -72,18 +89,22 @@ export default function App() {
       id: "tenants",
       label: "Tenants",
       icon: Building2,
-      active: !["settings", "skills", "notifications"].includes(route.page),
+      active: !["settings", "skills", "notifications", "security"].includes(route.page),
     },
     { id: "skills", label: "Skills", icon: BookOpen, active: route.page === "skills" },
     { id: "notifications", label: "Notifications", icon: Bell, active: route.page === "notifications" },
     { id: "settings", label: "LLM Settings", icon: Settings, active: route.page === "settings" },
+    { id: "security", label: "Security", icon: Shield, active: route.page === "security" },
   ] as const;
+
+  if (!auth) return <div className="senko-backdrop min-h-full" />;
+  if (!signedIn) return <LoginPage onDone={setAuth} />;
 
   return (
     <div className="flex min-h-full">
       <aside className="hidden w-60 shrink-0 border-r border-line bg-black/60 p-4 md:block">
         <div className="mb-8 flex items-center gap-2 px-2">
-          <Zap className="h-5 w-5 text-bolt drop-shadow-[0_0_8px_rgba(31,182,255,0.8)]" />
+          <Zap className="bolt-glow h-5 w-5 text-bolt" />
           <span className="text-lg font-semibold tracking-tight text-white">Senko</span>
         </div>
         <nav className="space-y-1">
@@ -101,6 +122,14 @@ export default function App() {
             </button>
           ))}
         </nav>
+        {auth.enabled && (
+          <button
+            onClick={() => api.logout().then(setAuth)}
+            className="mt-4 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-500 hover:bg-white/5 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" /> Sign out
+          </button>
+        )}
         <p className="mt-10 px-2 text-[11px] leading-relaxed text-slate-600">
           Senko · Modified by Kaolat
           <br />
@@ -116,8 +145,18 @@ export default function App() {
             <button onClick={() => go({ page: "tenants" })}>Tenants</button>
             <button onClick={() => go({ page: "skills" })}>Skills</button>
             <button onClick={() => go({ page: "settings" })}>Settings</button>
+            <button onClick={() => go({ page: "security" })}>Security</button>
           </div>
         </div>
+        {!auth.enabled && route.page !== "security" && (
+          <button
+            onClick={() => go({ page: "security" })}
+            className="flex w-full items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-left text-xs text-amber-200 hover:bg-amber-500/15 sm:px-8"
+          >
+            <ShieldAlert className="h-4 w-4 shrink-0" />
+            No admin password: anyone who can reach this port can use Senko. Set one on the Security page.
+          </button>
+        )}
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
           {route.page === "tenants" && <TenantsPage onOpen={(id) => go({ page: "tenant", id, tab: "dashboard" })} />}
           {route.page === "tenant" && (
@@ -153,6 +192,7 @@ export default function App() {
           {route.page === "settings" && <LlmSettingsPage meta={meta} />}
           {route.page === "skills" && <SkillsPage />}
           {route.page === "notifications" && <NotificationsPage />}
+          {route.page === "security" && <SecurityPage status={auth} onChange={setAuth} />}
         </div>
       </main>
       <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />

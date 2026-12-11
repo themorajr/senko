@@ -6,6 +6,8 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from senko.api.findings import is_closed
+
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 ACTIVE = ("queued", "running", "stopping", "pausing", "paused")
@@ -18,8 +20,9 @@ def severity_of(finding: dict[str, Any]) -> str:
 
 
 def open_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Findings that count: a Verifier's false positives do not (STEP 7C-2)."""
-    return [f for f in findings if f.get("verification") != "false_positive"]
+    """Findings that count: not a Sentinel false positive (STEP 7C-2) and not closed
+    by the operator (fixed, accepted risk, false positive; STEP 8)."""
+    return [f for f in findings if not is_closed(f)]
 
 
 def severity_counts(findings: list[dict[str, Any]]) -> dict[str, int]:

@@ -84,11 +84,11 @@ func TestFocusedPanelsCarryTheGreenBorder(t *testing.T) {
 		return m.sidebarView(26, m.height)
 	}
 	idle := borderColorsOf(focusInput)
-	if strings.Contains(idle, "34;197;94") {
+	if strings.Contains(idle, "31;182;255") {
 		t.Fatal("an unfocused sidebar panel drew a green border")
 	}
 	for _, focus := range []focusMode{focusAgents, focusVulnerabilities} {
-		if !strings.Contains(borderColorsOf(focus), "34;197;94") {
+		if !strings.Contains(borderColorsOf(focus), "31;182;255") {
 			t.Fatalf("focus %v did not draw a green border", focus)
 		}
 	}

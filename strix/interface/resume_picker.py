@@ -66,7 +66,7 @@ _CURSOR_HIDE = "\x1b[?25l"
 _CURSOR_SHOW = "\x1b[?25h"
 _CLEAR_BELOW = "\x1b[J"
 
-_GREEN = "#22c55e"
+_GREEN = "#1fb6ff"
 _AMBER = "#f59e0b"
 _STATUS_STYLES = {
     "completed": _GREEN,

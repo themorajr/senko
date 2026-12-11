@@ -1,0 +1,94 @@
+---
+title: "Web UI"
+description: "Clients, targets, Mission runs, Thunderline, findings, traffic and reports"
+---
+
+The Senko web UI runs the engine for you: one container per run, a live view of every
+agent, and a place to track findings for each client. It listens on port 8080.
+
+```bash
+git clone https://github.com/themorajr/senko.git && cd senko
+docker compose --profile build build   # api, worker and sandbox images
+docker compose up -d                   # http://localhost:8080
+```
+
+After `git pull`, run the same two commands again.
+
+## First steps
+
+1. **Security**: set the admin password (or `SENKO_ADMIN_PASSWORD` in `.env`, which wins).
+2. **LLM Settings**: gateway URL and API key, **Fetch models**, pick a default model. Several
+   profiles can be saved; OpenRouter gets provider routing and reasoning settings.
+3. **Tenants → New tenant**: one tenant per client.
+4. **Add target**: Scope, Exclude, Guard template, Run level, Goal, Budget (USD), and optionally
+   Target Authentication (test account, cookies, TOTP), a Whitebox source folder and a Test window.
+5. **Start run**.
+
+## Run modes
+
+| Mode | What runs |
+|---|---|
+| Mission (team), default | One Senko session with a fixed team: **Nexus** leads (takes your Thunderline messages, makes the hard calls, writes the final report), **Cortex** plans and starts the **Strikers** (hands-on testers, at most the target's *Strikers at once*), and the **Sentinel** re-checks every finding with a safe proof of concept. They share facts on the **Grid**; each finished task ends with a **Relay**. |
+| Classic | The original engine: one root agent that spawns sub-agents. |
+
+## Target tabs
+
+| Tab | Shows |
+|---|---|
+| Findings | Findings of the latest run, or **All runs** (every distinct finding once). Each has a status: Open, Retest, Fixed, Accepted risk, False positive. Buttons: **CSV**, **Report**, **HTML**, **Markdown**. |
+| Assets | Hosts, endpoints, parameters and technologies found, limited to the target's scope. |
+| Coverage | What the agents tested and with which outcome; **Compare runs** on the Runs tab. |
+| Grid | A Mission run's shared board: tasks, Relays, facts, leads, findings, search. |
+| Agent flow / Live agents | Which agent did what and handed work to whom; each agent's live transcript. |
+| Thunderline | Two-way chat with the agents; answers to their questions (OTP codes, decisions). |
+| Traffic | Every HTTP request the agents sent through the sandbox proxy, with filters and the raw request and response. Requests outside the target's scope are marked red. |
+| Runs | Run history, cost, Log, Pause / Resume / Stop. |
+
+## Finding status
+
+The status belongs to the target, not to one run: the same finding found again later keeps it.
+Findings are matched by title, method and endpoint path.
+
+- **Fixed**, **Accepted risk** and **False positive** are closed: they no longer count in the
+  posture, the dashboards or the report's open findings.
+- **Retest**: mark it when the client says it is fixed, then start a run. When that run finishes,
+  the finding shows *not found again* or *still found*. Then set it to Fixed or back to Open.
+
+**CSV** (target or tenant) lists every finding with its status, note, first and last time seen.
+It opens in Excel (UTF-8 with BOM).
+
+## Reports
+
+The **Report** buttons on a target and on a tenant build one document from the finding
+register: scope, a severity summary, the findings table with status, the full write-up of every
+open finding (description, impact, technical analysis, proof of concept, remediation), closed
+findings in short, the latest engine summary and the run history.
+
+- **HTML**: a self-contained page in the Senko theme. Print it from the browser to get a PDF.
+- **Markdown**: the same content as text, for editing or pasting elsewhere.
+
+Secrets of the target (passwords, cookies, TOTP secrets) and answers you gave the agents are
+masked in every report, like everywhere else in the UI.
+
+## Traffic
+
+Each run's engine copies the sandbox proxy history into its run folder while it runs
+(`traffic.jsonl` and `traffic_raw.jsonl`). The sandbox is removed when the run ends, so only what
+was copied stays: up to 20,000 requests per run, each raw request and response cut at 32 KB, and
+at most 60 raw copies every 4 seconds (later requests of a burst are listed without the raw part).
+
+## Admin password
+
+One password protects the UI and the API. Without one, Senko shows a warning on every page.
+
+- Set, change or remove it on the **Security** page, or set `SENKO_ADMIN_PASSWORD` in `.env`
+  (then the page cannot change it).
+- A sign-in lasts `SENKO_SESSION_HOURS` (default 12). Changing the password signs every browser out.
+- After 5 wrong passwords, a client address waits 30 seconds, doubling up to 15 minutes.
+- The run containers use their own per-task tokens, not the password.
+- Forgot it? Set `SENKO_ADMIN_PASSWORD` and run `docker compose up -d`.
+
+<Warning>
+The API can start containers on its host. Keep port 8080 on `127.0.0.1` (the default) unless a
+password is set and the network in front of it is yours.
+</Warning>

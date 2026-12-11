@@ -116,7 +116,7 @@ def _state_label(summary: dict[str, object]) -> str:
         return "[#ef4444]failed[/]"
     if status in {"stopped", "interrupted"}:
         return f"[#eab308]{status}[/]"
-    return "[#22c55e]finished[/]"
+    return "[#1fb6ff]finished[/]"
 
 
 def _resolve_run_dir(run: str | None, console: Console) -> Path:

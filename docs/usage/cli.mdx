@@ -1,12 +1,12 @@
 ---
 title: "CLI Reference"
-description: "Command-line options for Strix"
+description: "Command-line options for Senko"
 ---
 
 ## Basic Usage
 
 ```bash
-strix (--target <target> | --target-list <path>) [options]
+senko (--target <target> | --target-list <path>) [options]
 ```
 
 ## Options
@@ -14,7 +14,7 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--target, -t" type="string">
   Target to test. Accepts URLs, repositories, local directories, domains, IP addresses, API spec files (OpenAPI/Swagger `.json`/`.yaml`, a Postman collection export), or a live Postman collection by id (`postman://<collection-uuid>`). Can be specified multiple times. Fresh runs require at least one target source: `--target` or `--target-list`.
 
-  When the target is an API spec, Strix copies it into the agent's workspace and authorizes the base URLs it declares (including those resolved from a Postman environment) as in-scope hosts - so the agent reads the contract and tests the full declared surface instead of discovering endpoints by crawling. Pair the spec with the deployed base URL (e.g. `--target ./openapi.yaml --target https://api.example.com`) so the agent has a reachable host to attack.
+  When the target is an API spec, Senko copies it into the agent's workspace and authorizes the base URLs it declares (including those resolved from a Postman environment) as in-scope hosts - so the agent reads the contract and tests the full declared surface instead of discovering endpoints by crawling. Pair the spec with the deployed base URL (e.g. `--target ./openapi.yaml --target https://api.example.com`) so the agent has a reachable host to attack.
 
   <Note>
     A local directory is mounted into the sandbox live and **writable**, so the agent edits your real files (`.git` excepted). Commit or stash first.
@@ -47,7 +47,7 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--skills-dir" type="string">
   Directory with extra skills, in the same `<category>/<name>.md` layout as the
   built-in set. Repeat the option for more directories. A skill with the same
-  path as a built-in skill replaces it. Strix also reads `STRIX_SKILLS_DIR`. See
+  path as a built-in skill replaces it. Senko also reads `STRIX_SKILLS_DIR`. See
   [Add your own skills](/advanced/skills#add-your-own-skills).
 </ParamField>
 
@@ -72,7 +72,7 @@ strix (--target <target> | --target-list <path>) [options]
 
 <ParamField path="--non-interactive, -n" type="boolean">
   Run in headless mode without TUI. Ideal for CI/CD. When no terminal is
-  attached (CI, `nohup`, pipes) and a target is given, Strix runs headless
+  attached (CI, `nohup`, pipes) and a target is given, Senko runs headless
   automatically and says so on one line.
 </ParamField>
 
@@ -80,7 +80,7 @@ strix (--target <target> | --target-list <path>) [options]
   Headless mode only (requires `-n`). Minimum severity that makes the run exit
   `2`: `critical`, `high`, `medium`, `low`, or `info`. Findings below the
   threshold are still written to every report artifact. A finding whose
-  severity Strix does not recognize always counts, so the gate never passes on a
+  severity Senko does not recognize always counts, so the gate never passes on a
   value it cannot rank. Omit the flag to exit `2` on any finding.
 </ParamField>
 
@@ -121,7 +121,7 @@ strix (--target <target> | --target-list <path>) [options]
     concurrently).
   - Cost is a best-effort estimate derived from token usage and model pricing;
     providers that do not expose priced usage may under-count.
-  - For LiteLLM-routed models, Strix enables streaming success callbacks to
+  - For LiteLLM-routed models, Senko enables streaming success callbacks to
     capture provider-reported cost. Message content remains excluded, but
     third-party LiteLLM callbacks configured in the same process can receive
     other streaming metadata such as model names, request IDs, and token
@@ -145,41 +145,41 @@ strix (--target <target> | --target-list <path>) [options]
 
 ```bash
 # Basic scan
-strix --target https://example.com
+senko --target https://example.com
 
 # Authenticated testing
-strix --target https://app.com --instruction "Use credentials: user:pass"
+senko --target https://app.com --instruction "Use credentials: user:pass"
 
 # Focused testing
-strix --target api.example.com --instruction "Focus on IDOR and auth bypass"
+senko --target api.example.com --instruction "Focus on IDOR and auth bypass"
 
 # CI/CD mode
-strix -n --target ./ --scan-mode quick
+senko -n --target ./ --scan-mode quick
 
 # CI/CD mode, failing only on high or critical findings
-strix -n --target ./ --scan-mode quick --fail-on high
+senko -n --target ./ --scan-mode quick --fail-on high
 
 # Cap cost and per-agent turns
-strix --target https://example.com --max-budget 25 --max-turns 300
+senko --target https://example.com --max-budget 25 --max-turns 300
 
 # Force diff-scope against a specific base ref
-strix -n --target ./ --scan-mode quick --scope-mode diff --diff-base origin/main
+senko -n --target ./ --scan-mode quick --scope-mode diff --diff-base origin/main
 
 # Multi-target white-box testing
-strix -t https://github.com/org/app -t https://staging.example.com
+senko -t https://github.com/org/app -t https://staging.example.com
 
 # API spec + live target (OpenAPI/Swagger file or Postman collection)
-strix -t ./openapi.yaml -t https://api.example.com
+senko -t ./openapi.yaml -t https://api.example.com
 
 # Postman collection pulled live by id (+ optional environment)
-strix -t "postman://<collection-uuid>?env=<environment-uuid>"
+senko -t "postman://<collection-uuid>?env=<environment-uuid>"
 
 # Targets from a file
-strix --target-list ./targets.txt
+senko --target-list ./targets.txt
 
 # Extra files placed in the sandbox workspace
-strix --target ./my-project --workspace-file ./wordlist.txt
-strix --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
+senko --target ./my-project --workspace-file ./wordlist.txt
+senko --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
 ```
 
 ## Exit Codes

@@ -11,11 +11,11 @@ import (
 // Colors and shared lipgloss style helpers used across the renderers.
 // Rich's "dim" attribute maps to lipgloss Faint.
 var (
-	Green     = lipgloss.Color("#22c55e")
+	Green     = lipgloss.Color("#1fb6ff") // Senko lightning blue
 	Blue      = lipgloss.Color("#3b82f6")
 	Red       = lipgloss.Color("#ef4444")
 	Text      = lipgloss.Color("#d4d4d4")
-	Field     = lipgloss.Color("#4ade80") // FIELD_STYLE base (bold)
+	Field     = lipgloss.Color("#7df9ff") // FIELD_STYLE base (bold)
 	ReportHdr = lipgloss.Color("#ea580c") // report title / orange
 	SevCrit   = lipgloss.Color("#dc2626")
 	SevHigh   = lipgloss.Color("#ea580c")

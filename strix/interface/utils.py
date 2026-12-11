@@ -60,7 +60,7 @@ def format_token_count(count: float | None) -> str:
 
 
 def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR0915
-    field_style = "bold #4ade80"
+    field_style = "bold #7df9ff"
 
     text = Text()
 
@@ -260,7 +260,7 @@ def _build_vulnerability_stats(stats_text: Text, report_state: Any) -> None:
         stats_text.append(")", style="dim white")
         stats_text.append("\n")
     else:
-        stats_text.append("Vulnerabilities  ", style="bold #22c55e")
+        stats_text.append("Vulnerabilities  ", style="bold #1fb6ff")
         stats_text.append("0", style="bold white")
         stats_text.append(" (No exploitable vulnerabilities detected)", style="dim green")
         stats_text.append("\n")
@@ -329,7 +329,7 @@ def _build_llm_usage_stats(
         stats_text.append("\n")
         stats_text.append("Cost ", style="dim")
         if subscription:
-            stats_text.append("$0.00 ", style="#22c55e")
+            stats_text.append("$0.00 ", style="#1fb6ff")
             stats_text.append("(subscription) ", style="dim")
         else:
             stats_text.append("$0.0000 ", style="#fbbf24")
@@ -360,7 +360,7 @@ def _build_llm_usage_stats(
     if subscription:
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("Cost ", style="dim")
-        stats_text.append("$0.00", style="#22c55e")
+        stats_text.append("$0.00", style="#1fb6ff")
         stats_text.append(" (subscription)", style="dim")
     elif live or cost > 0:
         stats_text.append("  ·  ", style="dim white")
@@ -389,7 +389,7 @@ def build_live_stats_text(report_state: Any) -> Text:
     stats_text.append(sanitize_terminal_text(llm.model or "unknown"), style="white")
     if is_subscription_run(report_state):
         stats_text.append("  ·  ", style="dim white")
-        stats_text.append("ChatGPT subscription", style="#22c55e")
+        stats_text.append("ChatGPT subscription", style="#1fb6ff")
     stats_text.append("\n")
     if llm.effort_models:
         stats_text.append("Sub-agent models ", style="dim")
@@ -439,7 +439,7 @@ def build_tui_stats_text(report_state: Any) -> Text:
     subscription = is_subscription_run(report_state)
     if subscription:
         stats_text.append("\n")
-        stats_text.append("ChatGPT subscription", style="#22c55e")
+        stats_text.append("ChatGPT subscription", style="#1fb6ff")
 
     usage = _llm_usage(report_state)
     if usage and _int_stat(usage, "total_tokens") > 0:

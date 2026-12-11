@@ -11,7 +11,65 @@ export interface Meta {
   run_modes?: RunMode[];
   board_roles?: string[];
   database?: "postgres" | "sqlite";
+  finding_statuses?: { id: FindingStatus; label: string }[];
 }
+
+export type FindingStatus = "open" | "retest" | "fixed" | "accepted_risk" | "false_positive";
+
+export const FINDING_STATUSES: { id: FindingStatus; label: string }[] = [
+  { id: "open", label: "Open" },
+  { id: "retest", label: "Retest" },
+  { id: "fixed", label: "Fixed" },
+  { id: "accepted_risk", label: "Accepted risk" },
+  { id: "false_positive", label: "False positive" },
+];
+
+export interface AuthStatus {
+  enabled: boolean;
+  authenticated: boolean;
+  env_managed: boolean;
+  set_at: string | null;
+  session_hours: number;
+  min_length: number;
+}
+
+export interface TrafficRow {
+  id: string;
+  seq: number;
+  at: string | null;
+  method: string;
+  scheme: string;
+  host: string;
+  port: number;
+  path: string;
+  query: string;
+  source: string;
+  status: number | null;
+  length: number | null;
+  ms: number | null;
+  url: string;
+  status_class: string;
+  in_scope: boolean | null;
+  has_raw?: boolean;
+}
+
+export interface TrafficPage {
+  run_id: string;
+  run_status: string;
+  ready: boolean;
+  matched: number;
+  offset: number;
+  requests: TrafficRow[];
+  summary: {
+    total: number;
+    out_of_scope: number;
+    methods: Record<string, number>;
+    status: Record<string, number>;
+    hosts: { host: string; count: number }[];
+  };
+}
+
+export type TrafficRequest = TrafficRow & { raw: { request: string; response: string } | null };
 
 export type RunMode = "mission" | "strix" | "blackboard";
 
@@ -182,6 +240,16 @@ export interface Finding {
   run_id?: string;
   target_id?: string;
   target_name?: string;
+  /** STEP 8: the operator's status, tracked per target across runs by `fkey`. */
+  fkey?: string;
+  status?: FindingStatus;
+  status_note?: string;
+  status_at?: string | null;
+  /** Register view (all runs) only. */
+  first_seen?: string | null;
+  last_seen?: string | null;
+  seen_in?: number;
+  retest_result?: "reproduced" | "not_reproduced";
 }
 
 export interface AssetEndpoint {
@@ -484,6 +552,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Fired when the API answers "login required": the app shows the sign-in page. */
+export const LOGIN_EVENT = "senko:login";
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -493,6 +564,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && (data as { detail?: unknown }).detail === "login required") {
+    window.dispatchEvent(new Event(LOGIN_EVENT));
+  }
   if (!res.ok) {
     const detail = (data as { detail?: unknown }).detail;
     if (Array.isArray(detail) && detail.every((d) => d && typeof d.message === "string")) {
@@ -513,6 +587,34 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   meta: () => call<Meta>("GET", "/api/meta"),
+  authStatus: () => call<AuthStatus>("GET", "/api/auth/status"),
+  login: (password: string) => call<AuthStatus>("POST", "/api/auth/login", { password }),
+  logout: () => call<AuthStatus>("POST", "/api/auth/logout"),
+  setPassword: (current: string, next: string) => call<AuthStatus>("PUT", "/api/auth/password", { current, new: next }),
+  clearPassword: (current: string) => call<AuthStatus>("DELETE", "/api/auth/password", { current }),
+  targetRegister: (id: string) =>
+    call<{ run_id: null; view: "all"; findings: Finding[] }>("GET", `/api/targets/${id}/findings?view=all`),
+  setFindingStatus: (targetId: string, fkey: string, status: FindingStatus, note: string) =>
+    call<{ status: FindingStatus; note: string; updated_at: string }>(
+      "PUT",
+      `/api/targets/${targetId}/findings/${encodeURIComponent(fkey)}/status`,
+      { status, note }
+    ),
+  targetCsvUrl: (id: string) => `/api/targets/${id}/findings.csv`,
+  tenantCsvUrl: (id: string) => `/api/tenants/${id}/findings.csv`,
+  targetReportUrl: (id: string, fmt: "md" | "html", download = true) =>
+    `/api/targets/${id}/report.${fmt}${download ? "" : "?download=false"}`,
+  tenantReportUrl: (id: string, fmt: "md" | "html", download = true) =>
+    `/api/tenants/${id}/report.${fmt}${download ? "" : "?download=false"}`,
+  traffic: (runId: string, f: { q?: string; method?: string; status?: string; scope?: string; offset?: number; limit?: number }) => {
+    const params = new URLSearchParams();
+    Object.entries(f).forEach(([k, v]) => {
+      if (v !== undefined && v !== "") params.set(k, String(v));
+    });
+    return call<TrafficPage>("GET", `/api/runs/${runId}/traffic?${params}`);
+  },
+  trafficRequest: (runId: string, requestId: string) =>
+    call<TrafficRequest>("GET", `/api/runs/${runId}/traffic/${encodeURIComponent(requestId)}`),
   sources: (path: string) => call<SourceListing>("GET", `/api/sources?path=${encodeURIComponent(path)}`),
   sourceDownloadUrl: (path: string) => `/api/sources/download?path=${encodeURIComponent(path)}`,
   notifications: () => call<NotifySettings>("GET", "/api/notifications"),

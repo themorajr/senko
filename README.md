@@ -28,7 +28,10 @@ Senko keeps the Strix engine underneath and adds:
 - Whitebox targets: a URL plus its source-code folder (picked with a Browse button), tested with the engine's source-aware scan
 - A live view of every run on port 8080 (no viewer key): an agent-flow graph of which agent did what and who picked up the work next, each agent's live transcript, and steering of running agents
 - Tenants, so each client's targets, runs and findings stay separate, each with its own dashboard
-- Report export as HTML and Markdown (planned)
+- Finding status per target (open, retest, fixed, accepted risk, false positive) that carries across runs, with a "still found / not found again" result after a retest, and CSV export per target or tenant
+- Report export as HTML and Markdown, per target and per tenant (severity summary, findings, write-ups, run history)
+- A Traffic tab: every HTTP request the agents sent through the sandbox proxy, filterable, with out-of-scope requests marked red and the raw request/response on click
+- An optional admin password for the web UI (set it on the Security page, or with `SENKO_ADMIN_PASSWORD`)
 
 ## Requirements
 
@@ -202,6 +205,8 @@ upstream updates merge cleanly. Common ones:
 | `LLM_API_KEY` / `LLM_API_BASE` | Provider key and optional base URL |
 | `STRIX_IMAGE` | Sandbox image (default: upstream `strix-sandbox`) |
 | `STRIX_TELEMETRY` | Off by default in Senko |
+| `SENKO_ADMIN_PASSWORD` | Web UI admin password (overrides the one set on the Security page) |
+| `SENKO_SESSION_HOURS` | How long a web UI sign-in lasts (default 12) |
 
 ## License
 

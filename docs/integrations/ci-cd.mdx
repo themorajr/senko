@@ -1,22 +1,22 @@
 ---
 title: "CI/CD Integration"
-description: "Run Strix in any CI/CD pipeline"
+description: "Run Senko in any CI/CD pipeline"
 ---
 
-Strix runs in headless mode for automated pipelines.
+Senko runs in headless mode for automated pipelines.
 
 ## Headless Mode
 
 Use the `-n` or `--non-interactive` flag:
 
 ```bash
-strix -n --target ./app --scan-mode quick
+senko -n --target ./app --scan-mode quick
 ```
 
-For pull-request style CI runs, Strix automatically scopes quick scans to changed files. You can force this behavior and set a base ref explicitly:
+For pull-request style CI runs, Senko automatically scopes quick scans to changed files. You can force this behavior and set a base ref explicitly:
 
 ```bash
-strix -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/main
+senko -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/main
 ```
 
 ## Exit Codes
@@ -30,7 +30,7 @@ strix -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/m
 To fail only on serious findings, pass `--fail-on` with a minimum severity. Lower findings are still reported but exit `0`, so a passing job does not mean the report is empty.:
 
 ```bash
-strix -n --target ./app --scan-mode quick --fail-on high
+senko -n --target ./app --scan-mode quick --fail-on high
 ```
 
 ## GitLab CI
@@ -44,8 +44,8 @@ security-scan:
     STRIX_LLM: $STRIX_LLM
     LLM_API_KEY: $LLM_API_KEY
   script:
-    - curl -sSL https://strix.ai/install | bash
-    - strix -n -t ./ --scan-mode quick
+    - uv tool install git+https://github.com/themorajr/senko.git
+    - senko -n -t ./ --scan-mode quick
 ```
 
 ## Jenkins
@@ -60,8 +60,8 @@ pipeline {
     stages {
         stage('Security Scan') {
             steps {
-                sh 'curl -sSL https://strix.ai/install | bash'
-                sh 'strix -n -t ./ --scan-mode quick'
+                sh 'uv tool install git+https://github.com/themorajr/senko.git'
+                sh 'senko -n -t ./ --scan-mode quick'
             }
         }
     }
@@ -80,11 +80,11 @@ jobs:
       - checkout
       - setup_remote_docker
       - run:
-          name: Install Strix
-          command: curl -sSL https://strix.ai/install | bash
+          name: Install Senko
+          command: uv tool install git+https://github.com/themorajr/senko.git
       - run:
           name: Run Scan
-          command: strix -n -t ./ --scan-mode quick
+          command: senko -n -t ./ --scan-mode quick
 ```
 
 <Note>

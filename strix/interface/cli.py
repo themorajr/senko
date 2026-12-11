@@ -19,6 +19,8 @@ from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
 from strix.core.operator_inbox import watch_operator_inbox
 from strix.core.runner import run_strix_scan
+from strix.core.traffic_log import enabled as traffic_enabled
+from strix.core.traffic_log import watch_traffic
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
 from strix.tools.blackboard import (
@@ -53,7 +55,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
     console = Console()
 
     start_text = Text()
-    start_text.append("Penetration test initiated", style="bold #22c55e")
+    start_text.append("Penetration test initiated", style="bold #1fb6ff")
 
     target_text = Text()
     target_text.append("Target", style="dim")
@@ -86,7 +88,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         ),
         title="[bold white]SENKO",
         title_align="left",
-        border_style="#22c55e",
+        border_style="#1fb6ff",
         padding=(1, 2),
     )
 
@@ -205,7 +207,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             status_text.append(pause_notice, style="dim")
             status_text.append("\n\n")
         else:
-            status_text.append("Penetration test in progress", style="bold #22c55e")
+            status_text.append("Penetration test in progress", style="bold #1fb6ff")
             status_text.append("\n\n")
 
         if not has_model_response(report_state):
@@ -220,7 +222,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             status_text,
             title="[bold white]SENKO",
             title_align="left",
-            border_style="#22c55e",
+            border_style="#1fb6ff",
             padding=(1, 2),
         )
 
@@ -271,6 +273,12 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             inbox_task = asyncio.create_task(
                 watch_operator_inbox(coordinator, report_state.get_run_dir())
             )
+            # Senko Traffic page: copy the sandbox proxy history into the run dir.
+            traffic_task = (
+                asyncio.create_task(watch_traffic(args.run_name, report_state.get_run_dir()))
+                if traffic_enabled()
+                else None
+            )
 
             try:
                 logger.info(
@@ -296,6 +304,10 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                 inbox_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await inbox_task
+                if traffic_task is not None:
+                    traffic_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await traffic_task
                 stop_updates.set()
                 update_thread.join(timeout=1)
                 with contextlib.suppress(Exception):

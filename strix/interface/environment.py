@@ -236,6 +236,6 @@ def pull_docker_image() -> None:
 
     logger.info("Docker image %s ready", image)
     success_text = Text()
-    success_text.append("Docker image ready", style="#22c55e")
+    success_text.append("Docker image ready", style="#1fb6ff")
     console.print(success_text)
     console.print()

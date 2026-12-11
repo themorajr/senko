@@ -374,21 +374,21 @@ func (m Model) setupHeaderView(fit setupFit) string {
 			rows = append(rows, "")
 		}
 	case logoCompact:
-		rows = append(rows, center.Render(lipgloss.NewStyle().Bold(true).Foreground(brightGreen).Render("STRIX")))
+		rows = append(rows, center.Render(lipgloss.NewStyle().Bold(true).Foreground(brightGreen).Render("SENKO")))
 	}
 	if fit.tagline {
-		rows = append(rows, center.Render(render.Dim().Render("Open-source AI hackers for your apps")))
+		rows = append(rows, center.Render(render.Dim().Render("Lightning-fast AI pentest team")))
 	}
 	return strings.Join(rows, "\n")
 }
 
-// banner is the Strix wordmark: block letters with a bevelled edge.
-const banner = ` ███████╗████████╗██████╗ ██╗██╗  ██╗
- ██╔════╝╚══██╔══╝██╔══██╗██║╚██╗██╔╝
- ███████╗   ██║   ██████╔╝██║ ╚███╔╝
- ╚════██║   ██║   ██╔══██╗██║ ██╔██╗
- ███████║   ██║   ██║  ██║██║██╔╝ ██╗
- ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝╚═╝  ╚═╝`
+// banner is the Senko wordmark: block letters with a bevelled edge.
+const banner = ` ███████╗███████╗███╗   ██╗██╗  ██╗ ██████╗
+ ██╔════╝██╔════╝████╗  ██║██║ ██╔╝██╔═══██╗
+ ███████╗█████╗  ██╔██╗ ██║█████╔╝ ██║   ██║
+ ╚════██║██╔══╝  ██║╚██╗██║██╔═██╗ ██║   ██║
+ ███████║███████╗██║ ╚████║██║  ██╗╚██████╔╝
+ ╚══════╝╚══════╝╚═╝  ╚═══╝╚═╝  ╚═╝ ╚═════╝`
 
 // wordmark renders the banner in solid brand green. Every row is padded out to
 // the full block so centering cannot ripple the letterforms out of alignment.

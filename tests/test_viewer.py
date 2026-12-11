@@ -116,7 +116,7 @@ def test_read_run_summary_surfaces_mcp_connection_status(tmp_path: Path) -> None
 
 
 def test_viewer_cli_labels_terminal_statuses() -> None:
-    assert _state_label({"status": "completed", "finished": True}) == "[#22c55e]finished[/]"
+    assert _state_label({"status": "completed", "finished": True}) == "[#1fb6ff]finished[/]"
     assert _state_label({"status": "stopped", "finished": True}) == "[#eab308]stopped[/]"
     assert _state_label({"status": "interrupted", "finished": True}) == "[#eab308]interrupted[/]"
     assert _state_label({"status": "failed", "finished": True}) == "[#ef4444]failed[/]"

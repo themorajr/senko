@@ -196,7 +196,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
 
     completion_text = Text()
     if scan_completed:
-        completion_text.append("Penetration test completed", style="bold #22c55e")
+        completion_text.append("Penetration test completed", style="bold #1fb6ff")
     else:
         completion_text.append("SESSION ENDED", style="bold #eab308")
 
@@ -229,7 +229,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     view_text.append("\n")
     view_text.append("View", style="dim")
     view_text.append("    ")
-    view_text.append(f"senko view {args.run_name}", style="#22c55e")
+    view_text.append(f"senko view {args.run_name}", style="#1fb6ff")
     panel_parts.extend(["\n", view_text])
 
     if not scan_completed:
@@ -237,12 +237,12 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
         resume_text.append("\n")
         resume_text.append("Resume", style="dim")
         resume_text.append("  ")
-        resume_text.append(f"senko --resume {args.run_name}", style="#22c55e")
+        resume_text.append(f"senko --resume {args.run_name}", style="#1fb6ff")
         panel_parts.extend(["\n", resume_text])
 
     panel_content = Text.assemble(*panel_parts)
 
-    border_style = "#22c55e" if scan_completed else "#eab308"
+    border_style = "#1fb6ff" if scan_completed else "#eab308"
 
     panel = Panel(
         panel_content,

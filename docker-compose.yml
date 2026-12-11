@@ -60,6 +60,8 @@ services:
       SENKO_RUN_NETWORK: senko-runs
       # Whitebox targets: the folder the Browse button shows (see volumes below).
       SENKO_SOURCES_DIR: /sources
+      # Web UI password (optional). Empty = set it on the Security page instead.
+      SENKO_ADMIN_PASSWORD: ${SENKO_ADMIN_PASSWORD:-}
       SENKO_SOURCES_LABEL: ${SENKO_SOURCES:-./sources}
       # Discord alerts link back to the web UI at this address (or set it on the
       # Notifications page), e.g. http://senko.lan:8080

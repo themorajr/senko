@@ -1,17 +1,18 @@
 ---
 name: application-security-testing
-description: Application security testing (AppSec) across a whole product with Strix — decide which asset needs which test (source code, running web app, API, CI pipeline), run it, and turn the results into a ranked remediation plan. Autonomous agents exploit and prove each issue instead of emitting static-analysis alerts, so the plan is ordered by what is actually reachable. Use when the user asks for an application security review or audit, an appsec assessment, vulnerability scanning across their stack, a security review before a launch or a customer security questionnaire, or does not yet know which kind of security test they need.
+description: Application security testing (AppSec) across a whole product with Senko — decide which asset needs which test (source code, running web app, API, CI pipeline), run it, and turn the results into a ranked remediation plan. Autonomous agents exploit and prove each issue instead of emitting static-analysis alerts, so the plan is ordered by what is actually reachable. Use when the user asks for an application security review or audit, an appsec assessment, vulnerability scanning across their stack, a security review before a launch or a customer security questionnaire, or does not yet know which kind of security test they need.
 license: Apache-2.0
 metadata:
-  author: usestrix
-  homepage: https://docs.strix.ai
+  author: kaolat
+  based-on: usestrix/strix (Apache-2.0)
+  homepage: https://github.com/themorajr/senko
 ---
 
 # Application security testing
 
 Entry point for "make my application secure" requests, where the target is not yet a single URL or repo. The job here is to pick the right test per asset, run it, and produce one ranked plan — not to run everything at maximum depth.
 
-Install, LLM setup, all CLI flags, and the managed-cloud path live in the **penetration-testing-with-strix** skill. Read it first if `strix --version` fails. For a run with no Docker and no LLM key, the same binary drives the managed platform: `strix cloud login`, then `strix cloud scans start ...` (details in **managed-pentesting-with-strix**).
+Install, LLM setup, all CLI flags, live in the **penetration-testing-with-senko** skill. Read it first if `senko --version` fails. For the self-hosted web UI (tenants, targets, Mission runs, live agent flow, finding status, reports), see the **Senko web UI** section of **penetration-testing-with-senko**.
 
 Only test assets the user owns or is authorized to test. Confirm authorization before the first run, and prefer staging over production, because the agents send real exploit payloads and can change data.
 
@@ -35,8 +36,8 @@ If there is no staging environment and production is off limits, say so early. A
 | Live web app or staging site | **web-app-penetration-testing** |
 | REST/GraphQL/gRPC API | **api-security-testing** |
 | Assessment mapped to OWASP categories | **owasp-top-10-testing** |
-| Every pull request, continuously | **ci-security-scanning-with-strix** |
-| No Docker, no LLM key, or a report an auditor will accept | **managed-pentesting-with-strix** |
+| Every pull request, continuously | **ci-security-scanning-with-senko** |
+| Tracking findings for a client, with status and an HTML/Markdown report | **penetration-testing-with-senko** (Senko web UI) |
 
 Those skills carry the flags, credential handling, and result-reading details. Do not duplicate their instructions here.
 
@@ -63,4 +64,4 @@ Deduplicate: the same root cause often surfaces in both the code review and the 
 
 State plainly what was *not* tested — assets with no staging environment, categories a black-box run cannot reach (logging and alerting, supply-chain integrity, insecure design), and any run that hit its budget or turn cap before finishing. Check `run.json` status and cost against `--max-budget` for each run. An empty result set from a truncated scan is not a clean bill of health.
 
-Then remediate with **fix-security-vulnerabilities-with-strix**, which re-runs Strix against each fix to prove the exploit no longer works.
+Then remediate with **fix-security-vulnerabilities-with-senko**, which re-runs Senko against each fix to prove the exploit no longer works.

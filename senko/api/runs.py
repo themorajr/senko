@@ -183,6 +183,8 @@ def build_run_spec(
         **engine_env(llm, run["model"]),
         "SENKO_GUARD_FILE": str(workdir / "guard.json"),
         "STRIX_TELEMETRY": "0",
+        # Traffic page (STEP 8): the engine copies the sandbox proxy history.
+        "SENKO_TRAFFIC": "1",
         "NO_COLOR": "1",
         "PYTHONUNBUFFERED": "1",
     }

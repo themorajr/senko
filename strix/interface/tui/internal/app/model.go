@@ -147,8 +147,8 @@ type Model struct {
 }
 
 var (
-	green       = lipgloss.Color("#22c55e")
-	brightGreen = lipgloss.Color("#4ade80")
+	green       = lipgloss.Color("#1fb6ff") // Senko lightning blue (name kept for upstream merges)
+	brightGreen = lipgloss.Color("#7df9ff")
 	blue        = lipgloss.Color("#3b82f6")
 	lightBlue   = lipgloss.Color("#60a5fa")
 	red         = lipgloss.Color("#ef4444")

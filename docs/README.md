@@ -1,6 +1,6 @@
-# Strix Documentation
+# Senko Documentation
 
-Documentation source files for Strix, powered by [Mintlify](https://mintlify.com).
+Documentation source files for Senko, powered by [Mintlify](https://mintlify.com).
 
 ## Local Preview
 
