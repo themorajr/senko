@@ -122,7 +122,7 @@ export default function TrafficPanel({ runs, runId, onPickRun }: { runs: Run[]; 
         <Card className="text-sm text-slate-500">
           {live
             ? "No traffic yet. Requests appear a few seconds after the agents send them."
-            : "This run has no recorded traffic (runs from before v0.10.0, or the sandbox proxy was not available)."}
+            : "This run has no recorded traffic (runs from before v0.8.0, or the sandbox proxy was not available)."}
         </Card>
       )}
 
