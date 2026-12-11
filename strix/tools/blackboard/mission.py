@@ -29,6 +29,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -52,6 +53,8 @@ DEFAULT_WORKERS = 3
 PLANNER_NAME = "Planner"
 VERIFIER_NAME = "Verifier"
 MAX_VERIFIERS = 1  # running at once; they do not take worker slots
+BRIEF_DIR_ENV = "SENKO_SENTINEL_BRIEFS"  # operator-requested Sentinel briefs (v0.9.0c)
+FINDING_ID = re.compile(r"\bfnd_[0-9a-f]{6,32}\b")
 STEER_DELAY_S = 2.0
 MEMO_FILE = "mission_memo.md"  # in the engine's working directory
 _TERMINAL = frozenset({"completed", "stopped", "crashed", "failed"})
@@ -114,6 +117,9 @@ sandbox, browser or proxy tools. Your team is one Planner, which runs the worker
   reproduces the finding independently with a Safe PoC and records the verdict
   (verified / false positive / inconclusive). Stop conditions such as "stop after one
   finding" count verified findings.
+- The operator may also ask you, even after the mission ended, to verify Grid findings
+  (fnd_...): spawn one Verifier per finding, one at a time, and name the Grid finding
+  id in its task; Senko attaches the brief. Do only that, then finish_scan again.
 - Use wait_for_agents while the team works. Before you end the mission, call
   list_coverage: every surface the team tested must be in the coverage ledger (workers
   record it with record_coverage). If surfaces the team tested are missing, or rows are
@@ -196,16 +202,20 @@ The Planner gave you one focused task. Do it hands-on with your tools.
 VERIFIER_RULES = """\
 # Senko mission mode: you are the VERIFIER
 
-Main asked you to check ONE filed finding. You did not find it; do not trust the
-report. Reproduce it yourself, independently, hands-on with your tools:
+Main asked you to check ONE finding: a filed report, or a Grid finding the operator
+picked (then a brief below says what the original Striker did). You did not find it;
+do not trust it. Reproduce it yourself, independently, hands-on with your tools:
 - Use a Safe PoC only: the smallest harmless request that proves the issue (read a
   version string, reflect a marker, compare two responses). No data changes, no
   destructive payloads, no denial of service, no access to other users' real data.
 - Decide: verified (you reproduced it and saw the impact), false_positive (it does not
   reproduce and you understand why the report was wrong) or inconclusive (blocked,
   e.g. login needed, WAF, rate limit).
-- Call verify_finding exactly once with the report id, your verdict and the evidence
-  (requests and responses, trimmed). If the finding's surface has a coverage row, move
+- If it was only SUSPECTED (never filed) and you verify it, file it first with the
+  vulnerability report tool (your Safe PoC). Never file a finding that was filed.
+- Call verify_finding exactly once with the report id and/or the Grid finding id
+  (fnd_...) you were given, your verdict and the evidence (requests and responses,
+  trimmed). If the finding's surface has a coverage row, move
   it with update_coverage when your verdict changes its outcome (false_positive ->
   no_issue_found). Then agent_finish with a one-line summary.
 - A library tool (list_tools) may help you reproduce, but read it first (view_tool):
@@ -244,6 +254,24 @@ def _charter() -> str:
     except OSError:
         logger.warning("mission charter %s is unreadable", path)
         return ""
+
+
+def sentinel_brief(task: str) -> str:
+    """The brief Senko wrote for a Grid finding named in a Verifier's task (v0.9.0c).
+
+    The operator sends Sentinels into a mission run from the Grid or Findings tab;
+    Senko writes ``<SENKO_SENTINEL_BRIEFS>/<finding id>.md`` (what the original
+    Striker did, facts, traffic) so Main only has to name the finding id.
+    """
+    folder = os.environ.get(BRIEF_DIR_ENV, "").strip()
+    if not folder:
+        return ""
+    for finding_id in dict.fromkeys(FINDING_ID.findall(task)):
+        with contextlib.suppress(OSError):
+            text = (Path(folder) / f"{finding_id}.md").read_text(encoding="utf-8").strip()
+            if text:
+                return text
+    return ""
 
 
 def role_for_name(name: str) -> str:
@@ -380,7 +408,10 @@ class MissionPolicy:
                 f"A Verifier is already running ({verifiers[0]}); one at a time. Use "
                 "wait_for_agents, then send the next finding to a new Verifier."
             )
-        kwargs["task"] = f"{VERIFIER_RULES}\n{self._orders()}## The finding to verify\n{task}"
+        brief = sentinel_brief(task)
+        kwargs["task"] = f"{VERIFIER_RULES}\n{self._orders()}## Main's task\n{task}\n" + (
+            f"\n{brief}" if brief else ""
+        )
         return None
 
     # -- planner handover -----------------------------------------------------------
@@ -446,24 +477,34 @@ async def handover_planner(ctx: RunContextWrapper, memo: str) -> str:
 @function_tool(timeout=60)
 async def verify_finding(
     ctx: RunContextWrapper,
-    report_id: str,
     verdict: Literal["verified", "false_positive", "inconclusive"],
     evidence: str,
+    report_id: str = "",
+    finding_id: str = "",
 ) -> str:
-    """Verifier only: record your verdict on ONE filed finding.
+    """Verifier only: record your verdict on ONE finding.
 
     Args:
-        report_id: The report id Main gave you (e.g. "vuln-0001").
         verdict: verified (reproduced, impact seen), false_positive (does not
             reproduce, the report was wrong) or inconclusive (could not test).
         evidence: The Safe PoC requests and responses (trimmed) or why it failed.
+        report_id: The filed report's id (e.g. "vuln-0001"), also the one you filed
+            for a suspected finding you verified.
+        finding_id: The Grid finding id (e.g. "fnd_1a2b3c") when Main gave you one.
     """
     del ctx
-    if not report_id.strip() or not evidence.strip():
-        return json.dumps({"success": False, "error": "give the report id and the evidence"})
+    if not (report_id.strip() or finding_id.strip()) or not evidence.strip():
+        return json.dumps(
+            {"success": False, "error": "give the report id or Grid finding id, and the evidence"}
+        )
     if worker_env() is None:
         return json.dumps({"success": False, "error": "no Blackboard in this run"})
-    payload = {"report_id": report_id.strip(), "verdict": verdict, "evidence": evidence[:8000]}
+    payload = {
+        "report_id": report_id.strip(),
+        "finding_id": finding_id.strip(),
+        "verdict": verdict,
+        "evidence": evidence[:8000],
+    }
     return json.dumps(await post("verify", payload))
 
 
