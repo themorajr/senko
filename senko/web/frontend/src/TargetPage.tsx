@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
+import { Activity, ArrowLeft, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
@@ -10,6 +10,7 @@ import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
 import CoveragePanel, { ComparePanel } from "./CoveragePanel";
 import TrafficPanel from "./TrafficPanel";
+import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
 import { SeverityBadge, SeverityChips } from "./charts";
@@ -22,7 +23,7 @@ const PAUSE_REASONS: Record<string, string> = {
   extend: "waiting for your answer: extend or finish",
 };
 
-export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "runs";
+export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "tools" | "runs";
 
 const MODE_LABELS: Record<RunMode, string> = {
   mission: "Mission (team)",
@@ -228,6 +229,7 @@ export default function TargetPage({
             ["live", "Live agents", Activity],
             ["thunderline", "Thunderline", Zap],
             ["traffic", "Traffic", ArrowLeftRight],
+            ["tools", "Tools", Wrench],
             ["runs", "Runs", History],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -411,6 +413,8 @@ export default function TargetPage({
 
       {tab === "assets" && <AssetsPanel targetId={targetId} live={!!running} />}
 
+      {tab === "tools" && <ToolsPanel targetId={targetId} live={!!running} />}
+
       {tab === "traffic" && <TrafficPanel runs={target.runs ?? []} runId={trafficRunId} onPickRun={setTrafficRunId} />}
 
       {tab === "coverage" && <CoveragePanel runs={target.runs ?? []} runId={coverageRunId} onPickRun={setCoverageRunId} />}
@@ -449,6 +453,15 @@ export default function TargetPage({
                   {(r.mode === "blackboard" || r.mode === "mission") && (
                     <span className="rounded border border-bolt/40 px-1.5 py-0.5 text-[11px] uppercase text-bolt-bright">{r.mode}</span>
                   )}
+                  {r.mode === "verify" && (
+                    <span
+                      className={cx("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] uppercase", roleStyle("verifier").border, roleStyle("verifier").text)}
+                      title="An on-demand Sentinel that verifies one finding of an earlier mission"
+                    >
+                      {roleStyle("verifier").label}
+                      {r.status === "queued" && (r.pause_reason === "window" ? " · waits for the test window" : " · in queue")}
+                    </span>
+                  )}
                   <span className="text-xs text-slate-500">
                     {r.max_turns} turns · {r.model}
                     {r.llm_profile ? ` (${r.llm_profile})` : ""} · {r.finding_count ?? 0} findings
@@ -474,11 +487,11 @@ export default function TargetPage({
                       View findings
                     </Button>
                   )}
-                  {r.mode === "blackboard" && (
+                  {(r.mode === "blackboard" || (r.mode === "verify" && r.parent_run_id)) && (
                     <Button
                       kind="ghost"
                       onClick={() => {
-                        setBoardRunId(r.id);
+                        setBoardRunId(r.mode === "verify" ? r.parent_run_id : r.id);
                         setTab("board");
                       }}
                     >

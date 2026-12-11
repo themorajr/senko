@@ -38,6 +38,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
@@ -90,9 +91,12 @@ from senko.api.mission import (
     FINISH_OPTION,
     LEGACY_BLACKBOARD_ENV,
     NEW_RUN_MODES,
+    VERIFY_NOTE,
     Missions,
     PlannedTask,
     apply_worker_write,
+    internal_url,
+    verify_finding_of,
 )
 from senko.api.names import ROLE_LABELS, display_name, rename_agents
 from senko.api.notify import (
@@ -133,8 +137,19 @@ from senko.api.sources import (
     upload_limits,
     zip_folder,
 )
+from senko.api.toolbox import LIST_LIMIT as TOOL_LIST_LIMIT
+from senko.api.toolbox import MAX_SOURCE as MAX_TOOL_SOURCE
+from senko.api.toolbox import MAX_TOOLS, ToolError, ToolLibrary, agent_line, agent_view
 from senko.api.traffic import get_request as traffic_request
 from senko.api.traffic import list_traffic
+from senko.api.verify import (
+    BRIEF_FILE,
+    QUEUE_REASON,
+    VERIFIABLE,
+    VERIFY_MODE,
+    VERIFY_TURNS,
+    build_brief,
+)
 from senko.api.window import describe as describe_window
 from senko.api.window import in_window, normalize_window
 from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
@@ -145,7 +160,9 @@ from strix.interface.viewer.transcript import (
     read_run_summary,
     read_vulnerabilities,
 )
+from strix.tools.blackboard.client import TASK_FILE_ENV, TOKEN_ENV, URL_ENV
 from strix.tools.blackboard.mission import PLANNER_NAME, VERIFIER_NAME, role_for_name
+from strix.tools.blackboard.sentinel import VERIFY_ENV
 
 
 if TYPE_CHECKING:
@@ -366,9 +383,37 @@ class WorkerLeadIn(BaseModel):
 
 
 class WorkerVerifyIn(BaseModel):
-    report_id: str = Field(max_length=100)
-    verdict: Literal["verified", "false_positive", "inconclusive"]
+    # Mission Sentinels name the filed report; an on-demand Sentinel's task names its finding.
+    report_id: str = Field(default="", max_length=100)
+    verdict: Literal["verified", "false_positive", "inconclusive", "unverified"]
     evidence: str = Field(max_length=8000)
+    summary: str = Field(default="", max_length=2000)
+
+
+class VerifyIn(BaseModel):
+    """Send a Sentinel to verify one Grid finding (v0.9.0a); budget 0 = unlimited."""
+
+    budget_usd: float | None = Field(default=None, ge=0, le=100_000, allow_inf_nan=False)
+
+
+class WorkerToolIn(BaseModel):
+    name: str = Field(max_length=60)
+    description: str = Field(max_length=2000)
+    language: str = Field(max_length=20)
+    source: str = Field(max_length=MAX_TOOL_SOURCE * 2)
+    usage: str = Field(default="", max_length=4000)
+    tags: list[str] = Field(default=[], max_length=20)
+    based_on: str = Field(default="", max_length=60)
+    agent: str = Field(default="", max_length=120)
+
+
+class WorkerToolUseIn(BaseModel):
+    ok: bool
+    agent: str = Field(default="", max_length=120)
+
+
+class ToolEnabledIn(BaseModel):
+    enabled: bool
 
 
 class WorkerHandoffIn(BaseModel):
@@ -406,6 +451,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         src_root.mkdir(parents=True, exist_ok=True)
     store = open_store(data, database_url())
     board = Board(store)
+    tools = ToolLibrary(store)
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
     flows = FlowCache()
@@ -541,6 +587,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     def sync_runs() -> None:  # noqa: PLR0912, PLR0915
         for run in store.list_runs():
+            if run["mode"] == VERIFY_MODE and run["status"] == "queued" and not run["handle"]:
+                try:
+                    _start_queued_verify(run)
+                except Exception:
+                    logger.exception("verify run %s could not start", run["id"])
+                continue
             if run["status"] == "paused":
                 try:
                     _paused_tick(run)
@@ -561,7 +613,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 if run["run_name"] != run_dir.name:
                     updates["run_name"] = run_dir.name
                 findings = compact_findings(read_vulnerabilities(run_dir))
-                if findings != run["findings"]:
+                # A verify run's reports join its parent run's findings (_verify_sync).
+                if findings != run["findings"] and run["mode"] != VERIFY_MODE:
                     updates["findings"] = findings
             code = runner.poll(run["handle"])
             summary = read_run_summary(run_dir) if run_dir else {}
@@ -612,6 +665,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                         updates["findings"] = findings
                 except Exception:
                     logger.exception("mission board sync failed for %s", run["id"])
+            if run["mode"] == VERIFY_MODE:
+                try:
+                    _verify_sync(run, run_dir, status)
+                except Exception:
+                    logger.exception("verify run sync failed for %s", run["id"])
             store.update_run(run["id"], **updates)
             notifier.run_changed(run, updates)
 
@@ -733,6 +791,160 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 wait_seconds=0,
             )
 
+    # -- on-demand Sentinel (v0.9.0a) ------------------------------------------------
+
+    def _verify_task(run: dict[str, Any]) -> dict[str, Any] | None:
+        """The verify run's task on its parent run's Grid (its Blackboard identity)."""
+        parent_id = str(run.get("parent_run_id") or "")
+        for task in board.tasks(parent_id) if parent_id else []:
+            if task.get("handle") == run["id"] and verify_finding_of(task):
+                return task
+        return None
+
+    def _parent_run_dirs(parent: dict[str, Any], finding: dict[str, Any]) -> list[Path]:
+        """Where the parent run's agents wrote their logs (blackboard: the worker's)."""
+        dirs: list[Path] = []
+        if parent["mode"] == "blackboard" and finding.get("task_id"):
+            found = missions.worker_run_dir(parent["id"], str(finding["task_id"]))
+            if found is not None:
+                dirs.append(found)
+        main = find_run_dir(data / "runs" / parent["id"])
+        if main is not None:
+            dirs.append(main)
+        return dirs
+
+    def _verify_session(run: dict[str, Any], spec: Any) -> None:
+        """Give a verify run its brief and a Blackboard token on the parent's Grid."""
+        parent = store.get_run(str(run.get("parent_run_id") or ""))
+        finding = board.get_finding(str(run.get("verify_finding_id") or ""))
+        if parent is None or finding is None or finding["run_id"] != parent["id"]:
+            raise RuntimeError("the finding to verify is gone")
+        spec.files[BRIEF_FILE] = build_brief(
+            board, parent, finding, _parent_run_dirs(parent, finding)
+        )
+        task = _verify_task(run)
+        if task is None:
+            task = board.add_task(
+                parent["id"],
+                title=f"{ROLE_LABELS['verifier']}: {finding['title']}",
+                objective=(
+                    "Verify this finding with a Safe PoC (operator request): "
+                    f"{finding['title']} at {finding.get('endpoint') or '?'}"
+                ),
+                role="verify",
+                turn_budget=int(run["max_turns"] or VERIFY_TURNS),
+                created_by="operator",
+            )
+            board.update_task(task["id"], note=f"{VERIFY_NOTE}{finding['id']}", handle=run["id"])
+            token = board.claim(task["id"])
+        else:
+            token = secrets.token_urlsafe(24)
+            board.update_task(task["id"], status="in_progress", token=token, ended_at=None)
+        if token is None:
+            raise RuntimeError("could not claim the verify task")
+        spec.env.update(
+            {
+                VERIFY_ENV: "1",
+                URL_ENV: f"{internal_url()}/api/worker/{task['id']}",
+                TOKEN_ENV: token,
+                TASK_FILE_ENV: str(spec.workdir / BRIEF_FILE),
+            }
+        )
+
+    def _start_queued_verify(run: dict[str, Any]) -> None:
+        """Start the oldest waiting verify run of a target once nothing else runs there."""
+        target = store.get_target(run["target_id"])
+        if target is None:
+            store.update_run(run["id"], status="failed", error="target deleted", ended_at=now())
+            return
+        others = [r for r in store.list_runs(target_id=run["target_id"]) if r["id"] != run["id"]]
+        if any(
+            r["status"] in _ACTIVE and (r["handle"] or r["mode"] != VERIFY_MODE) for r in others
+        ):
+            return  # a mission (or another Sentinel) is still busy on this target
+        waiting = [r for r in others if r["mode"] == VERIFY_MODE and r["status"] == "queued"]
+        if any(str(r["created_at"]) < str(run["created_at"]) for r in waiting):
+            return  # first come, first served
+        if not in_window(target.get("test_window")):
+            if run.get("pause_reason") != "window":
+                store.update_run(run["id"], pause_reason="window")
+            return
+        try:
+            _launch(run, target)
+        except Exception as exc:
+            logger.exception("verify run %s could not start", run["id"])
+            failed = {"status": "failed", "error": str(exc)[:500], "ended_at": now()}
+            store.update_run(run["id"], **failed)
+            _verify_sync({**run, **failed}, None, "failed")
+
+    def _verify_sync(run: dict[str, Any], run_dir: Path | None, status: str | None) -> None:
+        """A verify run's reports -> its parent run; close its Grid task when it ends."""
+        task = _verify_task(run)
+        if status is not None and task is not None:
+            _close_verify(run, task, run_dir, status)
+        parent = store.get_run(str(run.get("parent_run_id") or ""))
+        if parent is None:
+            return
+        verdict = (board.get_finding(str(run.get("verify_finding_id") or "")) or {}).get("verdict")
+        mark = verdict if verdict in ("verified", "false_positive", "unverified") else "reported"
+        prefix = f"{run['id']}:"
+        filed = compact_findings(read_vulnerabilities(run_dir)) if run_dir is not None else []
+        mine = [{**f, "id": prefix + str(f["id"]), "verification": mark} for f in filed]
+        kept = [f for f in parent["findings"] if not str(f.get("id") or "").startswith(prefix)]
+        if parent["mode"] == "mission":
+            marks = missions.verification(parent["id"])
+            kept = [
+                {**f, "verification": marks.get(str(f.get("id")), f.get("verification"))}
+                for f in kept
+            ]
+        merged = kept + mine
+        if merged != parent["findings"]:
+            store.update_run(parent["id"], findings=merged)
+
+    def _close_verify(
+        run: dict[str, Any], task: dict[str, Any], run_dir: Path | None, status: str
+    ) -> None:
+        """The verify run ended: no verdict = unverified; the task gets its Relay."""
+        if run_dir is not None:
+            missions._spooled(task, run_dir)  # a verdict the API missed while it was down
+        finding_id = str(run.get("verify_finding_id") or "")
+        finding = board.get_finding(finding_id)
+        if (
+            finding is not None
+            and finding.get("verify_run_id") == run["id"]
+            and not finding.get("verdict")
+        ):
+            why = {
+                "stopped": "The operator stopped the Sentinel",
+                "failed": "The Sentinel run failed",
+            }.get(status, "The Sentinel ended")
+            board.set_verdict(finding_id, "unverified", note=f"{why} before giving a verdict.")
+            board.add_event(
+                task["run_id"],
+                actor="verifier",
+                kind="verify",
+                summary=f"{finding['title']}: unverified ({why.lower()})",
+                detail={"finding_id": finding_id, "on_demand": True},
+            )
+        if board.handoff_for(task["id"]) is None:
+            board.write_handoff(
+                task,
+                status="blocked" if status == "failed" else "partial",
+                summary=f"No verdict: the run {status}.",
+                tried=[],
+                next_steps=["Send a Sentinel again"],
+                blocker="run failed" if status == "failed" else None,
+                source="auto",
+            )
+        handoff = board.handoff_for(task["id"]) or {}
+        board.update_task(
+            task["id"],
+            status=handoff.get("status") or "done",
+            ended_at=now(),
+            token=None,
+            cost_usd=float(run.get("cost_usd") or 0),
+        )
+
     def poll_loop() -> None:
         while not stop_event.wait(poll_seconds):
             try:
@@ -752,7 +964,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.8.2", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.9.0a", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -1373,10 +1585,22 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     # -- reports (STEP 9) ---------------------------------------------------------
 
+    def _sentinel_source(run: dict[str, Any], finding_id: str) -> tuple[Path | None, str] | None:
+        """``<verify run>:<report id>``: a report an on-demand Sentinel filed for ``run``."""
+        prefix, sep, rest = finding_id.partition(":")
+        if not sep or not prefix.startswith("run_"):
+            return None
+        child = store.get_run(prefix)
+        if child is None or child.get("parent_run_id") != run["id"]:
+            return (None, rest)
+        return (find_run_dir(data / "runs" / child["id"]), rest)
+
     def _full_finding(run: dict[str, Any], finding_id: str) -> dict[str, Any]:
         """A finding's full write-up from its run dir, masked, or {}."""
         run_dir = find_run_dir(data / "runs" / run["id"])
-        if run["mode"] == "blackboard":
+        if (sentinel := _sentinel_source(run, finding_id)) is not None:
+            run_dir, finding_id = sentinel
+        elif run["mode"] == "blackboard":
             task_id, _, finding_id = finding_id.partition(":")
             run_dir = missions.worker_run_dir(run["id"], task_id)
         for vuln in read_vulnerabilities(run_dir) if run_dir else []:
@@ -1518,11 +1742,14 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             auth=auth,
             source_path=whitebox_source(target),
             resume=resume,
+            worker=run["mode"] == VERIFY_MODE,
         )
         save_redactions(spec.workdir, secret_values(auth))
         spec.env.update(skills_env(data, disabled_skills()))
         if run["mode"] == "mission":
             missions.start_session(run, target, spec)
+        elif run["mode"] == VERIFY_MODE:
+            _verify_session(run, spec)
         handle = runner.start(spec)
         fields: dict[str, Any] = {"handle": handle, "status": "running", "pause_reason": ""}
         if not run.get("started_at"):
@@ -1556,6 +1783,16 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             raise HTTPException(status_code=409, detail=f"run is already {run['status']}")
         if run["status"] == "paused":
             _finish_paused(run, "stopped")
+            return _run_or_404(run_id)
+        if run["mode"] == VERIFY_MODE and not run["handle"]:
+            # A Sentinel still waiting in the queue: nothing to stop.
+            stopped = {"status": "stopped", "ended_at": now(), "pause_reason": ""}
+            store.update_run(run_id, **stopped)
+            board.set_verdict(
+                str(run.get("verify_finding_id") or ""),
+                "unverified",
+                note="Cancelled by the operator before the Sentinel started.",
+            )
             return _run_or_404(run_id)
         store.update_run(run_id, status="stopping")
         if run["mode"] == "blackboard":
@@ -1643,7 +1880,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     def run_finding(run_id: str, finding_id: str) -> dict[str, Any]:
         run = _run_or_404(run_id)
         run_dir = find_run_dir(data / "runs" / run_id)
-        if run["mode"] == "blackboard":
+        if (sentinel := _sentinel_source(run, finding_id)) is not None:
+            run_dir, finding_id = sentinel
+        elif run["mode"] == "blackboard":
             # Blackboard findings are "<task id>:<report id>" (one report file per worker).
             task_id, _, finding_id = finding_id.partition(":")
             task = board.get_task(task_id)
@@ -1742,7 +1981,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         rows = [
             compare_row(r, read_coverage(_run_dir_of(r["id"])), _grid_endpoints(target, r))
             for r in store.list_runs(target_id=target_id)
-            if r["status"] not in _ACTIVE
+            if r["status"] not in _ACTIVE and r["mode"] != VERIFY_MODE
         ]
         return {"target_id": target_id, "runs": rows}
 
@@ -2125,6 +2364,24 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         snap["current_task_id"] = (missions.current_task(run_id) or {}).get("id")
         snap["run_status"] = run["status"]
         snap["active"] = run["status"] in _ACTIVE
+        # On-demand Sentinels: each finding's verify run and whether it can get one.
+        runs = {r["id"]: r for r in store.list_runs(target_id=run["target_id"])}
+        for finding in snap["findings"]:
+            child = runs.get(str(finding.get("verify_run_id") or ""))
+            finding["verify_run"] = (
+                {
+                    "id": child["id"],
+                    "status": child["status"],
+                    "pause_reason": child.get("pause_reason") or "",
+                    "cost_usd": child.get("cost_usd"),
+                    "budget_usd": child.get("budget_usd"),
+                }
+                if child
+                else None
+            )
+            finding["verifiable"] = finding["status"] in VERIFIABLE and not (
+                child and child["status"] in _ACTIVE
+            )
         return dict(masked(run_id, snap))
 
     @app.post("/api/runs/{run_id}/board/tasks", status_code=201)
@@ -2188,6 +2445,69 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         art["truncated"] = len(text) > limit
         art["content"] = text[-limit:]
         return dict(masked(run_id, art))
+
+    @app.post("/api/runs/{run_id}/board/findings/{finding_id}/verify", status_code=201)
+    def verify_board_finding(
+        run_id: str, finding_id: str, body: VerifyIn | None = None
+    ) -> dict[str, Any]:
+        """Send a Sentinel to verify one Grid finding, also after the mission ended.
+
+        It runs as its own small run (mode ``verify``) on the same target, with the
+        target's scope guard, test window and (unless given) budget. It waits while
+        another run is busy on the target; Sentinels go one at a time.
+        """
+        parent = _board_run(run_id, read=True)
+        finding = board.get_finding(finding_id)
+        if finding is None or finding["run_id"] != run_id:
+            raise HTTPException(status_code=404, detail="finding not found")
+        if finding["status"] not in VERIFIABLE:
+            raise HTTPException(
+                status_code=409, detail=f"the finding is already {finding['status']}"
+            )
+        target = _target_or_404(parent["target_id"])
+        siblings = store.list_runs(target_id=target["id"])
+        if any(
+            r["mode"] == VERIFY_MODE
+            and r["verify_finding_id"] == finding_id
+            and r["status"] in _ACTIVE
+            for r in siblings
+        ):
+            raise HTTPException(status_code=409, detail="a Sentinel is already on this finding")
+        llm = get_profile(target.get("llm_profile_id")) or llm_settings()
+        if not target["model"]:
+            raise HTTPException(status_code=422, detail="the target has no model")
+        if not llm.get("gateway_url") and not llm.get("api_key"):
+            raise HTTPException(
+                status_code=422, detail=f"configure LLM profile '{llm['name']}' first"
+            )
+        whitebox_source(target)
+        budget = body.budget_usd if body and body.budget_usd is not None else None
+        if budget is None:
+            budget = float(target.get("budget_usd") or 0)
+        run = store.create_run(
+            target["id"],
+            max_turns=VERIFY_TURNS,
+            model=target["model"],
+            llm_profile=llm["name"],
+            budget_usd=budget,
+            mode=VERIFY_MODE,
+            parent_run_id=run_id,
+            verify_finding_id=finding_id,
+        )
+        store.update_run(run["id"], pause_reason=QUEUE_REASON)
+        board.mark_verifying(finding_id, run["id"])
+        board.add_event(
+            run_id,
+            actor="operator",
+            kind="verify",
+            summary=f"Sent a {ROLE_LABELS['verifier']} to verify: {finding['title']}",
+            detail={"finding_id": finding_id, "verify_run_id": run["id"]},
+        )
+        try:
+            _start_queued_verify(store.get_run(run["id"]) or run)
+        except Exception:
+            logger.exception("verify run %s could not start yet", run["id"])
+        return store.get_run(run["id"]) or run
 
     # Worker endpoints: called by the engine in worker mode (strix/tools/blackboard),
     # authorised by the task's token, which exists only while the task runs.
@@ -2254,6 +2574,189 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             **board.search_board(run_ids, q),
         }
         return dict(masked(task["run_id"], result))
+
+    # Tool library: scripts agents saved for reuse; one library for all targets.
+
+    def _target_secrets(target_id: str | None, run_id: str) -> list[str]:
+        run_ids = {run_id}
+        if target_id:
+            run_ids.update(r["id"] for r in store.list_runs(target_id=target_id))
+        return sorted({v for r in run_ids for v in load_redactions(data / "runs" / r)})
+
+    def _clip_line(text: str, limit: int = 300) -> str:
+        line = " ".join(text.split())
+        return line if len(line) <= limit else line[: limit - 1] + "…"
+
+    def _worker_target(task: dict[str, Any]) -> str | None:
+        run = store.get_run(task["run_id"])
+        return run["target_id"] if run else None
+
+    @app.post("/api/worker/{task_id}/tools")
+    def worker_save_tool(
+        task_id: str,
+        body: WorkerToolIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        target_id = _worker_target(task)
+        secrets_seen = _target_secrets(target_id, task["run_id"])
+        fields = redact(
+            {"description": body.description, "usage": body.usage, "source": body.source},
+            secrets_seen,
+        )
+        masked_any = fields["source"] != body.source or fields["usage"] != body.usage
+        try:
+            tool = tools.save(
+                name=body.name,
+                description=fields["description"],
+                language=body.language,
+                source=fields["source"],
+                usage=fields["usage"],
+                tags=body.tags,
+                based_on=body.based_on,
+                target_id=target_id,
+                run_id=task["run_id"],
+                agent=body.agent,
+            )
+        except ToolError as exc:
+            return {"success": False, "error": str(exc)}
+        if not tool["unchanged"]:
+            if tool["created"] and tool.get("based_on"):
+                verb = f"adapted {tool['based_on']} into new tool"
+            elif tool["created"]:
+                verb = "saved new tool"
+            else:
+                verb = f"updated tool (v{tool['version']})"
+            board.add_event(
+                task["run_id"],
+                actor=role_for_name(body.agent or ""),
+                kind="tool",
+                summary=_clip_line(
+                    f"{body.agent or 'An agent'} {verb} {tool['name']}: {tool['description']}"
+                ),
+                detail={
+                    "tool_id": tool["id"],
+                    "name": tool["name"],
+                    "version": tool["version"],
+                    "based_on": tool.get("based_on") or None,
+                },
+            )
+        result: dict[str, Any] = {
+            "success": True,
+            "name": tool["name"],
+            "version": tool["version"],
+            "created": tool["created"],
+            "unchanged": tool["unchanged"],
+        }
+        if masked_any:
+            result["note"] = (
+                "Secret values of this target (passwords, cookies, tokens) were replaced with "
+                "a mask in the saved copy. Pass secrets to the tool as arguments instead."
+            )
+        return result
+
+    @app.get("/api/worker/{task_id}/tools")
+    def worker_list_tools(
+        task_id: str,
+        q: str = "",
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        found = tools.search(
+            query=q[:200],
+            target_id=_worker_target(task),
+            enabled_only=True,
+            limit=TOOL_LIST_LIMIT,
+        )
+        names = tools.target_names(found)
+        return {
+            "success": True,
+            "query": q,
+            "tools": [agent_line(t, names) for t in found],
+            "note": "view_tool NAME for source; run_tool NAME ARGS to run. Use one only if it "
+            "clearly fits your task.",
+        }
+
+    @app.get("/api/worker/{task_id}/tools/{name}")
+    def worker_get_tool(
+        task_id: str,
+        name: str,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _worker_task(task_id, x_senko_worker_token)
+        tool = tools.by_name(name)
+        if tool is None or not tool["enabled"]:
+            return {"success": False, "error": f"no tool named {name!r}; use list_tools"}
+        return {"success": True, **agent_view(tool, tools.target_names([tool]), source=True)}
+
+    @app.post("/api/worker/{task_id}/tools/{name}/used")
+    def worker_tool_used(
+        task_id: str,
+        name: str,
+        body: WorkerToolUseIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _worker_task(task_id, x_senko_worker_token)
+        tool = tools.by_name(name)
+        if tool is None:
+            return {"success": False, "error": "unknown tool"}
+        tools.record_use(tool["id"], ok=body.ok, agent=body.agent)
+        return {"success": True}
+
+    def _tool_row(
+        tool: dict[str, Any], names: dict[str, str], target_id: str | None
+    ) -> dict[str, Any]:
+        row = {k: v for k, v in tool.items() if k != "source"}
+        row["origin_target_name"] = names.get(tool.get("origin_target_id") or "")
+        row["target_name"] = names.get(tool.get("target_id") or "")
+        row["from_this_target"] = bool(target_id) and target_id in (
+            tool.get("origin_target_id"),
+            tool.get("target_id"),
+        )
+        return row
+
+    @app.get("/api/tools")
+    def list_tools(target_id: str | None = None, q: str = "") -> dict[str, Any]:
+        found = tools.search(query=q[:200], target_id=target_id)
+        names = tools.target_names(found)
+        return {"tools": [_tool_row(t, names, target_id) for t in found], "limit": MAX_TOOLS}
+
+    def _tool_or_404(tool_id: str) -> dict[str, Any]:
+        tool = tools.get(tool_id)
+        if tool is None:
+            raise HTTPException(status_code=404, detail="tool not found")
+        return tool
+
+    @app.get("/api/tools/{tool_id}")
+    def get_tool(tool_id: str) -> dict[str, Any]:
+        tool = _tool_or_404(tool_id)
+        names = tools.target_names([tool])
+        return {
+            **_tool_row(tool, names, None),
+            "source": tool["source"],
+            "versions": tools.versions(tool_id),
+        }
+
+    @app.get("/api/tools/{tool_id}/versions/{version}")
+    def get_tool_version(tool_id: str, version: int) -> dict[str, Any]:
+        _tool_or_404(tool_id)
+        row = tools.version(tool_id, version)
+        if row is None:
+            raise HTTPException(status_code=404, detail="version not found")
+        return row
+
+    @app.put("/api/tools/{tool_id}/enabled")
+    def set_tool_enabled(tool_id: str, body: ToolEnabledIn) -> dict[str, Any]:
+        _tool_or_404(tool_id)
+        tool = tools.set_enabled(tool_id, body.enabled)
+        assert tool is not None
+        return _tool_row(tool, tools.target_names([tool]), None)
+
+    @app.delete("/api/tools/{tool_id}")
+    def delete_tool(tool_id: str) -> dict[str, Any]:
+        _tool_or_404(tool_id)
+        tools.delete(tool_id)
+        return {"deleted": True}
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

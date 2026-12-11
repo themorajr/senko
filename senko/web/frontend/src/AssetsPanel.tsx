@@ -20,6 +20,8 @@ export const VERIFY_LABELS: Record<string, { label: string; cls: string }> = {
   verified: { label: "verified", cls: "border-emerald-400/40 text-emerald-300" },
   false_positive: { label: "false positive", cls: "border-slate-500/40 text-slate-400 line-through" },
   reported: { label: "unverified", cls: "border-amber-400/40 text-amber-300" },
+  // A Sentinel checked it and could not decide (v0.9.0a).
+  unverified: { label: "unverified", cls: "border-amber-400/40 text-amber-300" },
   suspected: { label: "suspected", cls: "border-slate-500/40 text-slate-400" },
 };
 

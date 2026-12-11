@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 14
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -219,6 +219,50 @@ CREATE TABLE IF NOT EXISTS bb_decisions (
 CREATE INDEX IF NOT EXISTS bb_decisions_run ON bb_decisions(run_id)
 """
 
+# Tool library (v13): scripts agents saved to reuse. One library for every target:
+# a tool remembers the target it was made on (origin) but every mission can run it.
+# Each save is a new version; older sources stay in agent_tool_versions.
+_TOOLS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_tools (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL UNIQUE,
+    description      TEXT NOT NULL,
+    language         TEXT NOT NULL,
+    usage            TEXT NOT NULL DEFAULT '',
+    tags             TEXT NOT NULL DEFAULT '[]',
+    source           TEXT NOT NULL,
+    version          INTEGER NOT NULL DEFAULT 1,
+    based_on         TEXT NOT NULL DEFAULT '',
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    origin_target_id TEXT REFERENCES targets(id) ON DELETE SET NULL,
+    origin_run_id    TEXT,
+    created_by       TEXT NOT NULL DEFAULT '',
+    target_id        TEXT REFERENCES targets(id) ON DELETE SET NULL,
+    run_id           TEXT,
+    updated_by       TEXT NOT NULL DEFAULT '',
+    uses             INTEGER NOT NULL DEFAULT 0,
+    ok_count         INTEGER NOT NULL DEFAULT 0,
+    fail_count       INTEGER NOT NULL DEFAULT 0,
+    last_used_at     TEXT,
+    last_used_by     TEXT,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_tool_versions (
+    tool_id     TEXT NOT NULL REFERENCES agent_tools(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    usage       TEXT NOT NULL DEFAULT '',
+    source      TEXT NOT NULL,
+    language    TEXT NOT NULL,
+    target_id   TEXT,
+    run_id      TEXT,
+    saved_by    TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (tool_id, version)
+)
+"""
+
 # Full-text search over the indexed worker logs. URL and path punctuation is split
 # into words first, so "/bank/login" is found by "bank login" (see Board.search).
 _PG_FTS = """
@@ -258,6 +302,14 @@ _ADDED_COLUMNS = (
     # v11 (STEP 7C-1): test window per target, why a run is paused.
     ("targets", "test_window", "TEXT NOT NULL DEFAULT '{}'"),
     ("runs", "pause_reason", "TEXT NOT NULL DEFAULT ''"),
+    # v14 (v0.9.0a): on-demand Sentinel. A verify run checks one Grid finding of an
+    # earlier run; the finding keeps the Sentinel's verdict.
+    ("runs", "parent_run_id", "TEXT NOT NULL DEFAULT ''"),
+    ("runs", "verify_finding_id", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verdict", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verdict_note", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verify_run_id", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verified_at", "TEXT"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -274,6 +326,8 @@ MIGRATED_TABLES = (
     "bb_artifacts",
     "bb_events",
     "bb_decisions",
+    "agent_tools",
+    "agent_tool_versions",
 )
 
 
@@ -349,6 +403,7 @@ class Store:
             with db.transaction():
                 db.script(_pg(_SCHEMA))
                 db.script(_pg(_BOARD_SCHEMA))
+                db.script(_pg(_TOOLS_SCHEMA))
                 for table, column, decl in _ADDED_COLUMNS:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {_pg(decl)}")
                 db.script(_PG_FTS)
@@ -363,6 +418,7 @@ class Store:
         if legacy:
             self._migrate_projects()
         db.script(_BOARD_SCHEMA)
+        db.script(_TOOLS_SCHEMA)
         for table, column, decl in _ADDED_COLUMNS:
             if column not in db.columns(table):
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
@@ -634,13 +690,27 @@ class Store:
         llm_profile: str | None = None,
         budget_usd: float = 0,
         mode: str = "strix",
+        parent_run_id: str = "",
+        verify_finding_id: str = "",
     ) -> dict[str, Any]:
         run_id = new_id("run")
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO runs(id, target_id, status, max_turns, model, created_at, llm_profile,"
-                " budget_usd, mode) VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?)",
-                (run_id, target_id, max_turns, model, now(), llm_profile, budget_usd, mode),
+                " budget_usd, mode, parent_run_id, verify_finding_id)"
+                " VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    target_id,
+                    max_turns,
+                    model,
+                    now(),
+                    llm_profile,
+                    budget_usd,
+                    mode,
+                    parent_run_id,
+                    verify_finding_id,
+                ),
             )
         run = self.get_run(run_id)
         assert run is not None

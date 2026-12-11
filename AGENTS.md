@@ -18,6 +18,18 @@ contribute to this repository.
   /api/auth/* and /api/worker/* stay open), Traffic tab (`traffic.py` reads `traffic.jsonl` +
   `traffic_raw.jsonl` that `strix/core/traffic_log.py` copies from the sandbox's Caido history when
   `SENKO_TRAFFIC=1`), reports (`report.py`: Markdown source, HTML via markdown-it with html off).
+- Tool library (v0.9.0): `senko/api/toolbox.py` (tables `agent_tools` + `agent_tool_versions`, one
+  library for all targets, origin target kept) + engine `strix/tools/blackboard/library.py`
+  (`list_tools`, `view_tool`, `save_tool`, `run_tool`; runs only in the sandbox session; scope guard
+  `check_code` + action approvals). UI: Target tab Tools (`ToolsPanel.tsx`).
+- On-demand Sentinel (v0.9.0a): the Grid's Verify button (`POST /api/runs/{id}/board/findings/{fid}/verify`)
+  starts a run with mode `verify` (`runs.parent_run_id`, `runs.verify_finding_id`; schema v14) that waits
+  in a queue while another run is busy on the target. `senko/api/verify.py` writes its brief (the finding,
+  the filed report, the original agent's task, tool calls and Relay, Grid facts, traffic); the engine
+  (`strix/tools/blackboard/sentinel.py`, `SENKO_VERIFY=1`) runs one Sentinel that ends with
+  `sentinel_verdict`. The verdict lands on the finding (`bb_findings.verdict`: verified / unverified /
+  false_positive) through a `verify` task on the parent run's Grid; reports it files join the parent run's
+  findings as `<verify run id>:<report id>`.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

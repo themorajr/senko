@@ -39,6 +39,7 @@ TASK_STATUSES = ("pending", "in_progress", "done", "partial", "blocked", "cancel
 OPEN_TASK = ("pending", "in_progress")
 HANDOFF_STATUSES = ("done", "partial", "blocked")
 FINDING_STATUSES = ("suspected", "reported", "verified", "false_positive")
+VERDICTS = ("verified", "unverified", "false_positive")  # a Sentinel's answer
 ROLES = ("recon", "mapping", "vuln", "exploit", "verify", "general")
 FACT_KINDS = (
     "endpoint",
@@ -491,14 +492,48 @@ class Board:
             refs = str(finding.get("report_ref") or "").split()
             if not report_id or not any(r.rpartition(":")[2] == report_id for r in refs):
                 continue
-            if verdict in ("verified", "false_positive"):
-                self.db.execute(
-                    "UPDATE bb_findings SET status = ?, updated_at = ? WHERE id = ?",
-                    (verdict, now(), finding["id"]),
-                )
-                return {**finding, "status": verdict}
-            return finding
+            mapped = verdict if verdict in ("verified", "false_positive") else "unverified"
+            return self.set_verdict(finding["id"], mapped) or finding
         return None
+
+    def get_finding(self, finding_id: str) -> dict[str, Any] | None:
+        return self.db.one("SELECT * FROM bb_findings WHERE id = ?", (finding_id,))
+
+    def set_verdict(
+        self, finding_id: str, verdict: str, *, note: str = "", verify_run_id: str = ""
+    ) -> dict[str, Any] | None:
+        """A Sentinel's verdict on one Grid finding (on-demand verification, v0.9.0a).
+
+        ``verified`` and ``false_positive`` also become the finding's status;
+        ``unverified`` (could not reproduce, blocked) keeps the status as it was.
+        """
+        finding = self.get_finding(finding_id)
+        if finding is None:
+            return None
+        verdict = verdict if verdict in VERDICTS else "unverified"
+        fields: dict[str, Any] = {
+            "verdict": verdict,
+            "verdict_note": _clip(note, 8000),
+            "verified_at": now(),
+            "updated_at": now(),
+        }
+        if verify_run_id:
+            fields["verify_run_id"] = verify_run_id
+        if verdict in ("verified", "false_positive"):
+            fields["status"] = verdict
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.db.execute(
+            f"UPDATE bb_findings SET {cols} WHERE id = ?",  # nosec B608
+            (*fields.values(), finding_id),
+        )
+        return self.get_finding(finding_id)
+
+    def mark_verifying(self, finding_id: str, verify_run_id: str) -> None:
+        """Link a finding to the verify run that checks it (the verdict comes later)."""
+        self.db.execute(
+            "UPDATE bb_findings SET verify_run_id = ?, verdict = '', updated_at = ? WHERE id = ?",
+            (verify_run_id, now(), finding_id),
+        )
 
     def findings(self, run_id: str) -> list[dict[str, Any]]:
         return self.db.all(
@@ -861,6 +896,7 @@ __all__ = [
     "HANDOFF_STATUSES",
     "ROLES",
     "TASK_STATUSES",
+    "VERDICTS",
     "Board",
     "finding_key",
     "norm_endpoint",

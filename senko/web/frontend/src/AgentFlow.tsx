@@ -1,14 +1,15 @@
 import { memo, useMemo, useRef, useState } from "react";
-import dagre from "@dagrejs/dagre";
 import {
   Background,
   Controls,
   Handle,
   MarkerType,
   MiniMap,
+  Panel,
   Position,
   ReactFlow,
   type Edge,
+  type ReactFlowInstance,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
@@ -125,36 +126,93 @@ const nodeTypes = { card: FlowCard };
 
 type Layout = { nodes: Node<CardData>[]; edges: Edge[]; width: number; height: number };
 
-function layout(flow: Flow, selected: string | null): Layout {
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 18, ranksep: 64, marginx: 20, marginy: 20 });
-  g.setDefaultEdgeLabel(() => ({}));
-  for (const n of flow.nodes) g.setNode(n.id, { width: NODE_W, height: NODE_H });
+const COL_W = NODE_W + 56;
+const ROW_H = NODE_H + 30;
+
+/** Where every node already sits: kept across live updates so nothing jumps. */
+type Placement = { runId: string | null | undefined; pos: Map<string, { col: number; row: number }>; rows: number; next: Map<string, number> };
+
+function newPlacement(runId: string | null | undefined): Placement {
+  return { runId, pos: new Map(), rows: 1, next: new Map() };
+}
+
+const byTime = (a: FlowNode, b: FlowNode) => String(a.at ?? "").localeCompare(String(b.at ?? ""));
+
+/**
+ * Stable lane layout (v0.9.0a). Each agent gets its own row, in the order agents
+ * appeared (newest at the bottom); its column is its depth in the spawn tree
+ * (Start, then Nexus, Cortex, Strikers). What an agent produced (facts, findings,
+ * hints, operator steers) follows to the right of it in time order. A node keeps its
+ * place once shown, so live updates only add nodes at the bottom or the right.
+ */
+function place(flow: Flow, placed: Placement): void {
+  const nodes = new Map(flow.nodes.map((n) => [n.id, n]));
+  const parentOf = new Map<string, string>();
+  for (const e of flow.edges) if (e.kind === "spawn") parentOf.set(e.target, e.source);
+  if (!placed.pos.has("start") && nodes.has("start")) {
+    placed.pos.set("start", { col: 0, row: 0 });
+    placed.next.set("start", 1);
+  }
+  const depth = (id: string): number => {
+    let d = 0;
+    for (let cur = parentOf.get(id); cur && cur !== "start" && d < 12; cur = parentOf.get(cur)) d++;
+    return d + 1;
+  };
+  const agents = flow.nodes.filter((n) => (n.type === "goal" || n.type === "intent") && !placed.pos.has(n.id)).sort(byTime);
+  for (const a of agents) {
+    // Row 0 is the run's own lane (Start, operator notes); agents start at row 1.
+    const row = placed.rows;
+    const col = depth(a.id);
+    placed.pos.set(a.id, { col, row });
+    placed.next.set(a.id, col + 1);
+    placed.rows = row + 1;
+  }
+  const items = flow.nodes.filter((n) => !placed.pos.has(n.id)).sort(byTime);
+  for (const n of items) {
+    let owner = n.agent_id ? `agent:${n.agent_id}` : "start";
+    if (!placed.pos.has(owner)) owner = placed.pos.has("start") ? "start" : owner;
+    const lane = placed.pos.get(owner);
+    if (!lane) {
+      placed.pos.set(n.id, { col: 1, row: placed.rows });
+      placed.rows += 1;
+      continue;
+    }
+    const col = placed.next.get(owner) ?? lane.col + 1;
+    placed.pos.set(n.id, { col, row: lane.row });
+    placed.next.set(owner, col + 1);
+  }
+}
+
+function layout(flow: Flow, selected: string | null, placed: Placement): Layout {
+  place(flow, placed);
   const ids = new Set(flow.nodes.map((n) => n.id));
   const edges = flow.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
-  for (const e of edges) g.setEdge(e.source, e.target);
-  dagre.layout(g);
-  const box = g.graph();
+  let maxCol = 0;
+  let maxRow = 0;
+  const nodes = flow.nodes.map((n) => {
+    const p = placed.pos.get(n.id) ?? { col: 0, row: 0 };
+    maxCol = Math.max(maxCol, p.col);
+    maxRow = Math.max(maxRow, p.row);
+    return {
+      id: n.id,
+      type: "card",
+      width: NODE_W,
+      height: NODE_H,
+      position: { x: 20 + p.col * COL_W, y: 20 + p.row * ROW_H },
+      data: { node: n, selected: n.id === selected },
+    };
+  });
   return {
-    width: box.width ?? 0,
-    height: box.height ?? 0,
-    nodes: flow.nodes.map((n) => {
-      const p = g.node(n.id);
-      return {
-        id: n.id,
-        type: "card",
-        width: NODE_W,
-        height: NODE_H,
-        position: { x: p.x - NODE_W / 2, y: p.y - NODE_H / 2 },
-        data: { node: n, selected: n.id === selected },
-      };
-    }),
+    width: 40 + maxCol * COL_W + NODE_W,
+    height: 40 + maxRow * ROW_H + NODE_H,
+    nodes,
     edges: edges.map((e) => {
       const s = EDGE_STYLE[e.kind];
       return {
         id: e.id,
         source: e.source,
         target: e.target,
+        type: "smoothstep",
         animated: s.animated,
         label: e.label,
         labelStyle: { fill: "#cbd5e1", fontSize: 10 },
@@ -218,8 +276,17 @@ export default function AgentFlow({
   onOpenAgent: (agentId: string) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
-  const graph = useMemo(() => layout(flow, selected), [flow, selected]);
+  const placed = useRef<Placement>(newPlacement(flow.run_id));
+  if (placed.current.runId !== flow.run_id) placed.current = newPlacement(flow.run_id);
+  const graph = useMemo(() => layout(flow, selected, placed.current), [flow, selected]);
   const box = useRef<HTMLDivElement>(null);
+  const rf = useRef<ReactFlowInstance<Node<CardData>, Edge> | null>(null);
+  const newest = useMemo(() => [...flow.nodes].sort(byTime).at(-1) ?? null, [flow]);
+  // The view moves only when the operator asks: Fit, Newest, or panning/zooming.
+  const goNewest = () => {
+    const p = newest && graph.nodes.find((n) => n.id === newest.id);
+    if (p && rf.current) void rf.current.setCenter(p.position.x + NODE_W / 2, p.position.y + NODE_H / 2, { zoom: 1, duration: 300 });
+  };
   const node = flow.nodes.find((n) => n.id === selected) ?? null;
   const agent = node?.agent_id ? flow.agents.find((a) => a.id === node.agent_id) ?? null : null;
 
@@ -230,14 +297,15 @@ export default function AgentFlow({
         edges={graph.edges}
         nodeTypes={nodeTypes}
         colorMode="dark"
-        onInit={(rf) => {
+        onInit={(inst) => {
+          rf.current = inst;
           // Fit when it fits; otherwise stay readable and start from the left (the run's start).
           const w = box.current?.clientWidth ?? 1000;
           const h = box.current?.clientHeight ?? 640;
           const zoom = Math.min(1, Math.max(0.8, Math.min((w - 40) / graph.width, (h - 40) / graph.height)));
           const x = graph.width * zoom < w ? (w - graph.width * zoom) / 2 : 10;
           const y = Math.max(10, (h - graph.height * zoom) / 2);
-          void rf.setViewport({ x, y, zoom });
+          void inst.setViewport({ x, y, zoom });
         }}
         minZoom={0.15}
         nodesDraggable={false}
@@ -246,6 +314,24 @@ export default function AgentFlow({
         onPaneClick={() => setSelected(null)}
         proOptions={{ hideAttribution: true }}
       >
+        <Panel position="top-right" className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => void rf.current?.fitView({ padding: 0.08, duration: 300 })}
+            className="rounded-md border border-line bg-ink/90 px-2 py-1 text-xs text-slate-300 hover:border-bolt/60 hover:text-white"
+          >
+            Fit all
+          </button>
+          <button
+            type="button"
+            onClick={goNewest}
+            disabled={!newest}
+            className="rounded-md border border-line bg-ink/90 px-2 py-1 text-xs text-slate-300 hover:border-bolt/60 hover:text-white disabled:opacity-40"
+            title="Center on the newest node"
+          >
+            Newest
+          </button>
+        </Panel>
         <Background color="#1a2230" gap={22} />
         <Controls showInteractive={false} />
         <MiniMap

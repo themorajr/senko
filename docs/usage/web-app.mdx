@@ -70,6 +70,7 @@ Put any of these in a `.env` file next to `docker-compose.yml`, then run `docker
 | Agent flow / Live agents | Which agent did what and handed work to whom; each agent's live transcript. |
 | Thunderline | Two-way chat with the agents; answers to their questions (OTP codes, decisions). |
 | Traffic | Every HTTP request the agents sent through the sandbox proxy, with filters and the raw request and response. Requests outside the target's scope are marked red. |
+| Tools | The agents' tool library: scripts they saved to reuse, with source, versions, who made them on which target, and how often they worked. Switch a tool off or delete it. |
 | Runs | Run history, cost, Log, Pause / Resume / Stop. |
 
 ## Finding status
@@ -104,6 +105,26 @@ Each run's engine copies the sandbox proxy history into its run folder while it 
 (`traffic.jsonl` and `traffic_raw.jsonl`). The sandbox is removed when the run ends, so only what
 was copied stays: up to 20,000 requests per run, each raw request and response cut at 32 KB, and
 at most 60 raw copies every 4 seconds (later requests of a burst are listed without the raw part).
+
+## Tool library
+
+In Mission runs the agents keep one shared library of scripts. When a Striker writes a script
+that worked and could help again (a fuzzer for one kind of parameter, a login helper, a token
+forger), it saves it with `save_tool`. Later agents, in the same mission, in later missions and on
+other targets, find it with `list_tools` and run it with `run_tool`. An agent can improve a tool
+(a new version; older versions are kept) or adapt it for a site with a different structure (a new
+tool with `based_on`). A short line in the Grid log says when a tool was saved or adapted.
+
+- A tool only runs inside the run's sandbox, through the same proxy as the agent's shell, so its
+  requests show on the Traffic tab.
+- The scope guard checks the arguments and the URLs and IP addresses written in the script, every
+  time a tool is saved and run. A tool made for one target cannot reach it from another target's
+  run.
+- Secrets of the target (passwords, cookies, tokens) are masked before a tool is saved. Tools
+  take them as arguments.
+- Limits: 64 KB of source, 200 tools, 120 s per run (the agent may raise it to 600 s).
+- Using the library is optional for the agents: they reuse a tool only when it clearly fits, and
+  give up on adapting one after two tries.
 
 ## Admin password
 

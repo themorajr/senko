@@ -234,7 +234,7 @@ export interface Finding {
   id: string;
   title: string;
   /** Mission runs: "reported" until a Verifier checked it, then "verified" or "false_positive". */
-  verification?: "reported" | "verified" | "false_positive";
+  verification?: "reported" | "verified" | "false_positive" | "unverified";
   severity: Severity;
   cvss: number | null;
   target: string | null;
@@ -348,7 +348,10 @@ export interface Run {
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
-  mode?: RunMode;
+  /** "verify": an on-demand Sentinel run that checks one Grid finding of parent_run_id. */
+  mode?: RunMode | "verify";
+  parent_run_id?: string;
+  verify_finding_id?: string;
 }
 
 export interface RunBrief {
@@ -591,6 +594,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
+  tools: (targetId?: string, q = "") => {
+    const params = new URLSearchParams();
+    if (targetId) params.set("target_id", targetId);
+    if (q) params.set("q", q);
+    return call<{ tools: AgentTool[]; limit: number }>("GET", `/api/tools?${params}`);
+  },
+  tool: (id: string) => call<AgentToolDetail>("GET", `/api/tools/${id}`),
+  toolVersion: (id: string, version: number) => call<AgentToolVersion>("GET", `/api/tools/${id}/versions/${version}`),
+  setToolEnabled: (id: string, enabled: boolean) => call<AgentTool>("PUT", `/api/tools/${id}/enabled`, { enabled }),
+  deleteTool: (id: string) => call<{ deleted: boolean }>("DELETE", `/api/tools/${id}`),
   meta: () => call<Meta>("GET", "/api/meta"),
   authStatus: () => call<AuthStatus>("GET", "/api/auth/status"),
   login: (password: string) => call<AuthStatus>("POST", "/api/auth/login", { password }),
@@ -667,6 +680,8 @@ export const api = {
   startRun: (targetId: string, budgetUsd?: number, mode: RunMode = "strix") =>
     call<Run>("POST", `/api/targets/${targetId}/runs`, { mode, ...(budgetUsd === undefined ? {} : { budget_usd: budgetUsd }) }),
   board: (runId: string) => call<Board>("GET", `/api/runs/${runId}/board`),
+  verifyFinding: (runId: string, findingId: string, budgetUsd?: number) =>
+    call<Run>("POST", `/api/runs/${runId}/board/findings/${findingId}/verify`, budgetUsd === undefined ? {} : { budget_usd: budgetUsd }),
   runReport: (runId: string) => call<{ markdown?: string; ready?: boolean }>("GET", `/api/runs/${runId}/data/report`),
   addBoardTask: (runId: string, body: BoardTaskIn) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks`, body),
   cancelBoardTask: (runId: string, taskId: string) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks/${taskId}/cancel`),
@@ -798,6 +813,14 @@ export interface BoardFinding {
   report_ref: string | null;
   artifact_id: string | null;
   seen: number;
+  /** A Sentinel's answer (v0.9.0a): "" until one checked it. */
+  verdict?: "" | "verified" | "unverified" | "false_positive";
+  verdict_note?: string;
+  verified_at?: string | null;
+  verify_run_id?: string;
+  verify_run?: { id: string; status: string; pause_reason: string; cost_usd: number | null; budget_usd: number | null } | null;
+  /** True when a Sentinel can be sent now (suspected or reported, none on it). */
+  verifiable?: boolean;
 }
 
 export interface BoardArtifact {
@@ -863,4 +886,51 @@ export interface BoardSearch {
   logs: { id: string; task_id: string | null; kind: string; title: string; snippet: string }[];
   facts: BoardFact[];
   findings: BoardFinding[];
+}
+
+// Tool library: scripts agents saved for reuse (one library for all targets).
+export interface AgentTool {
+  id: string;
+  name: string;
+  description: string;
+  language: "python" | "bash" | string;
+  usage: string;
+  tags: string[];
+  version: number;
+  based_on: string;
+  enabled: boolean;
+  origin_target_id: string | null;
+  origin_target_name: string | null;
+  origin_run_id: string | null;
+  created_by: string;
+  target_id: string | null;
+  target_name: string | null;
+  run_id: string | null;
+  updated_by: string;
+  uses: number;
+  ok_count: number;
+  fail_count: number;
+  last_used_at: string | null;
+  last_used_by: string | null;
+  created_at: string;
+  updated_at: string;
+  from_this_target: boolean;
+}
+
+export interface AgentToolVersion {
+  tool_id: string;
+  version: number;
+  description: string;
+  language: string;
+  target_id: string | null;
+  run_id: string | null;
+  saved_by: string;
+  created_at: string;
+  source?: string;
+  usage?: string;
+}
+
+export interface AgentToolDetail extends AgentTool {
+  source: string;
+  versions: AgentToolVersion[];
 }

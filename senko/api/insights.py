@@ -38,6 +38,9 @@ def current_run(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
     Runs come newest first. The newest finished run wins, unless a newer
     active run has already reported more findings.
     """
+    # On-demand Sentinel runs (mode "verify") check one finding of an earlier run;
+    # their results land in that run, so they never stand for the target's posture.
+    runs = [r for r in runs if r.get("mode") != "verify"]
     finished = next((r for r in runs if r["status"] not in ACTIVE), None)
     active = next((r for r in runs if r["status"] in ACTIVE), None)
     if active is None:
