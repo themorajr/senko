@@ -4,7 +4,7 @@ import { api, ApiError, type Board, type BoardFinding } from "./api";
 import { SeverityBadge } from "./charts";
 import { roleStyle } from "./roles";
 import { formatUsd, parseBudget } from "./TargetForm";
-import { Button, StatusPill, cx, inputClass } from "./ui";
+import { Button, StatusPill, cx } from "./ui";
 
 // Grid findings with on-demand Sentinels (v0.9.0a): the operator picks suspected
 // (or filed but unchecked) findings and sends a Sentinel to reproduce each one with
@@ -74,7 +74,7 @@ function SentinelState({ finding, onVerify, busy }: { finding: BoardFinding; onV
 
 export default function GridFindings({ runId, board, onChanged }: { runId: string; board: Board; onChanged: () => void }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const [budget, setBudget] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +133,7 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
           </label>
           <span className="ml-auto text-xs text-slate-500">Budget per {sentinel.label} (USD)</span>
           <input
-            className={cx(inputClass, "w-28 py-1")}
+            className="w-28 rounded-md border border-line bg-ink px-2 py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:border-bolt focus:outline-none"
             placeholder="target's"
             value={budget}
             onChange={(e) => setBudget(e.target.value)}
@@ -148,14 +148,22 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
       {error && <p className="text-sm text-red-300">{error}</p>}
       <div className="overflow-hidden rounded-xl border border-line">
         {board.findings.map((f) => {
-          const expanded = open === f.id;
+          const expanded = open.has(f.id);
+          const flip = () =>
+            setOpen((prev) => {
+              const next = new Set(prev);
+              if (next.has(f.id)) next.delete(f.id);
+              else next.add(f.id);
+              return next;
+            });
+          const method = f.method && !(f.endpoint ?? "").toUpperCase().startsWith(f.method.toUpperCase()) ? `${f.method} ` : "";
           return (
             <div key={f.id} className="border-b border-line bg-panel last:border-b-0">
               <div
                 role="button"
                 tabIndex={0}
-                onClick={() => setOpen(expanded ? null : f.id)}
-                onKeyDown={(e) => e.key === "Enter" && setOpen(expanded ? null : f.id)}
+                onClick={flip}
+                onKeyDown={(e) => e.key === "Enter" && flip()}
                 className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-white/[0.03]"
               >
                 <input
@@ -169,10 +177,10 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
                 />
                 {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
                 <SeverityBadge severity={f.severity} />
-                <StatusPill status={f.status} />
-                <span className="min-w-0 flex-1 truncate text-slate-100">{f.title}</span>
+                {(!f.verdict || f.verdict === "unverified") && <StatusPill status={f.status} />}
+                <span className={cx("min-w-0 flex-1 truncate", f.verdict === "false_positive" ? "text-slate-500" : "text-slate-100")}>{f.title}</span>
                 <span className="hidden max-w-[28%] truncate font-mono text-xs text-slate-500 md:block" title={f.endpoint ?? ""}>
-                  {f.method ? `${f.method} ` : ""}
+                  {method}
                   {f.endpoint}
                   {f.parameter ? ` [${f.parameter}]` : ""}
                 </span>

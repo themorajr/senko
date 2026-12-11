@@ -314,7 +314,7 @@ export default function AgentFlow({
         onPaneClick={() => setSelected(null)}
         proOptions={{ hideAttribution: true }}
       >
-        <Panel position="top-left" className="flex gap-1.5">
+        <Panel position="top-right" className="flex gap-1.5">
           <button
             type="button"
             onClick={() => void rf.current?.fitView({ padding: 0.08, duration: 300 })}
