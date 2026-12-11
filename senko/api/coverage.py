@@ -115,9 +115,15 @@ def _endpoint_key(text: str) -> str | None:
     return path.split("?")[0].split("#")[0].rstrip("/") or "/"
 
 
-def endpoints_seen(coverage: dict[str, Any], findings: list[dict[str, Any]]) -> int:
-    """Distinct endpoint paths named in the coverage ledger or the run's findings."""
-    keys = set()
+def endpoints_seen(
+    coverage: dict[str, Any], findings: list[dict[str, Any]], mapped: list[str] | None = None
+) -> int:
+    """Distinct endpoint paths in the coverage ledger, the findings and the Grid.
+
+    ``mapped`` are in-scope endpoint paths the team put on a mission's Grid
+    (record_facts), which a Classic run has no equivalent of.
+    """
+    keys = {k for k in (_endpoint_key(m) for m in mapped or []) if k}
     for entry in coverage.get("entries") or []:
         key = _endpoint_key(str(entry.get("surface") or ""))
         if key:
@@ -138,8 +144,13 @@ def _seconds(start: Any, end: Any) -> int | None:
     return max(0, int((ended - began).total_seconds()))
 
 
-def compare_row(run: dict[str, Any], coverage: dict[str, Any]) -> dict[str, Any]:
-    """One run's numbers for the comparison table."""
+def compare_row(
+    run: dict[str, Any], coverage: dict[str, Any], mapped: list[str] | None = None
+) -> dict[str, Any]:
+    """One run's numbers for the comparison table.
+
+    With no coverage recorded, "still open" is unknown (None), not zero.
+    """
     findings = run.get("findings") or []
     counted = open_findings(findings)
     return {
@@ -159,9 +170,9 @@ def compare_row(run: dict[str, Any], coverage: dict[str, Any]) -> dict[str, Any]
         "verified": sum(1 for f in findings if f.get("verification") == "verified"),
         "false_positives": sum(1 for f in findings if f.get("verification") == "false_positive"),
         "surfaces": coverage["total"],
-        "still_open": coverage["open"],
+        "still_open": coverage["open"] if coverage["total"] else None,
         "risk_areas": coverage["risk_areas"],
-        "endpoints": endpoints_seen(coverage, counted),
+        "endpoints": endpoints_seen(coverage, counted, mapped),
     }
 
 

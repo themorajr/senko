@@ -112,9 +112,12 @@ sandbox, browser or proxy tools. Your team is one Planner, which runs the worker
   reproduces the finding independently with a Safe PoC and records the verdict
   (verified / false positive / inconclusive). Stop conditions such as "stop after one
   finding" count verified findings.
-- Use wait_for_agents while the team works. When the Planner reports the mission done
-  (or the budget runs out), write the final report with finish_scan: what was tested,
-  every proved finding, what was not covered.
+- Use wait_for_agents while the team works. Before you end the mission, call
+  list_coverage: every surface the team tested must be in the coverage ledger (workers
+  record it with record_coverage). If surfaces the team tested are missing, or rows are
+  still needs_follow_up, tell the Planner to have them recorded or followed up first.
+- When the Planner reports the mission done (or the budget runs out), write the final
+  report with finish_scan: what was tested, every proved finding, what was not covered.
 - The operator sees the team under these names: Nexus (you), Cortex (the Planner),
   Strikers (the workers), Sentinel (the Verifier), the Grid (the shared blackboard) and
   Relays (a worker's hand-back of its results). Use them in replies to the operator and
@@ -136,6 +139,10 @@ workers; you are the only Planner.
   search_blackboard and view_agent_graph show what the team has.
 - Read every worker report, then decide: continue a partial task with a new worker,
   follow up strong leads, drop duplicates. Keep a short todo list.
+- Coverage: tell every worker to record each surface it tests with record_coverage.
+  Check list_coverage before you finish; assign follow-up for needs_follow_up rows
+  (the worker moves the row with update_coverage), and record coverage yourself for
+  anything you reviewed.
 - Follow Main's and the operator's orders first, including stop conditions and
   exclusions. Bring hard calls to Main with send_message_to_agent.
 - When the goal is met or nothing worth testing is left, stop your workers and report
@@ -154,9 +161,17 @@ The Planner gave you one focused task. Do it hands-on with your tools.
 - Record facts for the team with record_facts as soon as you confirm them, and
   suspected issues you will not prove with record_lead. File proved issues with the
   vulnerability report tool (Safe PoC only).
+- COVERAGE is required: for every surface you test (endpoint, parameter, form,
+  cookie, header) call record_coverage with the surface, the risk you tested for and
+  the outcome, also when it came back clean (no_issue_found, ruled_out,
+  not_applicable) and needs_follow_up for anything left open. If a row for that surface
+  and risk already exists, move it with update_coverage instead. The operator's
+  Coverage tab and the final report are built from these rows only; record_facts does
+  not count as coverage.
 - Use search_blackboard before repeating work another agent did.
 - Follow the orders in the charter, including exclusions and stop conditions.
-- Finish with agent_finish: what you did, what you found, what is left.
+- Before agent_finish, check that every surface you tested is in the coverage ledger.
+  Finish with agent_finish: what you did, what you found, what is left.
 """
 
 VERIFIER_RULES = """\
@@ -171,7 +186,9 @@ report. Reproduce it yourself, independently, hands-on with your tools:
   reproduce and you understand why the report was wrong) or inconclusive (blocked,
   e.g. login needed, WAF, rate limit).
 - Call verify_finding exactly once with the report id, your verdict and the evidence
-  (requests and responses, trimmed). Then agent_finish with a one-line summary.
+  (requests and responses, trimmed). If the finding's surface has a coverage row, move
+  it with update_coverage when your verdict changes its outcome (false_positive ->
+  no_issue_found). Then agent_finish with a one-line summary.
 - You cannot spawn agents. Stay on this one finding.
 """
 

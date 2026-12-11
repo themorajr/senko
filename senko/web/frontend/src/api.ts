@@ -252,7 +252,8 @@ export interface CompareRow {
   verified: number;
   false_positives: number;
   surfaces: number;
-  still_open: number;
+  /** null when the run recorded no coverage. */
+  still_open: number | null;
   risk_areas: number;
   endpoints: number;
 }

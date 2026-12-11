@@ -695,7 +695,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.7.7", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.7.8", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -1412,13 +1412,20 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/targets/{target_id}/compare")
     def compare_runs(target_id: str) -> dict[str, Any]:
         """Finished runs side by side: the Mission vs Classic benchmark (STEP 7D)."""
-        _target_or_404(target_id)
+        target = _target_or_404(target_id)
         rows = [
-            compare_row(r, read_coverage(_run_dir_of(r["id"])))
+            compare_row(r, read_coverage(_run_dir_of(r["id"])), _grid_endpoints(target, r))
             for r in store.list_runs(target_id=target_id)
             if r["status"] not in _ACTIVE
         ]
         return {"target_id": target_id, "runs": rows}
+
+    def _grid_endpoints(target: dict[str, Any], run: dict[str, Any]) -> list[str]:
+        """In-scope endpoint paths a mission/blackboard run mapped on its Grid."""
+        if run["mode"] not in ("mission", "blackboard"):
+            return []
+        amap = build_assets(target, board.facts(run["id"]), board.findings(run["id"]))
+        return [str(ep["path"]) for host in amap["hosts"] for ep in host["endpoints"]]
 
     @app.get("/api/targets/{target_id}/assets")
     def target_assets(target_id: str) -> dict[str, Any]:
