@@ -933,7 +933,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 summary=f"No verdict: the run {status}.",
                 tried=[],
                 next_steps=["Send a Sentinel again"],
-                blocker="run failed" if status == "failed" else None,
+                blocker=(
+                    (log_tail(data / "runs" / run["id"], 4) or "run failed")
+                    if status == "failed"
+                    else None
+                ),
                 source="auto",
             )
         handoff = board.handoff_for(task["id"]) or {}
