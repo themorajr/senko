@@ -49,7 +49,7 @@ export default function RunLogDrawer({ run, onClose }: { run: Run; onClose: () =
   }, [shown.length, follow]);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <div className="senko-overlay fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
       <aside className="flex h-full w-full max-w-3xl flex-col border-l border-line bg-ink" onClick={(e) => e.stopPropagation()}>
         <header className="space-y-3 border-b border-line p-5">
           <div className="flex items-center gap-3">

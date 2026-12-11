@@ -112,7 +112,7 @@ export function SourcePicker({
   const dirs = (listing?.dirs ?? []).filter((d) => showHidden || !d.hidden);
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+    <div className="senko-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
       <div
         className="flex max-h-[80vh] w-full max-w-xl flex-col rounded-xl border border-line bg-panel shadow-2xl"
         onClick={(e) => e.stopPropagation()}

@@ -100,7 +100,7 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
         </div>
       )}
       {open && open.run_id && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+        <div className="senko-overlay fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
           <div className="w-full max-w-lg space-y-4 rounded-2xl border border-amber-400/50 bg-[#0b0f14] p-6 shadow-[0_0_40px_rgba(245,197,66,0.2)]">
             <div className="flex items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-amber-400/15 text-amber-300">
