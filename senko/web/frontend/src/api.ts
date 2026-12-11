@@ -700,6 +700,10 @@ export const api = {
   boardArtifact: (runId: string, artifactId: string) =>
     call<BoardArtifact & { content: string; truncated: boolean }>("GET", `/api/runs/${runId}/board/artifacts/${artifactId}`),
   stopRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/stop`),
+  runDeleteChallenge: (runId: string) =>
+    call<{ challenge: string; question: string; confirm_name: string; expires_in: number }>("POST", `/api/runs/${runId}/delete-challenge`),
+  deleteRun: (runId: string, body: { confirm_name: string; challenge: string; answer: string }) =>
+    call<void>("DELETE", `/api/runs/${runId}`, body),
   pauseRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/pause`),
   resumeRun: (runId: string) => call<Run>("POST", `/api/runs/${runId}/resume`),
   targetLive: (targetId: string, runId?: string) =>

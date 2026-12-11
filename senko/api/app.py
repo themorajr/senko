@@ -39,6 +39,7 @@ import contextlib
 import logging
 import os
 import secrets
+import shutil
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
@@ -268,6 +269,7 @@ NEXUS = ROLE_LABELS["main"]  # Main's display name (STEP 7E)
 # STEP 7C-1: pause/resume, test windows, mission budget checkpoints and extension.
 BUDGET_STEPS = (25, 50, 75, 90)
 EXTEND_MIN_TURNS = 50
+DELETE_CHALLENGE_SECONDS = 300  # how long a delete check (name + sum) stays valid
 PAUSE_NOTES = {
     "operator": "Paused by the operator; the session is kept for resume.",
     "window": "Paused: outside the target's test window. Resumes when it opens.",
@@ -388,6 +390,14 @@ class WorkerVerifyIn(BaseModel):
     verdict: Literal["verified", "false_positive", "inconclusive", "unverified"]
     evidence: str = Field(max_length=8000)
     summary: str = Field(default="", max_length=2000)
+
+
+class RunDeleteIn(BaseModel):
+    """Deleting a run is permanent: the operator types its name and solves a sum."""
+
+    confirm_name: str = Field(max_length=200)
+    challenge: str = Field(max_length=100)
+    answer: str = Field(max_length=20)
 
 
 class VerifyIn(BaseModel):
@@ -1857,6 +1867,60 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         elif run["handle"]:
             threading.Thread(target=runner.stop, args=(run["handle"],), daemon=True).start()
         return _run_or_404(run_id)
+
+    # -- delete a run (v0.9.0b): name + a sum + a final click in the UI -------------
+
+    delete_challenges: dict[str, tuple[str, int, float]] = {}
+
+    def _run_label(run: dict[str, Any]) -> str:
+        """What the operator types to confirm: the name the Runs tab shows."""
+        return str(run.get("run_name") or run["id"])
+
+    @app.post("/api/runs/{run_id}/delete-challenge")
+    def delete_challenge(run_id: str) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        stamp = time.monotonic()
+        for key, (_, _, expires) in list(delete_challenges.items()):
+            if expires < stamp:
+                delete_challenges.pop(key, None)
+        a, b = 2 + secrets.randbelow(18), 2 + secrets.randbelow(18)
+        token = secrets.token_urlsafe(16)
+        delete_challenges[token] = (run_id, a + b, stamp + DELETE_CHALLENGE_SECONDS)
+        return {
+            "challenge": token,
+            "question": f"{a} + {b}",
+            "confirm_name": _run_label(run),
+            "expires_in": DELETE_CHALLENGE_SECONDS,
+        }
+
+    @app.delete("/api/runs/{run_id}", status_code=204)
+    def delete_run(run_id: str, body: RunDeleteIn) -> None:
+        """Delete a finished run, its Grid, its files and its Sentinel runs. Permanent."""
+        run = _run_or_404(run_id)
+        held = delete_challenges.pop(body.challenge, None)
+        if held is None or held[0] != run_id or held[2] < time.monotonic():
+            raise HTTPException(status_code=422, detail="the check expired; start again")
+        if body.confirm_name.strip() != _run_label(run):
+            raise HTTPException(status_code=422, detail="the name does not match")
+        if body.answer.strip() != str(held[1]):
+            raise HTTPException(status_code=422, detail="the answer is wrong")
+        children = [
+            r for r in store.list_runs(target_id=run["target_id"]) if r["parent_run_id"] == run_id
+        ]
+        if any(r["status"] in _ACTIVE for r in [run, *children]):
+            raise HTTPException(status_code=409, detail="stop the run (and its Sentinels) first")
+        parent = store.get_run(str(run.get("parent_run_id") or ""))
+        if parent is not None:
+            # A Sentinel run: its reports leave the parent's findings.
+            kept = [f for f in parent["findings"] if not str(f.get("id")).startswith(f"{run_id}:")]
+            if kept != parent["findings"]:
+                store.update_run(parent["id"], findings=kept)
+        for doomed in [*children, run]:
+            store.delete_run(doomed["id"])
+            folder = (data / "runs" / doomed["id"]).resolve()
+            if folder.is_relative_to(data / "runs") and folder.is_dir():
+                shutil.rmtree(folder, ignore_errors=True)
+        logger.info("run %s deleted by the operator (%d Sentinel runs)", run_id, len(children))
 
     def _pause(run: dict[str, Any], reason: str) -> None:
         store.update_run(run["id"], status="pausing", pause_reason=reason)

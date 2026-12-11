@@ -9,6 +9,7 @@ import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
 import { SentinelState } from "./GridFindings";
+import DeleteRunDialog from "./DeleteRunDialog";
 import CoveragePanel, { ComparePanel } from "./CoveragePanel";
 import TrafficPanel from "./TrafficPanel";
 import ToolsPanel from "./ToolsPanel";
@@ -73,6 +74,7 @@ export default function TargetPage({
   const [view, setView] = useState<"run" | "all">("run");
   const [registerRows, setRegisterRows] = useState<Finding[] | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [deleting, setDeleting] = useState<Run | null>(null);
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -574,6 +576,11 @@ export default function TargetPage({
                       <Square className="h-3.5 w-3.5" /> Stop
                     </Button>
                   )}
+                  {!ACTIVE.has(r.status) && (
+                    <Button kind="ghost" title="Delete this run and its data for good" onClick={() => setDeleting(r)}>
+                      <Trash2 className="h-3.5 w-3.5 text-red-300" /> Delete
+                    </Button>
+                  )}
                 </div>
                 {r.status === "paused" && (
                   <p className="mt-2 text-xs text-violet-300">
@@ -594,6 +601,25 @@ export default function TargetPage({
       )}
 
       {logRun && <RunLogDrawer run={logRun} onClose={() => setLogRun(null)} />}
+      {deleting && (
+        <DeleteRunDialog
+          run={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            const gone = deleting.id;
+            setDeleting(null);
+            if (runId === gone) setRunId(undefined);
+            if (flowRunId === gone) {
+              setFlowRunId(undefined);
+              setFlow(null);
+            }
+            if (boardRunId === gone) setBoardRunId(undefined);
+            if (coverageRunId === gone) setCoverageRunId(undefined);
+            if (trafficRunId === gone) setTrafficRunId(undefined);
+            load();
+          }}
+        />
+      )}
       {editing && (
         <EditTargetDrawer
           meta={meta}
