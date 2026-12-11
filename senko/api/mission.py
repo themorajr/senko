@@ -93,6 +93,10 @@ DEFAULT_INTERNAL_URL = "http://127.0.0.1:8080"
 WORKERS_DIR = "workers"
 # "mission" (STEP 7B-2): one Strix session, Main -> one Planner -> a few workers.
 MODES = ("mission", "strix", "blackboard")
+# STEP 7D: blackboard mode is retired for new runs (old runs stay viewable).
+# SENKO_LEGACY_BLACKBOARD=1 still allows it, for tests and comparisons.
+NEW_RUN_MODES = ("mission", "strix")
+LEGACY_BLACKBOARD_ENV = "SENKO_LEGACY_BLACKBOARD"
 SESSION_TITLE = "Mission session (Main -> Planner -> workers)"
 CHARTER_FILE = "charter.md"
 
@@ -1829,7 +1833,9 @@ def auto_handoff(
 
 
 __all__ = [
+    "LEGACY_BLACKBOARD_ENV",
     "MODES",
+    "NEW_RUN_MODES",
     "Missions",
     "PlannedTask",
     "Planner",

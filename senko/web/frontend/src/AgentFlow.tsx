@@ -16,6 +16,7 @@ import "@xyflow/react/dist/style.css";
 import { Bug, Flag, Lightbulb, MessageSquareText, PlayCircle, Target as TargetIcon, X, Zap } from "lucide-react";
 import type { Flow, FlowEdgeKind, FlowNode, FlowNodeType, LiveAgent } from "./api";
 import { SEV_COLOR, SeverityBadge } from "./charts";
+import { MISSION_ROLES, roleStyle } from "./roles";
 import { Button, cx } from "./ui";
 
 /** Node kinds: fixed colors, always shown with an icon and a text label. */
@@ -58,13 +59,20 @@ const FlowCard = memo(function FlowCard({ data }: NodeProps<Node<CardData>>) {
   const style = NODE_STYLE[node.type];
   const accent = node.type === "vuln" && node.severity ? SEV_COLOR[node.severity] : style.color;
   const live = node.status === "running";
+  // Mission runs (STEP 7D): an agent's card carries its role's colour and badge.
+  const role = node.role && (node.type === "goal" || node.type === "intent") ? roleStyle(node.role) : null;
   return (
     <div
       className={cx(
         "rounded-lg border bg-[#0b0f16] px-3 py-2 text-left shadow-lg transition-colors",
         selected ? "border-bolt-bright" : "border-line hover:border-slate-500"
       )}
-      style={{ width: NODE_W, height: NODE_H, boxShadow: live ? `0 0 14px ${accent}55` : undefined }}
+      style={{
+        width: NODE_W,
+        height: NODE_H,
+        boxShadow: live ? `0 0 14px ${(role?.hex ?? accent) + "55"}` : undefined,
+        borderLeft: role ? `4px solid ${role.hex}` : undefined,
+      }}
     >
       <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0 !bg-slate-600" />
       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide" style={{ color: accent }}>
@@ -92,7 +100,14 @@ const FlowCard = memo(function FlowCard({ data }: NodeProps<Node<CardData>>) {
         {node.type !== "goal" && node.type !== "intent" && node.agent_name && <span className="truncate">{node.agent_name}</span>}
         {(node.type === "goal" || node.type === "intent") && (
           <>
-            <span className="truncate">{node.type === "goal" ? node.agent_name : node.agent_id}</span>
+            {role && (
+              <span className="inline-flex shrink-0 items-center gap-1 font-semibold" style={{ color: role.hex }}>
+                <role.icon className="h-3 w-3" /> {role.label}
+              </span>
+            )}
+            {!(role && node.type === "goal" && node.agent_name === role.label) && (
+              <span className="truncate">{node.type === "goal" ? node.agent_name : node.agent_id}</span>
+            )}
             {node.current_tool && live ? (
               <span className="ml-auto truncate font-mono text-bolt-bright">{node.current_tool}…</span>
             ) : (
@@ -151,9 +166,23 @@ function layout(flow: Flow, selected: string | null): Layout {
   };
 }
 
-export function FlowLegend() {
+export function FlowLegend({ mission = false }: { mission?: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-400">
+      {mission && (
+        <>
+          {MISSION_ROLES.map((k) => {
+            const r = roleStyle(k);
+            return (
+              <span key={k} className="inline-flex items-center gap-1 font-medium" style={{ color: r.hex }}>
+                <r.icon className="h-3.5 w-3.5" />
+                {r.label}
+              </span>
+            );
+          })}
+          <span className="mx-1 h-3 w-px bg-line" />
+        </>
+      )}
       {(Object.keys(NODE_STYLE) as FlowNodeType[]).map((k) => {
         const s = NODE_STYLE[k];
         return (
@@ -226,6 +255,7 @@ export default function AgentFlow({
           style={{ background: "#0b0f16" }}
           nodeColor={(n) => {
             const d = (n.data as CardData).node;
+            if (d.role && (d.type === "goal" || d.type === "intent")) return roleStyle(d.role).hex;
             return d.type === "vuln" && d.severity ? SEV_COLOR[d.severity] : NODE_STYLE[d.type].color;
           }}
         />
