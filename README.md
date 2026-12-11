@@ -137,6 +137,12 @@ Pick the mode next to **Start run**:
   With a USD budget, Main logs checkpoints at 25/50/75/90% and tells the team. When a mission
   stops at its turn or budget limit before Main finished, a popup asks whether to extend it
   (more turns, budget +50%) or finish; no answer in 10 minutes = finish.
+  Every filed finding goes to a **Verifier**: Senko tells Main, which starts one Verifier at a
+  time to reproduce it independently with a Safe PoC and mark it verified, false positive or
+  inconclusive (badges on the Findings tab; false positives are not counted in the posture).
+  The **Assets** tab maps what the agents recorded on the target (hosts, endpoints, parameters,
+  technologies, findings per endpoint), limited to the target's Scope: other hosts,
+  subdomains and Excluded paths are left out and only counted.
 - **Classic (Strix)**: one Strix root agent plans the test and spawns sub-agents itself.
 - **Blackboard (beta)**: the run is a board of tasks. Each task runs as its own Strix *worker*
   (one task, fresh context, no sub-agents), which records facts (endpoints, tech, accounts) and

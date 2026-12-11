@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Bug, ClipboardList, Clock, History, KeyRound, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
+import { Activity, ArrowLeft, Bug, ClipboardList, Clock, History, KeyRound, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
@@ -7,6 +7,7 @@ import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetF
 import AgentFlow, { FlowLegend } from "./AgentFlow";
 import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
+import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
 import { SeverityBadge, SeverityChips } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
@@ -17,7 +18,7 @@ const PAUSE_REASONS: Record<string, string> = {
   extend: "waiting for your answer: extend or finish",
 };
 
-export type Tab = "findings" | "board" | "flow" | "live" | "thunderline" | "runs";
+export type Tab = "findings" | "assets" | "board" | "flow" | "live" | "thunderline" | "runs";
 
 const MODE_LABELS: Record<RunMode, string> = {
   mission: "Mission (team)",
@@ -203,6 +204,7 @@ export default function TargetPage({
         {(
           [
             ["findings", "Findings", Bug],
+            ["assets", "Assets", Network],
             ["board", "Board", ClipboardList],
             ["flow", "Agent flow", Workflow],
             ["live", "Live agents", Activity],
@@ -287,6 +289,7 @@ export default function TargetPage({
                   >
                     <SeverityBadge severity={f.severity} />
                     <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{f.title}</span>
+                    <VerifyBadge status={f.verification} />
                     {f.endpoint && <span className="hidden max-w-[30%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
                     {f.cvss != null && <span className="font-mono text-xs text-slate-400">CVSS {f.cvss}</span>}
                   </button>
@@ -345,6 +348,8 @@ export default function TargetPage({
       {tab === "thunderline" && flow?.ready && flow.run_id && (
         <ThunderlinePanel runId={flow.run_id} agents={flow.agents} active={!!flow.active} board={flow.mode === "blackboard"} />
       )}
+
+      {tab === "assets" && <AssetsPanel targetId={targetId} live={!!running} />}
 
       {tab === "board" &&
         (() => {

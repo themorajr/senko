@@ -171,6 +171,8 @@ export interface Chat {
 export interface Finding {
   id: string;
   title: string;
+  /** Mission runs: "reported" until a Verifier checked it, then "verified" or "false_positive". */
+  verification?: "reported" | "verified" | "false_positive";
   severity: Severity;
   cvss: number | null;
   target: string | null;
@@ -180,6 +182,28 @@ export interface Finding {
   run_id?: string;
   target_id?: string;
   target_name?: string;
+}
+
+export interface AssetEndpoint {
+  path: string;
+  methods: string[];
+  params: string[];
+  findings: { title: string; severity: Severity; status: string }[];
+}
+
+export interface AssetHost {
+  host: string;
+  endpoints: AssetEndpoint[];
+  tech: string[];
+  services: string[];
+  accounts: number;
+}
+
+export interface AssetMap {
+  hosts: AssetHost[];
+  counts: { hosts: number; endpoints: number; findings: number };
+  ignored: { count: number; samples: string[] };
+  runs: number;
 }
 
 export interface Run {
@@ -468,6 +492,7 @@ export const api = {
     call<Target>("POST", `/api/tenants/${tenantId}/targets`, body),
   target: (id: string) => call<Target>("GET", `/api/targets/${id}`),
   deleteTarget: (id: string) => call<void>("DELETE", `/api/targets/${id}`),
+  targetAssets: (id: string) => call<AssetMap>("GET", `/api/targets/${id}/assets`),
   targetFindings: (id: string, runId?: string) =>
     call<{ run_id: string | null; run_status?: string; findings: Finding[] }>(
       "GET",

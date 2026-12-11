@@ -21,7 +21,7 @@ type Route =
   | { page: "skills" };
 
 // Tabs a link can open (Discord alerts link to findings / runs).
-const TARGET_TABS: TargetTab[] = ["findings", "board", "flow", "live", "thunderline", "runs"];
+const TARGET_TABS: TargetTab[] = ["findings", "assets", "board", "flow", "live", "thunderline", "runs"];
 
 function parseHash(): Route {
   const [page, id, sub] = window.location.hash.replace(/^#\/?/, "").split("/");
