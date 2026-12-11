@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -10,6 +11,8 @@ from senko.api.docker_launcher import (
     container_name,
     launcher_from_env,
     reach_host,
+    subnet_conflicts,
+    target_ips,
     worker_argv,
 )
 from senko.api.runs import LocalLauncher, RunSpec
@@ -200,3 +203,69 @@ def test_launcher_from_env(tmp_path: Path) -> None:
     assert isinstance(docker, DockerLauncher)
     assert docker.network == "n1"
     assert docker.data_volume == str(tmp_path.resolve())
+
+
+def _net(name: str, subnet: str, members: tuple[str, ...] = ()) -> dict[str, Any]:
+    containers = {f"c{i}": {"IPv4Address": f"{ip}/20"} for i, ip in enumerate(members)}
+    return {"Name": name, "IPAM": {"Config": [{"Subnet": subnet}]}, "Containers": containers}
+
+
+def test_target_ips_takes_ip_literals_only() -> None:
+    argv = [
+        "python",
+        "-n",
+        "--target",
+        "http://192.168.10.88:3388/login",
+        "--target",
+        "10.0.0.5",
+        "--target",
+        "example.com",
+        "--target",
+        "/sources/app",
+        "--target",
+        "http://localhost:3000",
+        "--target",
+        "[fd00::5]:80",
+    ]
+    assert target_ips(argv) == [
+        ipaddress.ip_address("192.168.10.88"),
+        ipaddress.ip_address("10.0.0.5"),
+        ipaddress.ip_address("fd00::5"),
+    ]
+
+
+def test_subnet_conflicts_names_the_hiding_network() -> None:
+    ips = target_ips(["--target", "http://192.168.10.88:3388"])
+    networks = [
+        _net("perf_default", "192.168.0.0/20"),
+        _net("senko-runs", "192.168.0.0/16"),  # the run's own network: skipped
+        _net("lab-net", "192.168.128.0/20"),
+    ]
+    problems = subnet_conflicts(ips, networks, {"senko-runs"})
+    assert problems == ["192.168.10.88 is inside Docker network perf_default (192.168.0.0/20)"]
+
+
+def test_subnet_conflicts_allows_a_container_target() -> None:
+    ips = target_ips(["--target", "192.168.0.7"])
+    assert subnet_conflicts(ips, [_net("lab", "192.168.0.0/20", ("192.168.0.7",))], set()) == []
+
+
+def test_start_refuses_a_hidden_target(tmp_path: Path) -> None:
+    class Net:
+        def __init__(self, attrs: dict[str, Any]) -> None:
+            self.attrs = attrs
+
+        def reload(self) -> None:
+            pass
+
+    launcher, docker = _launcher(tmp_path)
+    docker.networks.list = lambda: [Net(_net("perf_default", "192.168.0.0/20"))]  # type: ignore[attr-defined]
+    spec = _spec(tmp_path)
+    spec.argv += ["--target", "http://192.168.10.88:3388"]
+    try:
+        launcher.start(spec)
+    except RuntimeError as exc:
+        assert "perf_default" in str(exc)
+    else:
+        raise AssertionError("start should refuse the target")
+    assert docker.containers.run_kwargs == []

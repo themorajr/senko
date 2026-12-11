@@ -19,6 +19,11 @@ How a run is laid out::
   so it must not reach the API. The worker also joins the API's own network
   (``SENKO_CONTROL_NETWORK``, ``senko-control`` in docker-compose.yml) to report to
   the Blackboard; the sandbox stays on ``senko-runs`` only.
+- Before a run starts (v0.8.2), every IP address given as ``--target`` is checked
+  against the subnets of the host's other Docker networks. A network that covers
+  the target (e.g. a leftover 192.168.0.0/20 when the lab is 192.168.10.88) makes
+  Docker route the target's traffic into that bridge, so the agents could never
+  reach it: the run fails at once with the network's name instead.
 - The handle is the worker container's name, so a run survives an API restart:
   the API finds the container again and reads its exit code.
 
@@ -47,6 +52,8 @@ the host (``C:\\...`` on Docker Desktop shows up as ``/run/desktop/mnt/host/c/..
 from __future__ import annotations
 
 import contextlib
+import ipaddress
+import itertools
 import logging
 import os
 import re
@@ -131,6 +138,58 @@ def host_path_from_mounts(path: str, mounts: list[dict[str, Any]]) -> str | None
     return best[1] if best else None
 
 
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def target_ips(argv: list[str]) -> list[IPAddress]:
+    """IP addresses given literally as ``--target`` (URL, ``host:port`` or bare IP)."""
+    found: list[IPAddress] = []
+    for flag, value in itertools.pairwise(argv):
+        if flag != "--target":
+            continue
+        try:
+            host = urlsplit(value if "://" in value else f"//{value}").hostname or ""
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            continue  # a host name or a source folder
+        if not ip.is_loopback and not ip.is_unspecified and ip not in found:
+            found.append(ip)
+    return found
+
+
+def subnet_conflicts(
+    ips: list[IPAddress], networks: list[dict[str, Any]], skip: set[str]
+) -> list[str]:
+    """Docker networks (inspect data) whose subnet covers a target IP.
+
+    Such a network gets a route on the Docker host (the Docker Desktop VM), so a
+    container's traffic to that IP goes into the bridge instead of out to the LAN.
+    Networks in ``skip`` (the run's own) and a target that is a container on that
+    network are left out.
+    """
+    problems: list[str] = []
+    for net in networks:
+        name = str(net.get("Name") or "")
+        if name in skip:
+            continue
+        members = {
+            str(c.get(key) or "").split("/")[0]
+            for c in (net.get("Containers") or {}).values()
+            for key in ("IPv4Address", "IPv6Address")
+        }
+        for config in (net.get("IPAM") or {}).get("Config") or []:
+            try:
+                subnet = ipaddress.ip_network(str(config.get("Subnet") or ""), strict=False)
+            except ValueError:
+                continue
+            problems.extend(
+                f"{ip} is inside Docker network {name} ({subnet})"
+                for ip in ips
+                if ip.version == subnet.version and ip in subnet and str(ip) not in members
+            )
+    return problems
+
+
 def worker_argv(argv: list[str]) -> list[str]:
     """The engine command as the worker runs it (its own ``python``, not the API's)."""
     if argv and argv[0] == sys.executable:
@@ -192,6 +251,30 @@ class DockerLauncher:
         except NotFound:
             logger.info("creating run network %s", self.network)
             self.client.networks.create(self.network, driver="bridge", labels={"senko": "runs"})
+
+    def check_targets(self, spec: RunSpec) -> None:
+        """Fail early when another Docker network hides a target IP (see module doc)."""
+        ips = target_ips(spec.argv)
+        if not ips:
+            return
+        try:
+            networks = []
+            for net in self.client.networks.list():
+                net.reload()  # the list omits attached containers
+                networks.append(net.attrs)
+        except Exception:  # noqa: BLE001 - a check only: never block a run on it
+            logger.warning("could not list Docker networks to check the targets", exc_info=True)
+            return
+        problems = subnet_conflicts(ips, networks, {self.network})
+        if problems:
+            msg = (
+                "; ".join(problems) + ". Docker routes that address into the network, so "
+                "the scan cannot reach it. Remove the network if it is unused "
+                "(docker network rm <name>, or docker compose -p <project> down), and set "
+                "default-address-pools in Docker's engine settings to a range your LAN "
+                "does not use so new networks do not take it again."
+            )
+            raise RuntimeError(msg)
 
     def _container(self, handle: str) -> Any | None:
         from docker.errors import NotFound  # noqa: PLC0415
@@ -316,6 +399,7 @@ class DockerLauncher:
         for name, content in spec.files.items():
             (spec.workdir / name).write_text(content, encoding="utf-8")
         kwargs = self.container_kwargs(spec)
+        self.check_targets(spec)
         with self._lock:
             self._ensure_network()
             # A resumed run reuses its container name: forget the old exit code.

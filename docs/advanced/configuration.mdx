@@ -241,6 +241,10 @@ When remote vars are set, Senko dual-writes telemetry to both local JSONL and th
   Runtime backend for the sandbox environment.
 </ParamField>
 
+<Note>
+  **LAN targets and Docker subnets.** Every Docker network adds a route on the Docker host (the Docker Desktop VM on Windows and macOS). When a network's subnet covers a target's address, for example a leftover `192.168.0.0/20` network with a lab at `192.168.10.88`, the scan sends that traffic into the bridge and the target looks unreachable. Since v0.8.2 the Docker launcher refuses such a run and names the network. Remove the network if it is unused (`docker compose -p <project> down` or `docker network rm <name>`), and set `"default-address-pools"` in Docker's engine settings (Docker Desktop: Settings > Docker Engine) to a range your LAN does not use, such as `[{"base": "10.200.0.0/16", "size": 24}]`, so new networks do not take it again.
+</Note>
+
 ## Sandbox Configuration
 
 <ParamField path="STRIX_SANDBOX_EXECUTION_TIMEOUT" default="120" type="integer">
