@@ -484,6 +484,22 @@ class Board:
         assert row is not None
         return {**row, "duplicate": False}
 
+    def verify_finding(self, run_id: str, report_id: str, verdict: str) -> dict[str, Any] | None:
+        """A Verifier's verdict on a filed finding (by its engine report id)."""
+        report_id = report_id.strip()
+        for finding in self.findings(run_id):
+            refs = str(finding.get("report_ref") or "").split()
+            if not report_id or not any(r.rpartition(":")[2] == report_id for r in refs):
+                continue
+            if verdict in ("verified", "false_positive"):
+                self.db.execute(
+                    "UPDATE bb_findings SET status = ?, updated_at = ? WHERE id = ?",
+                    (verdict, now(), finding["id"]),
+                )
+                return {**finding, "status": verdict}
+            return finding
+        return None
+
     def findings(self, run_id: str) -> list[dict[str, Any]]:
         return self.db.all(
             "SELECT * FROM bb_findings WHERE run_id = ? ORDER BY created_at", (run_id,)

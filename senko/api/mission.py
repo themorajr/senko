@@ -606,19 +606,23 @@ class Missions:
             self._start_worker(run, task, max(turns, 5))
             slots -= 1
 
-    def _ingest_reports(self, run: dict[str, Any], task: dict[str, Any], run_dir: Path) -> None:
+    def _ingest_reports(
+        self, run: dict[str, Any], task: dict[str, Any], run_dir: Path
+    ) -> list[dict[str, Any]]:
         """Findings the worker filed with Strix's report tool -> the board (once each)."""
         known = {
             ref
             for f in self.board.findings(run["id"])
             for ref in str(f.get("report_ref") or "").split()
         }
+        new: list[dict[str, Any]] = []
         for vuln in read_vulnerabilities(run_dir):
             if not isinstance(vuln, dict) or vuln.get("id") is None:
                 continue
             ref = f"{task['id']}:{vuln['id']}"
             if ref in known:
                 continue
+            new.append(vuln)
             self.board.add_finding(
                 run["id"],
                 task["id"],
@@ -632,6 +636,7 @@ class Missions:
                 summary=_clip(vuln.get("description"), 2000),
                 report_ref=ref,
             )
+        return new
 
     # -- mission mode (one Strix session; STEP 7B-2) --------------------------------
 
@@ -677,16 +682,31 @@ class Missions:
     def session_task(self, run_id: str) -> dict[str, Any] | None:
         return next(iter(self.board.tasks(run_id)), None)
 
-    def sync_session(self, run: dict[str, Any], run_dir: Path | None, status: str | None) -> None:
-        """Filed reports -> the board; close the session task when the run ended."""
+    def sync_session(
+        self, run: dict[str, Any], run_dir: Path | None, status: str | None
+    ) -> list[dict[str, Any]]:
+        """Filed reports -> the board; close the session task when the run ended.
+
+        Returns the findings that were filed since the last sync (Main sends a Verifier).
+        """
         task = self.session_task(run["id"])
         if task is None:
-            return
+            return []
+        new: list[dict[str, Any]] = []
         if run_dir is not None:
-            self._ingest_reports(run, task, run_dir)
+            new = self._ingest_reports(run, task, run_dir)
         if status is not None and task["status"] == "in_progress":
             ended = "done" if status == "completed" else "blocked"
             self.board.update_task(task["id"], status=ended, ended_at=now(), token=None)
+        return new
+
+    def verification(self, run_id: str) -> dict[str, str]:
+        """Report id -> board status (reported / verified / false_positive) of a run."""
+        out: dict[str, str] = {}
+        for finding in self.board.findings(run_id):
+            for ref in str(finding.get("report_ref") or "").split():
+                out[ref.rpartition(":")[2]] = finding["status"]
+        return out
 
     def run_findings(self, run_id: str) -> list[dict[str, Any]]:
         """The run's findings cache: every worker's filed reports, one per dedup key."""
@@ -1723,6 +1743,19 @@ def apply_worker_write(
             source="worker",
         )
         return {"success": True, "handoff_id": handoff["id"], "status": handoff["status"]}
+    if kind == "verify":
+        verdict = str(payload.get("verdict") or "inconclusive")
+        found = board.verify_finding(run_id, str(payload.get("report_id") or ""), verdict)
+        if found is None:
+            return {"success": False, "error": "no filed finding has that report id"}
+        board.add_event(
+            run_id,
+            actor="verifier",
+            kind="verify",
+            summary=f"{found['title']}: {verdict.replace('_', ' ')}",
+            detail={"finding_id": found["id"], "evidence": _clip(payload.get("evidence"), 8000)},
+        )
+        return {"success": True, "finding_id": found["id"], "status": found["status"]}
     return {"success": False, "error": f"unknown write {kind}"}
 
 

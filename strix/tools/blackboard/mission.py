@@ -30,7 +30,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from agents import RunContextWrapper, function_tool
 
@@ -50,6 +50,8 @@ WORKERS_ENV = "SENKO_MISSION_WORKERS"
 CHARTER_ENV = "SENKO_MISSION_CHARTER_FILE"
 DEFAULT_WORKERS = 3
 PLANNER_NAME = "Planner"
+VERIFIER_NAME = "Verifier"
+MAX_VERIFIERS = 1  # running at once; they do not take worker slots
 STEER_DELAY_S = 2.0
 MEMO_FILE = "mission_memo.md"  # in the engine's working directory
 _TERMINAL = frozenset({"completed", "stopped", "crashed", "failed"})
@@ -83,7 +85,8 @@ MAIN_TOOLS = frozenset(
         "get_report",
     }
 )
-WORKER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner"})
+WORKER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner", "verify_finding"})
+VERIFIER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner"})
 
 MAIN_RULES = """\
 # Senko mission mode: you are MAIN
@@ -103,6 +106,12 @@ sandbox, browser or proxy tools. Your team is one Planner, which runs the worker
   Planner to stop its workers, or stop_agent).
 - If the Planner reports a HANDOVER (its context filled up), spawn a new Planner at
   once with the same goal; it receives the handover memo automatically.
+- Findings are only final once a Verifier confirmed them. When you are told a new
+  finding was filed, spawn a Verifier with create_agent: name it "Verifier ..." (one
+  at a time), give it the report id, title, endpoint and how the worker found it. It
+  reproduces the finding independently with a Safe PoC and records the verdict
+  (verified / false positive / inconclusive). Stop conditions such as "stop after one
+  finding" count verified findings.
 - Use wait_for_agents while the team works. When the Planner reports the mission done
   (or the budget runs out), write the final report with finish_scan: what was tested,
   every proved finding, what was not covered.
@@ -145,6 +154,22 @@ The Planner gave you one focused task. Do it hands-on with your tools.
 - Finish with agent_finish: what you did, what you found, what is left.
 """
 
+VERIFIER_RULES = """\
+# Senko mission mode: you are the VERIFIER
+
+Main asked you to check ONE filed finding. You did not find it; do not trust the
+report. Reproduce it yourself, independently, hands-on with your tools:
+- Use a Safe PoC only: the smallest harmless request that proves the issue (read a
+  version string, reflect a marker, compare two responses). No data changes, no
+  destructive payloads, no denial of service, no access to other users' real data.
+- Decide: verified (you reproduced it and saw the impact), false_positive (it does not
+  reproduce and you understand why the report was wrong) or inconclusive (blocked,
+  e.g. login needed, WAF, rate limit).
+- Call verify_finding exactly once with the report id, your verdict and the evidence
+  (requests and responses, trimmed). Then agent_finish with a one-line summary.
+- You cannot spawn agents. Stay on this one finding.
+"""
+
 HANDOVER_NUDGE = (
     "Your context window filled up and was just compacted. Hand over now: call "
     "handover_planner with a complete memo (strategy, done, what each running worker is "
@@ -179,7 +204,11 @@ def _charter() -> str:
 
 
 def role_for_name(name: str) -> str:
-    return "planner" if name.startswith(PLANNER_NAME) else "worker"
+    if name.startswith(PLANNER_NAME):
+        return "planner"
+    if name.startswith(VERIFIER_NAME):
+        return "verifier"
+    return "worker"
 
 
 class MissionPolicy:
@@ -205,7 +234,9 @@ class MissionPolicy:
             return [t for t, n in zip(tools, names, strict=True) if n in MAIN_TOOLS]
         if role == "worker":
             return [t for t, n in zip(tools, names, strict=True) if n not in WORKER_DROPPED]
-        return list(tools)
+        if role == "verifier":
+            return [t for t, n in zip(tools, names, strict=True) if n not in VERIFIER_DROPPED]
+        return [t for t, n in zip(tools, names, strict=True) if n != "verify_finding"]
 
     def wrap_factory(self, factory: Callable[..., Any]) -> Callable[..., Any]:
         """Build each child with its role set, so ``select_tools`` can see it."""
@@ -239,7 +270,7 @@ class MissionPolicy:
     def _orders(self) -> str:
         return f"## Mission charter and orders\n{self.charter}\n\n" if self.charter else ""
 
-    async def before_spawn(self, kwargs: dict[str, Any]) -> dict[str, Any] | None:
+    async def before_spawn(self, kwargs: dict[str, Any]) -> dict[str, Any] | None:  # noqa: PLR0911
         """Check and shape a ``create_agent`` call; returns an error result to refuse it."""
         parent_ctx = kwargs.get("parent_ctx") or {}
         coordinator = parent_ctx.get("coordinator")
@@ -250,7 +281,11 @@ class MissionPolicy:
             parent_role = self._role_of(coordinator, parent_id)
             planners = self._active(coordinator, "planner")
             workers = self._active(coordinator, "worker")
+            verifiers = self._active(coordinator, "verifier")
         task = str(kwargs.get("task") or "")
+        name = str(kwargs.get("name") or "")
+        if name.startswith(VERIFIER_NAME) or parent_role == "verifier":
+            return self._spawn_verifier(kwargs, parent_role, verifiers, task)
         if parent_role == "worker":
             return _refuse(
                 "Workers cannot spawn agents. Tell the Planner what needs doing with "
@@ -287,6 +322,22 @@ class MissionPolicy:
         if name.startswith(PLANNER_NAME):
             kwargs["name"] = f"Worker {name}"
         kwargs["task"] = f"{WORKER_RULES}\n{self._orders()}## Your task\n{task}"
+        return None
+
+    def _spawn_verifier(
+        self, kwargs: dict[str, Any], parent_role: str, verifiers: list[str], task: str
+    ) -> dict[str, Any] | None:
+        if parent_role != "main":
+            return _refuse(
+                "Only Main starts a Verifier. Report the finding (vulnerability report "
+                "tool); Senko tells Main, which sends a Verifier."
+            )
+        if len(verifiers) >= MAX_VERIFIERS:
+            return _refuse(
+                f"A Verifier is already running ({verifiers[0]}); one at a time. Use "
+                "wait_for_agents, then send the next finding to a new Verifier."
+            )
+        kwargs["task"] = f"{VERIFIER_RULES}\n{self._orders()}## The finding to verify\n{task}"
         return None
 
     # -- planner handover -----------------------------------------------------------
@@ -349,6 +400,30 @@ async def handover_planner(ctx: RunContextWrapper, memo: str) -> str:
     )
 
 
+@function_tool(timeout=60)
+async def verify_finding(
+    ctx: RunContextWrapper,
+    report_id: str,
+    verdict: Literal["verified", "false_positive", "inconclusive"],
+    evidence: str,
+) -> str:
+    """Verifier only: record your verdict on ONE filed finding.
+
+    Args:
+        report_id: The report id Main gave you (e.g. "vuln-0001").
+        verdict: verified (reproduced, impact seen), false_positive (does not
+            reproduce, the report was wrong) or inconclusive (could not test).
+        evidence: The Safe PoC requests and responses (trimmed) or why it failed.
+    """
+    del ctx
+    if not report_id.strip() or not evidence.strip():
+        return json.dumps({"success": False, "error": "give the report id and the evidence"})
+    if worker_env() is None:
+        return json.dumps({"success": False, "error": "no Blackboard in this run"})
+    payload = {"report_id": report_id.strip(), "verdict": verdict, "evidence": evidence[:8000]}
+    return json.dumps(await post("verify", payload))
+
+
 def mission_scan_kwargs() -> dict[str, Any] | None:
     """Extra ``run_strix_scan`` arguments for a mission run, or None."""
     global _POLICY  # noqa: PLW0603  # one policy per engine process
@@ -365,7 +440,7 @@ def mission_scan_kwargs() -> dict[str, Any] | None:
 
 
 def mission_tools() -> tuple[Tool, ...]:
-    return (handover_planner,)
+    return (handover_planner, verify_finding)
 
 
 __all__ = [
@@ -375,4 +450,5 @@ __all__ = [
     "mission_enabled",
     "mission_scan_kwargs",
     "mission_tools",
+    "verify_finding",
 ]

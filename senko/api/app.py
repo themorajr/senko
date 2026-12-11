@@ -324,6 +324,12 @@ class WorkerLeadIn(BaseModel):
     summary: str | None = Field(default=None, max_length=8000)
 
 
+class WorkerVerifyIn(BaseModel):
+    report_id: str = Field(max_length=100)
+    verdict: Literal["verified", "false_positive", "inconclusive"]
+    evidence: str = Field(max_length=8000)
+
+
 class WorkerHandoffIn(BaseModel):
     status: Literal["done", "partial", "blocked"]
     summary: str = Field(max_length=8000)
@@ -525,11 +531,40 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             if run["mode"] == "mission":
                 # Filed reports join the board (search, dedup); close the session task.
                 try:
-                    missions.sync_session(run, run_dir, status)
+                    filed = missions.sync_session(run, run_dir, status)
+                    if filed and code is None and run_dir is not None:
+                        _send_verifier(run_dir, filed)
+                    marks = missions.verification(run["id"])
+                    findings = [
+                        {**f, "verification": marks.get(str(f.get("id")), "reported")}
+                        for f in updates.get("findings", run["findings"])
+                    ]
+                    if findings != run["findings"]:
+                        updates["findings"] = findings
                 except Exception:
                     logger.exception("mission board sync failed for %s", run["id"])
             store.update_run(run["id"], **updates)
             notifier.run_changed(run, updates)
+
+    def _send_verifier(run_dir: Path, filed: list[dict[str, Any]]) -> None:
+        """Tell Main about newly filed findings so it sends a Verifier (STEP 7C-2)."""
+        lines = [
+            f"- report id {v.get('id')}: {v.get('title')} ({v.get('severity')}) at "
+            f"{v.get('endpoint') or v.get('target') or '?'}"
+            for v in filed[:10]
+        ]
+        note = (
+            "New finding(s) filed by the team. Send a Verifier (create_agent, name "
+            '"Verifier ...", one at a time) for each to reproduce it with a Safe PoC:\n'
+            + "\n".join(lines)
+        )
+        with contextlib.suppress(Exception):
+            queue_item(
+                run_dir,
+                {"kind": "steer", "agent_id": None, "message": note},
+                prefix="st",
+                wait_seconds=0,
+            )
 
     def _extend_turns(run: dict[str, Any]) -> int:
         return max(int(run["max_turns"] or 0) // 2, EXTEND_MIN_TURNS)
@@ -1789,6 +1824,15 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     ) -> dict[str, Any]:
         task = _worker_task(task_id, x_senko_worker_token)
         return apply_worker_write(board, task, "handoff", body.model_dump())
+
+    @app.post("/api/worker/{task_id}/verify")
+    def worker_verify(
+        task_id: str,
+        body: WorkerVerifyIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        task = _worker_task(task_id, x_senko_worker_token)
+        return apply_worker_write(board, task, "verify", body.model_dump())
 
     @app.get("/api/worker/{task_id}/search")
     def worker_search(
