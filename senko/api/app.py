@@ -58,6 +58,7 @@ from senko.api.auth import (
 from senko.api.board import ROLES, Board
 from senko.api.board_flow import build_board_flow, split_agent_id
 from senko.api.channel import pending_requests, queue_item, read_chat, read_requests
+from senko.api.coverage import compare_row, read_coverage
 from senko.api.database import database_url
 from senko.api.db import compact_findings, new_id, now, open_store
 from senko.api.flow import FlowCache, agent_events, read_steering, run_log
@@ -78,7 +79,8 @@ from senko.api.mission import (
     DECISION_SECONDS,
     EXTEND_OPTION,
     FINISH_OPTION,
-    MODES,
+    LEGACY_BLACKBOARD_ENV,
+    NEW_RUN_MODES,
     Missions,
     PlannedTask,
     apply_worker_write,
@@ -700,7 +702,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "providers": list(PROVIDERS),
             "otp_modes": list(OTP_MODES),
             "notify_min_severities": list(MIN_SEVERITIES),
-            "run_modes": list(MODES),
+            "run_modes": list(NEW_RUN_MODES),
             "board_roles": list(ROLES),
             "database": store.db.kind,
             "sources": {
@@ -1161,6 +1163,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             raise HTTPException(status_code=409, detail="this target already has a run in progress")
         whitebox_source(target)  # a broken whitebox folder fails here, before the run exists
         mode = body.mode if body else "strix"
+        if mode == "blackboard" and os.environ.get(LEGACY_BLACKBOARD_ENV, "").strip() != "1":
+            raise HTTPException(
+                status_code=409,
+                detail="Blackboard mode is retired for new runs; use Mission (team) instead",
+            )
         run = store.create_run(
             target_id,
             max_turns=max_turns_for(target["run_level"]),
@@ -1384,6 +1391,24 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/runs/{run_id}/flow")
     def run_flow(run_id: str) -> dict[str, Any]:
         return _flow_payload(_run_or_404(run_id))
+
+    @app.get("/api/runs/{run_id}/coverage")
+    def run_coverage(run_id: str) -> dict[str, Any]:
+        """What the team reviewed and how each surface closed (STEP 7D)."""
+        run = _run_or_404(run_id)
+        payload = read_coverage(_run_dir_of(run_id))
+        return {"run_id": run_id, "run_status": run["status"], **masked(run_id, payload)}
+
+    @app.get("/api/targets/{target_id}/compare")
+    def compare_runs(target_id: str) -> dict[str, Any]:
+        """Finished runs side by side: the Mission vs Classic benchmark (STEP 7D)."""
+        _target_or_404(target_id)
+        rows = [
+            compare_row(r, read_coverage(_run_dir_of(r["id"])))
+            for r in store.list_runs(target_id=target_id)
+            if r["status"] not in _ACTIVE
+        ]
+        return {"target_id": target_id, "runs": rows}
 
     @app.get("/api/targets/{target_id}/assets")
     def target_assets(target_id: str) -> dict[str, Any]:

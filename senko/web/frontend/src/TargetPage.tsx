@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Bug, ClipboardList, Clock, History, KeyRound, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
+import { Activity, ArrowLeft, Bug, ClipboardList, Clock, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
@@ -8,6 +8,7 @@ import AgentFlow, { FlowLegend } from "./AgentFlow";
 import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
+import CoveragePanel, { ComparePanel } from "./CoveragePanel";
 import { SeverityBadge, SeverityChips } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
@@ -18,16 +19,17 @@ const PAUSE_REASONS: Record<string, string> = {
   extend: "waiting for your answer: extend or finish",
 };
 
-export type Tab = "findings" | "assets" | "board" | "flow" | "live" | "thunderline" | "runs";
+export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "runs";
 
 const MODE_LABELS: Record<RunMode, string> = {
   mission: "Mission (team)",
   strix: "Classic (Strix)",
-  blackboard: "Blackboard (beta)",
+  blackboard: "Blackboard (retired)",
 };
 
+// STEP 7D: Blackboard mode is retired for new runs; old blackboard runs stay viewable.
 function storedMode(value: string | null): RunMode {
-  return value === "strix" || value === "blackboard" || value === "mission" ? value : "mission";
+  return value === "strix" || value === "mission" ? value : "mission";
 }
 
 export default function TargetPage({
@@ -61,6 +63,7 @@ export default function TargetPage({
   const modeKey = `senko.runMode.${targetId}`;
   const [runMode, setRunMode] = useState<RunMode>(() => storedMode(localStorage.getItem(modeKey)));
   const [boardRunId, setBoardRunId] = useState<string | undefined>(undefined);
+  const [coverageRunId, setCoverageRunId] = useState<string | undefined>(undefined);
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -90,7 +93,8 @@ export default function TargetPage({
       setRunId(undefined);
       setFlowRunId(undefined);
       setBoardRunId(undefined);
-      setTab(runMode === "blackboard" ? "board" : "flow");
+      setCoverageRunId(undefined);
+      setTab("flow");
       load();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
@@ -185,9 +189,9 @@ export default function TargetPage({
             }}
             disabled={busy || running}
             aria-label="Run mode"
-            title="Mission: one Strix session where Main leads, one Planner plans and runs up to the target's worker limit (default 3). Classic: one Strix root agent that spawns sub-agents. Blackboard: a board of tasks, one Strix worker per task, each ending with a handoff."
+            title="Mission: one Strix session where Main leads, one Planner plans and runs up to the target's worker limit (default 3). Classic: one Strix root agent that spawns sub-agents."
           >
-            {(meta?.run_modes ?? ["mission", "strix", "blackboard"]).map((m) => (
+            {(meta?.run_modes ?? ["mission", "strix"]).map((m) => (
               <option key={m} value={m}>
                 {MODE_LABELS[m] ?? m}
               </option>
@@ -205,6 +209,7 @@ export default function TargetPage({
           [
             ["findings", "Findings", Bug],
             ["assets", "Assets", Network],
+            ["coverage", "Coverage", ListChecks],
             ["board", "Board", ClipboardList],
             ["flow", "Agent flow", Workflow],
             ["live", "Live agents", Activity],
@@ -221,7 +226,7 @@ export default function TargetPage({
             )}
           >
             <Icon className="h-4 w-4" /> {label}
-            {(id === "flow" || id === "live" || id === "thunderline" || id === "board") && running && (
+            {(id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage") && running && (
               <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
               </span>
@@ -313,7 +318,7 @@ export default function TargetPage({
 
       {tab === "flow" && flow?.ready && (
         <div className="space-y-3">
-          <FlowLegend />
+          <FlowLegend mission={flow.mode === "mission"} />
           <AgentFlow
             flow={flow}
             onOpenAgent={(id) => {
@@ -351,21 +356,24 @@ export default function TargetPage({
 
       {tab === "assets" && <AssetsPanel targetId={targetId} live={!!running} />}
 
+      {tab === "coverage" && <CoveragePanel runs={target.runs ?? []} runId={coverageRunId} onPickRun={setCoverageRunId} />}
+
       {tab === "board" &&
         (() => {
           const shown = boardRunId ?? target.runs?.find((r) => r.mode === "blackboard" || r.mode === "mission")?.id;
           if (!shown)
             return (
               <Card className="text-sm text-slate-500">
-                No blackboard run yet. Pick <b className="text-slate-300">Blackboard (beta)</b> next to Start run: the run becomes a board of
-                tasks, one Strix worker per task, and each worker hands its results back on the board.
+                No Mission run yet. Pick <b className="text-slate-300">Mission (team)</b> next to Start run: Main, the Planner and the
+                workers share their facts, leads and findings on this board.
               </Card>
             );
           return <BoardPanel key={shown} runId={shown} roles={meta?.board_roles} />;
         })()}
 
       {tab === "runs" && (
-        <div className="space-y-2">
+        <div className="space-y-4">
+          <ComparePanel targetId={targetId} refreshKey={target.runs?.filter((r) => !ACTIVE.has(r.status)).length ?? 0} />
           <section className="space-y-2">
                     {!target.runs?.length && <p className="text-sm text-slate-500">No runs yet.</p>}
             {target.runs?.map((r) => (
@@ -430,6 +438,17 @@ export default function TargetPage({
                   >
                     <Workflow className="h-3.5 w-3.5" /> Agent flow
                   </Button>
+                  {r.started_at && (
+                    <Button
+                      kind="ghost"
+                      onClick={() => {
+                        setCoverageRunId(r.id);
+                        setTab("coverage");
+                      }}
+                    >
+                      <ListChecks className="h-3.5 w-3.5" /> Coverage
+                    </Button>
+                  )}
                   {r.status === "running" && r.mode !== "blackboard" && (
                     <Button
                       kind="ghost"

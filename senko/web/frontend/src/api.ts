@@ -206,6 +206,57 @@ export interface AssetMap {
   runs: number;
 }
 
+// -- Coverage + run comparison (STEP 7D) -------------------------------------
+
+export type CoverageOutcome = "reported" | "no_issue_found" | "ruled_out" | "not_applicable" | "needs_follow_up";
+
+export interface CoverageEntry {
+  surface: string;
+  risk_area: string;
+  outcome: CoverageOutcome | string;
+  open: boolean;
+  evidence: string;
+  by: string;
+  at: string;
+}
+
+export interface Coverage {
+  run_id: string;
+  run_status: string;
+  ready: boolean;
+  /** true once the run ended and Strix wrote its final coverage record. */
+  final: boolean;
+  entries: CoverageEntry[];
+  gaps: { kind: string; surface: string; risk_area: string; detail: string }[];
+  complete?: boolean;
+  caveats?: string[];
+  outcomes: Record<CoverageOutcome, number>;
+  total: number;
+  closed: number;
+  open: number;
+  risk_areas: number;
+}
+
+export interface CompareRow {
+  id: string;
+  mode: RunMode;
+  status: string;
+  model: string;
+  started_at: string | null;
+  ended_at: string | null;
+  duration_s: number | null;
+  max_turns: number;
+  cost_usd: number | null;
+  findings: number;
+  severity: Record<Severity, number>;
+  verified: number;
+  false_positives: number;
+  surfaces: number;
+  still_open: number;
+  risk_areas: number;
+  endpoints: number;
+}
+
 export interface Run {
   id: string;
   target_id: string;
@@ -299,6 +350,8 @@ export interface FlowNode {
   error?: string | null;
   success?: boolean;
   at?: string | null;
+  /** Mission runs: the agent's role (main, planner, worker, verifier). */
+  role?: string;
 }
 
 export interface FlowEdge {
@@ -493,6 +546,8 @@ export const api = {
   target: (id: string) => call<Target>("GET", `/api/targets/${id}`),
   deleteTarget: (id: string) => call<void>("DELETE", `/api/targets/${id}`),
   targetAssets: (id: string) => call<AssetMap>("GET", `/api/targets/${id}/assets`),
+  runCoverage: (runId: string) => call<Coverage>("GET", `/api/runs/${runId}/coverage`),
+  compareRuns: (id: string) => call<{ target_id: string; runs: CompareRow[] }>("GET", `/api/targets/${id}/compare`),
   targetFindings: (id: string, runId?: string) =>
     call<{ run_id: string | null; run_status?: string; findings: Finding[] }>(
       "GET",
