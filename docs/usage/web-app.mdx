@@ -14,6 +14,33 @@ docker compose up -d                   # http://localhost:8080
 
 After `git pull`, run the same two commands again.
 
+## Docker settings
+
+Compose starts two containers: `db` (PostgreSQL, volume `senko-pg`, not published on the host) and
+`api` (API + web UI). For each run the API starts a `senko-worker` container, which starts its own
+`senko-sandbox` with the tools (nmap, httpx, browser, proxy, ...). Workers and sandboxes are removed
+when the run ends; runs keep going if the API restarts.
+
+Put any of these in a `.env` file next to `docker-compose.yml`, then run `docker compose up -d`:
+
+| Variable | What it does |
+|---|---|
+| `SENKO_DB_PASSWORD` | Database password. Set it before the first start. |
+| `SENKO_ADMIN_PASSWORD` | Web UI password (instead of the setup token). |
+| `SENKO_BIND` / `SENKO_PORT` | Where the UI listens (default `127.0.0.1:8080`). `0.0.0.0` opens it to your network. |
+| `SENKO_SOURCES` | Host folder with source code for Whitebox targets (default `./sources`). |
+| `SENKO_PUBLIC_URL` | Address of the UI, used in Discord alert links. |
+| `SENKO_WORKER_MEM_LIMIT`, `SENKO_WORKER_CPUS`, `STRIX_SANDBOX_MEM_LIMIT`, `STRIX_SANDBOX_CPUS` | Optional limits per run. |
+
+- **LLM gateway on the same machine:** inside a container `localhost` is the container itself, so
+  enter `http://host.docker.internal:<port>` as the gateway URL.
+- **Whitebox [Source-Code Scanning]:** tick it on a target and pick the folder with **Browse**, or
+  upload a ZIP or folder (stored as `sources/<client>/<name>`). Leave **Target** empty for a code-only
+  scan. Each run mounts only that folder, read-only unless you untick **Read-only**.
+- **Without Docker:** `uv sync && uv run senko serve` runs the UI on `127.0.0.1:8080` with a SQLite
+  database in `./senko-data`, and starts runs as local processes (`SENKO_LAUNCHER=docker` uses
+  containers instead).
+
 ## First steps
 
 1. **Admin password**: the UI is locked until it has one. Open it, enter the setup token from
