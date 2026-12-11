@@ -122,7 +122,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
                         <div className="mb-2 flex items-center gap-2">
                           <span className="text-xs font-semibold uppercase tracking-wide text-bolt">{TERMS.relay}</span>
                           <StatusPill status={h.status} />
-                          {h.source === "auto" && <span className="text-xs text-amber-300">written by Senko (the {roleStyle("worker").label} left none)</span>}
+                          {h.source === "auto" && <span className="text-xs text-amber-300">written by Senko (the {roleStyle(t.role === "verify" ? "verifier" : "worker").label} left none)</span>}
                         </div>
                         <p className="whitespace-pre-wrap text-slate-200">{h.summary}</p>
                         {h.blocker && <Detail label="Blocker"><span className="text-red-300">{h.blocker}</span></Detail>}

@@ -674,6 +674,14 @@ class Store:
 
     # -- runs -----------------------------------------------------------------
 
+    def delete_run(self, run_id: str) -> bool:
+        """Delete a run and its Grid (tasks, Relays, facts, findings, logs, events)."""
+        with self.db.transaction():
+            if "bb_artifacts_fts" in self.db.tables():
+                self.db.execute("DELETE FROM bb_artifacts_fts WHERE run_id = ?", (run_id,))
+            rowcount = self.db.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+        return rowcount > 0
+
     @staticmethod
     def _run(row: dict[str, Any]) -> dict[str, Any]:
         data = dict(row)
