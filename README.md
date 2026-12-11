@@ -144,23 +144,18 @@ Pick the mode next to **Start run**:
   technologies, findings per endpoint), limited to the target's Scope: other hosts,
   subdomains and Excluded paths are left out and only counted.
 - **Classic (Strix)**: one Strix root agent plans the test and spawns sub-agents itself.
-- **Blackboard (beta)**: the run is a board of tasks. Each task runs as its own Strix *worker*
-  (one task, fresh context, no sub-agents), which records facts (endpoints, tech, accounts) and
-  findings on the shared board as it goes and always ends with a **handoff**: done, partial or
-  blocked, what it tried, and the next steps it suggests. The **Planner** (an LLM on the target's
-  profile and model, a fresh session on every wake) reads the board and handoffs and adds the next
-  tasks with prerequisites, skipping duplicates. **Main** speaks only at checkpoints: forks the
-  Planner escalates, Critical findings, every 25% of the turn budget, and when the turn budget runs
-  out with work left it asks you in the popup whether to extend (no answer in 10 minutes = finish).
-  At the end Main writes the mission report (Board tab, **Final report**). You can add or cancel
-  tasks on the **Board** tab and search every worker's raw log there. Findings are merged by
-  endpoint + parameter + vulnerability class. Workers at once: `SENKO_MAX_WORKERS` (default 1).
-  `SENKO_PLANNER=rules` plans with fixed rules instead of the LLM.
-  The target's **Notes** are orders for the whole mission (stop conditions such as "stop after
-  one finding", exclusions such as "no XSS"). Main reviews every plan and can cancel tasks, stop
-  workers, give orders or end the mission. In a blackboard run, **Thunderline** talks to Main:
-  your message becomes a standing order for the Planner and every worker. The Planner keeps a
-  memo across wakes, so each fresh session continues its own plan.
+- **Blackboard (retired)**: the STEP 7A/7B board of tasks (one Strix worker process per task,
+  an external LLM Planner). New runs can no longer use it (`SENKO_LEGACY_BLACKBOARD=1` re-enables
+  it for tests); existing blackboard runs, their Board and their final report stay viewable.
+
+The **Coverage** tab shows what the team tested and what is still open, from Strix's coverage
+ledger: each agent records a surface (endpoint, form, cookie), the risk it tested and how it
+closed (finding reported, no issue found, ruled out, not applicable, or still open with the
+reason). It updates live during a run and shows the final record with any gaps afterwards.
+The **Runs** tab starts with **Compare runs**: finished runs of the target side by side
+(duration, cost, findings, verified findings, surfaces reviewed, endpoints, items still open, and
+an average per mode), for benchmarks such as a Mission run against a Classic run on testfire.
+In a mission run, Agent flow colours each agent by role (Main, Planner, Worker, Verifier).
 
 Data: with Docker Compose, a PostgreSQL database (service `db`, volume `senko-pg`); on the first
 start an existing SQLite `senko.db` is copied in once and kept as `senko.db.migrated`. Without
