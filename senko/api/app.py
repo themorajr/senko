@@ -1542,11 +1542,63 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         _target_or_404(target_id)
         runs = runs_of(target_id=target_id)
         if view == "all":
-            return {"run_id": None, "view": "all", "findings": register(runs, _ACTIVE)}
+            rows = register(runs, _ACTIVE)
+            _sentinel_links(rows, runs)
+            return {"run_id": None, "view": "all", "findings": rows}
         run = next((r for r in runs if r["id"] == run_id), None) if run_id else current_run(runs)
         if run is None:
             return {"run_id": None, "findings": []}
-        return {"run_id": run["id"], "run_status": run["status"], "findings": run["findings"]}
+        rows = [{**f, "run_id": run["id"]} for f in run["findings"]]
+        _sentinel_links(rows, runs)
+        return {"run_id": run["id"], "run_status": run["status"], "findings": rows}
+
+    def _sentinel_links(rows: list[dict[str, Any]], runs: list[dict[str, Any]]) -> None:
+        """Findings tab: link each filed finding to its Grid finding (Verify button).
+
+        Only Mission and Blackboard runs have a Grid. Reports a Sentinel filed itself
+        (``<verify run>:<report>``) are already verified and get no link.
+        """
+        by_id = {r["id"]: r for r in runs}
+        grids: dict[str, dict[str, dict[str, Any]]] = {}
+        for row in rows:
+            run = by_id.get(str(row.get("run_id") or ""))
+            fid = str(row.get("id") or "")
+            if (
+                run is None
+                or run["mode"] not in ("mission", "blackboard")
+                or fid.startswith("run_")
+            ):
+                continue
+            if run["id"] not in grids:
+                refs: dict[str, dict[str, Any]] = {}
+                for finding in board.findings(run["id"]):
+                    for ref in str(finding.get("report_ref") or "").split():
+                        refs[ref] = finding
+                        if run["mode"] == "mission":
+                            refs.setdefault(ref.rpartition(":")[2], finding)
+                grids[run["id"]] = refs
+            grid = grids[run["id"]].get(fid)
+            if grid is None:
+                continue
+            child = by_id.get(str(grid.get("verify_run_id") or ""))
+            busy = child is not None and child["status"] in _ACTIVE
+            row["sentinel"] = {
+                "run_id": run["id"],
+                "finding_id": grid["id"],
+                "verdict": grid.get("verdict") or "",
+                "verifiable": grid["status"] in VERIFIABLE and not busy,
+                "verify_run": (
+                    {
+                        "id": child["id"],
+                        "status": child["status"],
+                        "pause_reason": child.get("pause_reason") or "",
+                        "cost_usd": child.get("cost_usd"),
+                        "budget_usd": child.get("budget_usd"),
+                    }
+                    if child
+                    else None
+                ),
+            }
 
     @app.put("/api/targets/{target_id}/findings/{fkey}/status")
     def set_finding_status(target_id: str, fkey: str, body: FindingStatusIn) -> dict[str, Any]:

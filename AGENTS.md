@@ -29,7 +29,8 @@ contribute to this repository.
   (`strix/tools/blackboard/sentinel.py`, `SENKO_VERIFY=1`) runs one Sentinel that ends with
   `sentinel_verdict`. The verdict lands on the finding (`bb_findings.verdict`: verified / unverified /
   false_positive) through a `verify` task on the parent run's Grid; reports it files join the parent run's
-  findings as `<verify run id>:<report id>`.
+  findings as `<verify run id>:<report id>`. The Findings tab gets the same Verify button (`finding.sentinel`
+  link from `GET /api/targets/{id}/findings`, v0.9.0b).
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

@@ -8,6 +8,7 @@ import AgentFlow, { FlowLegend } from "./AgentFlow";
 import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
+import { SentinelState } from "./GridFindings";
 import CoveragePanel, { ComparePanel } from "./CoveragePanel";
 import TrafficPanel from "./TrafficPanel";
 import ToolsPanel from "./ToolsPanel";
@@ -71,6 +72,7 @@ export default function TargetPage({
   const [trafficRunId, setTrafficRunId] = useState<string | undefined>(undefined);
   const [view, setView] = useState<"run" | "all">("run");
   const [registerRows, setRegisterRows] = useState<Finding[] | null>(null);
+  const [verifying, setVerifying] = useState(false);
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -339,11 +341,14 @@ export default function TargetPage({
             {sorted.length > 0 && (
               <div className="overflow-hidden rounded-xl border border-line">
                 {sorted.map((f) => (
-                  <button
+                  <div
                     key={(f.fkey ?? "") + f.id + (f.run_id ?? "")}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setOpen(f)}
+                    onKeyDown={(e) => e.key === "Enter" && setOpen(f)}
                     className={cx(
-                      "flex w-full items-center gap-3 border-b border-line bg-panel px-4 py-3 text-left last:border-b-0 hover:bg-white/[0.03]",
+                      "flex w-full cursor-pointer items-center gap-3 border-b border-line bg-panel px-4 py-3 text-left last:border-b-0 hover:bg-white/[0.03]",
                       closed(f) && "opacity-55"
                     )}
                   >
@@ -354,7 +359,24 @@ export default function TargetPage({
                     <VerifyBadge status={f.verification} />
                     {f.endpoint && <span className="hidden max-w-[30%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
                     {f.cvss != null && <span className="font-mono text-xs text-slate-400">CVSS {f.cvss}</span>}
-                  </button>
+                    {f.sentinel && (
+                      <SentinelState
+                        finding={f.sentinel}
+                        showVerdict={false}
+                        busy={verifying}
+                        onVerify={() => {
+                          const link = f.sentinel!;
+                          setVerifying(true);
+                          setError(null);
+                          api
+                            .verifyFinding(link.run_id, link.finding_id)
+                            .then(load)
+                            .catch((e) => setError(e instanceof ApiError ? e.message : String(e)))
+                            .finally(() => setVerifying(false));
+                        }}
+                      />
+                    )}
+                  </div>
                 ))}
               </div>
             )}

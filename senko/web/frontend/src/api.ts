@@ -254,6 +254,16 @@ export interface Finding {
   last_seen?: string | null;
   seen_in?: number;
   retest_result?: "reproduced" | "not_reproduced";
+  /** Mission/Blackboard runs: the Grid finding behind it, for the Sentinel Verify button. */
+  sentinel?: SentinelLink;
+}
+
+export interface SentinelLink {
+  run_id: string;
+  finding_id: string;
+  verdict: "" | "verified" | "unverified" | "false_positive";
+  verifiable: boolean;
+  verify_run: BoardFinding["verify_run"];
 }
 
 export interface AssetEndpoint {

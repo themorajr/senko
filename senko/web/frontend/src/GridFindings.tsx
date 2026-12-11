@@ -19,11 +19,24 @@ const VERDICT: Record<string, { label: string; cls: string }> = {
   false_positive: { label: "False positive", cls: "border-slate-500/50 bg-slate-500/10 text-slate-400 line-through" },
 };
 
-export function sentinelBusy(f: BoardFinding): boolean {
+type SentinelInfo = Pick<BoardFinding, "verify_run" | "verdict" | "verifiable">;
+
+export function sentinelBusy(f: SentinelInfo): boolean {
   return !!f.verify_run && SENTINEL_ACTIVE.has(f.verify_run.status);
 }
 
-function SentinelState({ finding, onVerify, busy }: { finding: BoardFinding; onVerify: () => void; busy: boolean }) {
+export function SentinelState({
+  finding,
+  onVerify,
+  busy,
+  showVerdict = true,
+}: {
+  finding: SentinelInfo;
+  onVerify: () => void;
+  busy: boolean;
+  /** The Findings tab shows the verdict with its own badge. */
+  showVerdict?: boolean;
+}) {
   const sentinel = roleStyle("verifier");
   const run = finding.verify_run;
   if (run && SENTINEL_ACTIVE.has(run.status)) {
@@ -46,9 +59,10 @@ function SentinelState({ finding, onVerify, busy }: { finding: BoardFinding; onV
     );
   }
   const verdict = finding.verdict ? VERDICT[finding.verdict] : null;
+  if (!showVerdict && !finding.verifiable) return null;
   return (
     <span className="flex shrink-0 items-center gap-2">
-      {verdict && <span className={cx("rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase", verdict.cls)}>{verdict.label}</span>}
+      {verdict && showVerdict && <span className={cx("rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase", verdict.cls)}>{verdict.label}</span>}
       {finding.verifiable && (
         <button
           type="button"
