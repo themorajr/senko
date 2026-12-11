@@ -382,7 +382,7 @@ func TestSetupStartScreenFitsNarrowTerminal(t *testing.T) {
 	// A narrow terminal falls back to the plain wordmark, but the launch screen
 	// never gives up its identity entirely.
 	topRow := ansi.Strip(strings.SplitN(wordmark(), "\n", 2)[0])
-	if !strings.Contains(view, topRow) && !strings.Contains(view, "STRIX") {
+	if !strings.Contains(view, topRow) && !strings.Contains(view, "SENKO") {
 		t.Fatalf("narrow start screen logo is missing: %s", view)
 	}
 	lines := strings.Split(view, "\n")

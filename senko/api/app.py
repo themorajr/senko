@@ -22,6 +22,12 @@ Endpoints (all JSON, under ``/api``):
   engine skills (global: custom and switched-off skills apply to every run)
 - ``GET/PUT  /notifications``, ``POST /notifications/test``  Discord webhook alerts
   (the webhook URL is write-only)
+- ``GET /auth/status``, ``POST /auth/login|logout``, ``PUT/DELETE /auth/password``  admin
+  password (STEP 8); every other route except ``/health`` and ``/worker/*`` needs it once set
+- ``PUT /targets/{id}/findings/{key}/status``, ``GET /targets/{id}/findings.csv``,
+  ``GET /tenants/{id}/findings.csv``  finding status and CSV export (STEP 8)
+- ``GET /runs/{id}/traffic``, ``GET /runs/{id}/traffic/{rid}``  the HTTP requests of a run
+- ``GET /targets/{id}/report.{md|html}``, ``GET /tenants/{id}/report.{md|html}``  reports (STEP 9)
 
 The browser app (SPA) is served from ``/`` when a built bundle is present.
 """
@@ -39,12 +45,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from senko.api.admin import COOKIE as SESSION_COOKIE
+from senko.api.admin import AdminAuth, AdminError, needs_login
 from senko.api.assets import build_assets
 from senko.api.auth import (
     OTP_MODES,
@@ -61,6 +69,7 @@ from senko.api.channel import pending_requests, queue_item, read_chat, read_requ
 from senko.api.coverage import compare_row, read_coverage
 from senko.api.database import database_url
 from senko.api.db import compact_findings, new_id, now, open_store
+from senko.api.findings import STATUS_LABELS, STATUSES, annotate_runs, register, to_csv
 from senko.api.flow import FlowCache, agent_events, read_steering, run_log
 from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
 from senko.api.instruction import parse_instruction, validate_target
@@ -94,6 +103,7 @@ from senko.api.notify import (
     clean_mention,
     clean_public_url,
 )
+from senko.api.report import TargetReport, file_name, target_markdown, tenant_markdown, to_html
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
 from senko.api.skills import (
     NAME_PATTERN as SKILL_NAME_PATTERN,
@@ -123,6 +133,8 @@ from senko.api.sources import (
     upload_limits,
     zip_folder,
 )
+from senko.api.traffic import get_request as traffic_request
+from senko.api.traffic import list_traffic
 from senko.api.window import describe as describe_window
 from senko.api.window import in_window, normalize_window
 from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
@@ -311,6 +323,20 @@ class RunStartIn(BaseModel):
     # "blackboard": tasks on a shared board, one Strix worker per task (STEP 7A);
     # "mission": one Strix session, Main -> one Planner -> a few workers (STEP 7B-2).
     mode: Literal["mission", "strix", "blackboard"] = "strix"
+
+
+class LoginIn(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class PasswordIn(BaseModel):
+    current: str = Field(default="", max_length=200)
+    new: str = Field(default="", max_length=200)
+
+
+class FindingStatusIn(BaseModel):
+    status: Literal["open", "retest", "fixed", "accepted_risk", "false_positive"]
+    note: str = Field(default="", max_length=2000)
 
 
 class BoardTaskIn(BaseModel):
@@ -695,11 +721,109 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.7.8", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.8.0", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
     app.state.notifier = notifier
+    admin = AdminAuth(store)
+    app.state.admin = admin
+
+    @app.middleware("http")
+    async def require_admin(request: Request, call_next: Any) -> Any:
+        """Once an admin password is set, the API answers only signed-in browsers."""
+        if (
+            needs_login(request.url.path)
+            and admin.enabled()
+            and not admin.valid(request.cookies.get(SESSION_COOKIE))
+        ):
+            return JSONResponse({"detail": "login required"}, status_code=401)
+        return await call_next(request)
+
+    def runs_of(**where: str) -> list[dict[str, Any]]:
+        """Runs (newest first) whose cached findings carry the operator's status."""
+        runs = store.list_runs(**where)
+        states = store.finding_states(sorted({r["target_id"] for r in runs}))
+        return annotate_runs(runs, states)
+
+    # -- admin password (STEP 8) ----------------------------------------------
+
+    def _client(request: Request) -> str:
+        return request.client.host if request.client else "?"
+
+    def _set_cookie(request: Request, response: Response) -> None:
+        response.set_cookie(
+            SESSION_COOKIE,
+            admin.issue(),
+            max_age=int(admin.status(None)["session_hours"] * 3600),
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+            path="/",
+        )
+
+    @app.get("/api/auth/status")
+    def auth_status(request: Request) -> dict[str, Any]:
+        return admin.status(request.cookies.get(SESSION_COOKIE))
+
+    @app.post("/api/auth/login")
+    def login(body: LoginIn, request: Request, response: Response) -> dict[str, Any]:
+        client = _client(request)
+        wait = admin.wait_seconds(client)
+        if wait > 0:
+            raise HTTPException(
+                status_code=429, detail=f"Too many wrong passwords. Try again in {int(wait) + 1} s."
+            )
+        if not admin.enabled():
+            return admin.status(None)
+        if not admin.check(body.password):
+            admin.failed(client)
+            raise HTTPException(status_code=401, detail="Wrong password.")
+        admin.succeeded(client)
+        _set_cookie(request, response)
+        return {**admin.status(None), "authenticated": True}
+
+    @app.post("/api/auth/logout")
+    def logout(response: Response) -> dict[str, Any]:
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {**admin.status(None), "authenticated": not admin.enabled()}
+
+    def _require_current(request: Request, current: str) -> None:
+        if not admin.enabled():
+            return
+        if not admin.valid(request.cookies.get(SESSION_COOKIE)):
+            raise HTTPException(status_code=401, detail="login required")
+        client = _client(request)
+        if admin.wait_seconds(client) > 0 or not admin.check(current):
+            admin.failed(client)
+            raise HTTPException(
+                status_code=422,
+                detail=[{"field": "current", "message": "The current password is wrong."}],
+            )
+        admin.succeeded(client)
+
+    @app.put("/api/auth/password")
+    def set_password(body: PasswordIn, request: Request, response: Response) -> dict[str, Any]:
+        """Set the first password (no login yet) or change it (needs the current one)."""
+        _require_current(request, body.current)
+        try:
+            admin.set_password(body.new)
+        except AdminError as exc:
+            raise HTTPException(
+                status_code=422, detail=[{"field": "new", "message": str(exc)}]
+            ) from exc
+        _set_cookie(request, response)  # the new key signed everyone else out
+        return {**admin.status(None), "authenticated": True}
+
+    @app.delete("/api/auth/password")
+    def clear_password(body: PasswordIn, request: Request, response: Response) -> dict[str, Any]:
+        _require_current(request, body.current)
+        try:
+            admin.clear_password()
+        except AdminError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return admin.status(None)
 
     # -- meta / settings ---------------------------------------------------
 
@@ -713,6 +837,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "otp_modes": list(OTP_MODES),
             "notify_min_severities": list(MIN_SEVERITIES),
             "run_modes": list(NEW_RUN_MODES),
+            "finding_statuses": [{"id": k, "label": STATUS_LABELS[k]} for k in STATUSES],
             "board_roles": list(ROLES),
             "database": store.db.kind,
             "sources": {
@@ -988,7 +1113,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/tenants")
     def list_tenants() -> list[dict[str, Any]]:
         return [
-            tenant_summary(t, store.list_targets(t["id"]), store.list_runs(tenant_id=t["id"]))
+            tenant_summary(t, store.list_targets(t["id"]), runs_of(tenant_id=t["id"]))
             for t in store.list_tenants()
         ]
 
@@ -1005,9 +1130,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/tenants/{tenant_id}")
     def get_tenant(tenant_id: str) -> dict[str, Any]:
         tenant = _tenant_or_404(tenant_id)
-        return tenant_summary(
-            tenant, store.list_targets(tenant_id), store.list_runs(tenant_id=tenant_id)
-        )
+        return tenant_summary(tenant, store.list_targets(tenant_id), runs_of(tenant_id=tenant_id))
 
     @app.put("/api/tenants/{tenant_id}")
     def update_tenant(tenant_id: str, body: TenantIn) -> dict[str, Any]:
@@ -1027,7 +1150,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         return tenant_dashboard(
             tenant,
             store.list_targets(tenant_id),
-            store.list_runs(tenant_id=tenant_id),
+            runs_of(tenant_id=tenant_id),
             days=max(7, min(days, 365)),
         )
 
@@ -1042,7 +1165,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/tenants/{tenant_id}/targets")
     def list_targets(tenant_id: str) -> list[dict[str, Any]]:
         _tenant_or_404(tenant_id)
-        runs = store.list_runs(tenant_id=tenant_id)
+        runs = runs_of(tenant_id=tenant_id)
         return [
             target_summary(t, [r for r in runs if r["target_id"] == t["id"]])
             for t in store.list_targets(tenant_id)
@@ -1125,7 +1248,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/targets/{target_id}")
     def get_target(target_id: str) -> dict[str, Any]:
         target = _target_or_404(target_id)
-        runs = store.list_runs(target_id=target_id)
+        runs = runs_of(target_id=target_id)
         tenant = store.get_tenant(target["tenant_id"]) or {}
         return {
             **target_summary(target, runs),
@@ -1145,13 +1268,128 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         store.delete_target(target_id)
 
     @app.get("/api/targets/{target_id}/findings")
-    def target_findings(target_id: str, run_id: str | None = None) -> dict[str, Any]:
+    def target_findings(
+        target_id: str, run_id: str | None = None, view: str = "run"
+    ) -> dict[str, Any]:
+        """``view=run``: one run's findings (default: the current run).
+        ``view=all``: every distinct finding over all runs (the finding register)."""
         _target_or_404(target_id)
-        runs = store.list_runs(target_id=target_id)
+        runs = runs_of(target_id=target_id)
+        if view == "all":
+            return {"run_id": None, "view": "all", "findings": register(runs, _ACTIVE)}
         run = next((r for r in runs if r["id"] == run_id), None) if run_id else current_run(runs)
         if run is None:
             return {"run_id": None, "findings": []}
         return {"run_id": run["id"], "run_status": run["status"], "findings": run["findings"]}
+
+    @app.put("/api/targets/{target_id}/findings/{fkey}/status")
+    def set_finding_status(target_id: str, fkey: str, body: FindingStatusIn) -> dict[str, Any]:
+        """Track a finding across runs: open, retest, fixed, accepted risk, false positive."""
+        _target_or_404(target_id)
+        known = {f["fkey"] for r in runs_of(target_id=target_id) for f in r["findings"]}
+        if fkey not in known:
+            raise HTTPException(status_code=404, detail="finding not found")
+        return store.set_finding_state(target_id, fkey, body.status, body.note.strip())
+
+    def _named_register(target: dict[str, Any], tenant: dict[str, Any]) -> list[dict[str, Any]]:
+        rows = register(runs_of(target_id=target["id"]), _ACTIVE)
+        for row in rows:
+            row["tenant_name"] = tenant.get("name")
+            row["target_name"] = target.get("name")
+        return rows
+
+    def _csv(rows: list[dict[str, Any]], name: str) -> Response:
+        return Response(
+            content=to_csv(rows).encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{file_name(name, "csv")}"'},
+        )
+
+    @app.get("/api/targets/{target_id}/findings.csv")
+    def target_findings_csv(target_id: str) -> Response:
+        target = _target_or_404(target_id)
+        tenant = store.get_tenant(target["tenant_id"]) or {}
+        return _csv(_named_register(target, tenant), target["name"])
+
+    @app.get("/api/tenants/{tenant_id}/findings.csv")
+    def tenant_findings_csv(tenant_id: str) -> Response:
+        tenant = _tenant_or_404(tenant_id)
+        rows = [r for t in store.list_targets(tenant_id) for r in _named_register(t, tenant)]
+        return _csv(rows, tenant["name"])
+
+    # -- reports (STEP 9) ---------------------------------------------------------
+
+    def _full_finding(run: dict[str, Any], finding_id: str) -> dict[str, Any]:
+        """A finding's full write-up from its run dir, masked, or {}."""
+        run_dir = find_run_dir(data / "runs" / run["id"])
+        if run["mode"] == "blackboard":
+            task_id, _, finding_id = finding_id.partition(":")
+            run_dir = missions.worker_run_dir(run["id"], task_id)
+        for vuln in read_vulnerabilities(run_dir) if run_dir else []:
+            if isinstance(vuln, dict) and str(vuln.get("id")) == finding_id:
+                return dict(masked(run["id"], vuln))
+        return {}
+
+    def _target_report(target: dict[str, Any], tenant: dict[str, Any]) -> TargetReport:
+        runs = runs_of(target_id=target["id"])
+        rows = register(runs, _ACTIVE)
+        details: dict[str, dict[str, Any]] = {}
+        for run in runs:  # newest first: the newest write-up still on disk wins
+            for finding in run["findings"]:
+                key = str(finding["fkey"])
+                if not details.get(key):
+                    details[key] = _full_finding(run, str(finding.get("id")))
+        rows = [dict(masked(f["run_id"], f)) for f in rows]
+        summary, summary_run = "", None
+        for run in runs:
+            if run["status"] in _ACTIVE:
+                continue
+            if run["mode"] == "blackboard":
+                path = missions.report_path(run["id"])
+                text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            else:
+                run_dir = find_run_dir(data / "runs" / run["id"])
+                text = read_report_markdown(run_dir) if run_dir else ""
+            if text.strip():
+                summary, summary_run = str(masked(run["id"], text)), run["id"]
+                break
+        return TargetReport(
+            target=target,
+            tenant=tenant,
+            runs=runs,
+            register=rows,
+            details=details,
+            summary=summary,
+            summary_run=summary_run,
+        )
+
+    def _report(markdown: str, name: str, fmt: str, download: bool) -> Response:
+        if fmt not in ("md", "html"):
+            raise HTTPException(status_code=404, detail="use .md or .html")
+        disposition = "attachment" if download else "inline"
+        headers = {"Content-Disposition": f'{disposition}; filename="{file_name(name, fmt)}"'}
+        if fmt == "md":
+            return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
+        # No scripts in a report page, even if agent text tried to smuggle some in.
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"
+        return Response(
+            to_html(markdown, f"Senko report: {name}"),
+            media_type="text/html; charset=utf-8",
+            headers=headers,
+        )
+
+    @app.get("/api/targets/{target_id}/report.{fmt}")
+    def target_report(target_id: str, fmt: str, download: bool = True) -> Response:
+        target = _target_or_404(target_id)
+        tenant = store.get_tenant(target["tenant_id"]) or {}
+        markdown = target_markdown(_target_report(target, tenant))
+        return _report(markdown, target["name"], fmt, download)
+
+    @app.get("/api/tenants/{tenant_id}/report.{fmt}")
+    def tenant_report(tenant_id: str, fmt: str, download: bool = True) -> Response:
+        tenant = _tenant_or_404(tenant_id)
+        reps = [_target_report(t, tenant) for t in store.list_targets(tenant_id)]
+        return _report(tenant_markdown(tenant, reps), tenant["name"], fmt, download)
 
     # -- runs ---------------------------------------------------------------
 
@@ -1401,6 +1639,40 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/runs/{run_id}/flow")
     def run_flow(run_id: str) -> dict[str, Any]:
         return _flow_payload(_run_or_404(run_id))
+
+    @app.get("/api/runs/{run_id}/traffic")
+    def run_traffic(
+        run_id: str,
+        q: str = "",
+        method: str = "",
+        status: str = "",
+        scope: str = "",
+        offset: int = 0,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """HTTP requests the run's agents sent through the sandbox proxy (STEP 8)."""
+        run = _run_or_404(run_id)
+        target = _target_or_404(run["target_id"])
+        result = list_traffic(
+            _run_dir_of(run_id),
+            target,
+            q=q[:200],
+            method=method[:10],
+            status=status[:4],
+            scope=scope[:3],
+            offset=offset,
+            limit=limit,
+        )
+        return {"run_id": run_id, "run_status": run["status"], **masked(run_id, result)}
+
+    @app.get("/api/runs/{run_id}/traffic/{request_id}")
+    def run_traffic_request(run_id: str, request_id: str) -> dict[str, Any]:
+        run = _run_or_404(run_id)
+        target = _target_or_404(run["target_id"])
+        try:
+            return dict(masked(run_id, traffic_request(_run_dir_of(run_id), target, request_id)))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="request not found") from exc
 
     @app.get("/api/runs/{run_id}/coverage")
     def run_coverage(run_id: str) -> dict[str, Any]:

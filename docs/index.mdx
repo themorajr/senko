@@ -1,15 +1,18 @@
 ---
 title: "Introduction"
-description: "Open-source AI hackers to secure your apps"
+description: "Self-hosted AI pentest team with a web UI, based on Strix"
 ---
 
-Strix are autonomous AI agents that act like real hackers—they run your code dynamically, find vulnerabilities, and validate them with proof-of-concepts. Built for developers and security teams who need fast, accurate security testing without the overhead of manual pentesting or the false positives of static analysis tools.
+Senko is a self-hosted AI penetration testing platform. Teams of autonomous AI agents act like real hackers: they run your code dynamically, find vulnerabilities, and validate them with proof-of-concepts. Senko adds a web UI (tenants, targets, live agent flow, finding status, reports) on top of the [Strix](https://github.com/usestrix/strix) engine (Apache-2.0), modified by Kaolat.
 
 <Frame>
-  <img src="/images/screenshot.png" alt="Strix Demo" />
+  <img src="/images/screenshot.png" alt="Senko Demo" />
 </Frame>
 
 <CardGroup cols={2}>
+  <Card title="Web UI" icon="bolt" href="/usage/web-app">
+    Tenants, targets, Mission runs, Thunderline, findings and reports.
+  </Card>
   <Card title="Quick Start" icon="rocket" href="/quickstart">
     Install and run your first scan in minutes.
   </Card>
@@ -36,11 +39,12 @@ Strix are autonomous AI agents that act like real hackers—they run your code d
 - **Full hacker toolkit** — Browser automation, HTTP proxy, terminal, Python runtime
 - **Real validation** — PoCs, not false positives
 - **Multi-agent orchestration** — Specialized agents collaborate on complex targets
+- **Web UI** — Clients and targets, live agent flow, finding status, traffic log, HTML/Markdown reports
 - **Developer-first CLI** — Interactive TUI or headless mode for automation
 
 ## Security Tools
 
-Strix agents come equipped with a comprehensive toolkit:
+Senko agents come equipped with a comprehensive toolkit:
 
 | Tool | Purpose |
 |------|---------|
@@ -65,7 +69,7 @@ Strix agents come equipped with a comprehensive toolkit:
 
 ## Multi-Agent Architecture
 
-Strix uses a graph of specialized agents for comprehensive security testing:
+Senko uses a graph of specialized agents for comprehensive security testing:
 
 - **Distributed Workflows** — Specialized agents for different attacks and assets
 - **Scalable Testing** — Parallel execution for fast comprehensive coverage
@@ -76,37 +80,37 @@ Strix uses a graph of specialized agents for comprehensive security testing:
 <CodeGroup>
 ```bash Vercel AI Gateway
 # Install
-curl -sSL https://strix.ai/install | bash
+uv tool install git+https://github.com/themorajr/senko.git
 
 # Configure
 export STRIX_LLM="vercel_ai_gateway/zai/glm-5.3"
 export LLM_API_KEY="your-api-key"
 
 # Scan
-strix --target ./your-app
+senko --target ./your-app
 ```
 
 ```bash OpenRouter
 # Install
-curl -sSL https://strix.ai/install | bash
+uv tool install git+https://github.com/themorajr/senko.git
 
 # Configure
 export STRIX_LLM="openrouter/z-ai/glm-5.3"
 export LLM_API_KEY="your-api-key"
 
 # Scan
-strix --target ./your-app
+senko --target ./your-app
 ```
 </CodeGroup>
 
 ## Community
 
 <CardGroup cols={2}>
-  <Card title="Discord" icon="discord" href="https://discord.gg/strix-ai">
-    Join the community for help and discussion.
+  <Card title="Senko on GitHub" icon="github" href="https://github.com/themorajr/senko">
+    Source, issues and releases.
   </Card>
-  <Card title="GitHub" icon="github" href="https://github.com/usestrix/strix">
-    Star the repo and contribute.
+  <Card title="Strix (upstream)" icon="code-branch" href="https://github.com/usestrix/strix">
+    The engine Senko is built on (Apache-2.0).
   </Card>
 </CardGroup>
 

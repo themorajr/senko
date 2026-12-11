@@ -1,9 +1,9 @@
 ---
 title: "Configuration"
-description: "Environment variables for Strix"
+description: "Environment variables for Senko"
 ---
 
-Configure Strix using environment variables or a config file.
+Configure Senko using environment variables or a config file.
 
 ## LLM Configuration
 
@@ -90,10 +90,10 @@ Configure Strix using environment variables or a config file.
 <ParamField path="LLM_EXTRA_BODY" type="string">
   Extra fields merged into the JSON body of every request to the main model, as a JSON object
   (e.g. `{"service_tier":"flex","safety_identifier":"9f86d081..."}`). Use it
-  for provider parameters Strix doesn't expose, such as OpenAI's `service_tier`
+  for provider parameters Senko doesn't expose, such as OpenAI's `service_tier`
   or `safety_identifier`. Applies to both the LiteLLM and native OpenAI routing
   paths. Fields are not validated, so the provider or gateway must accept them;
-  unknown fields are usually rejected. Extra fields can override fields Strix
+  unknown fields are usually rejected. Extra fields can override fields Senko
   sends and break requests, so don't set request-shaping fields such as `model`, `messages`, `input`,
   `tools` or `stream`, and use `STRIX_REASONING_EFFORT` rather than
   `reasoning_effort`.
@@ -125,7 +125,7 @@ Configure Strix using environment variables or a config file.
 </ParamField>
 
 <ParamField path="STRIX_PAUSE_ON_PROVIDER_QUOTA" default="false" type="boolean">
-  Pause the scan when the LLM provider reports that the account has no quota or credits left, instead of letting the scan fail. All agents wait, and findings and agent progress are kept. After you restore the quota, send a message in the TUI to continue. For a headless run (`-n`), stop it and continue it with `strix -n --resume <run-name>`. A paused headless run waits until you stop it, so set a job timeout in CI. Rate limits are retried as usual, and an invalid API key still fails the scan.
+  Pause the scan when the LLM provider reports that the account has no quota or credits left, instead of letting the scan fail. All agents wait, and findings and agent progress are kept. After you restore the quota, send a message in the TUI to continue. For a headless run (`-n`), stop it and continue it with `senko -n --resume <run-name>`. A paused headless run waits until you stop it, so set a job timeout in CI. Rate limits are retried as usual, and an invalid API key still fails the scan.
 </ParamField>
 
 <ParamField path="STRIX_CACHE_BLOCK_TOKENS" default="128" type="integer">
@@ -180,7 +180,7 @@ affecting the agents that do the actual testing.
 </ParamField>
 
 <ParamField path="STRIX_WEB_SEARCH_PROVIDER" default="auto" type="string">
-  Web search provider: `auto`, `perplexity`, or `exa`. With `auto`, Strix uses Exa when `EXA_API_KEY` is set, and Perplexity otherwise. Set an explicit provider to pin one when you configure both keys.
+  Web search provider: `auto`, `perplexity`, or `exa`. With `auto`, Senko uses Exa when `EXA_API_KEY` is set, and Perplexity otherwise. Set an explicit provider to pin one when you configure both keys.
 </ParamField>
 
 <ParamField path="STRIX_EXA_SEARCH_TYPE" default="auto" type="string">
@@ -208,7 +208,7 @@ affecting the agents that do the actual testing.
 </ParamField>
 
 <ParamField path="TRACELOOP_BASE_URL" type="string">
-  OTLP/Traceloop base URL for remote OpenTelemetry export. If unset, Strix keeps traces local only.
+  OTLP/Traceloop base URL for remote OpenTelemetry export. If unset, Senko keeps traces local only.
 </ParamField>
 
 <ParamField path="TRACELOOP_API_KEY" type="string">
@@ -219,13 +219,13 @@ affecting the agents that do the actual testing.
   Optional custom OTEL headers (JSON object or `key=value,key2=value2`). Useful for Langfuse or custom/self-hosted OTLP gateways.
 </ParamField>
 
-When remote OTEL vars are not set, Strix still writes complete run telemetry locally to:
+When remote OTEL vars are not set, Senko still writes complete run telemetry locally to:
 
 ```bash
 strix_runs/<run_name>/events.jsonl
 ```
 
-When remote vars are set, Strix dual-writes telemetry to both local JSONL and the remote OTEL endpoint.
+When remote vars are set, Senko dual-writes telemetry to both local JSONL and the remote OTEL endpoint.
 
 ## Docker Configuration
 
@@ -234,7 +234,7 @@ When remote vars are set, Strix dual-writes telemetry to both local JSONL and th
 </ParamField>
 
 <ParamField path="DOCKER_HOST" type="string">
-  Docker daemon address, for example `unix:///var/run/docker.sock` or `tcp://10.0.0.5:2375`. When not set, Strix connects to the same daemon as the `docker` CLI: the current docker context (`docker context use`), then the default socket. Docker Desktop, OrbStack and Colima register their sockets as contexts, so no extra configuration is needed for them.
+  Docker daemon address, for example `unix:///var/run/docker.sock` or `tcp://10.0.0.5:2375`. When not set, Senko connects to the same daemon as the `docker` CLI: the current docker context (`docker context use`), then the default socket. Docker Desktop, OrbStack and Colima register their sockets as contexts, so no extra configuration is needed for them.
 </ParamField>
 
 <ParamField path="STRIX_RUNTIME_BACKEND" default="docker" type="string">
@@ -253,10 +253,10 @@ When remote vars are set, Strix dual-writes telemetry to both local JSONL and th
 
 ## Config File
 
-Strix stores configuration in `~/.strix/cli-config.json`. You can also specify a custom config file:
+Senko stores configuration in `~/.strix/cli-config.json`. You can also specify a custom config file:
 
 ```bash
-strix --target ./app --config /path/to/config.json
+senko --target ./app --config /path/to/config.json
 ```
 
 **Config file format:**

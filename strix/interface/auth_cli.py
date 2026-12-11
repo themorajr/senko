@@ -286,7 +286,7 @@ def _fail(console: Console, exc: codex.CodexAuthError) -> int:
 
 def _print_success(console: Console) -> None:
     text = Text()
-    text.append("Signed in with your ChatGPT subscription", style="bold #22c55e")
+    text.append("Signed in with your ChatGPT subscription", style="bold #1fb6ff")
     text.append("\n\n", style="white")
     text.append("Set ", style="white")
     text.append("STRIX_LLM", style="bold white")
@@ -304,7 +304,7 @@ def _print_success(console: Console) -> None:
             text,
             title="[bold white]SENKO",
             title_align="left",
-            border_style="#22c55e",
+            border_style="#1fb6ff",
             padding=(1, 2),
         )
     )

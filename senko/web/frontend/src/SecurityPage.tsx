@@ -1,0 +1,189 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { KeyRound, LogOut, Lock, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
+import { api, ApiError, type AuthStatus, type Problem } from "./api";
+import { Button, Card, ErrorBox, Field, inputClass } from "./ui";
+
+/** Full-screen sign-in shown when an admin password is set and this browser has no session. */
+export function LoginPage({ onDone }: { onDone: (s: AuthStatus) => void }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      onDone(await api.login(password));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : String(err));
+      setPassword("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="senko-backdrop flex min-h-full items-center justify-center p-6">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-5 rounded-2xl border border-line bg-panel/90 p-8 shadow-[0_0_60px_rgba(31,182,255,0.12)]">
+        <div className="flex items-center gap-2">
+          <Zap className="bolt-glow h-6 w-6 text-bolt" />
+          <span className="text-xl font-semibold tracking-tight text-white">Senko</span>
+        </div>
+        <div>
+          <h1 className="text-lg font-semibold text-white">Sign in</h1>
+          <p className="mt-1 text-sm text-slate-400">Enter the admin password to open Senko.</p>
+        </div>
+        <Field label="Admin password">
+          <input
+            type="password"
+            autoFocus
+            autoComplete="current-password"
+            className={inputClass}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </Field>
+        <ErrorBox message={error} />
+        <Button type="submit" disabled={busy || !password}>
+          <Lock className="h-4 w-4" /> {busy ? "Checking…" : "Sign in"}
+        </Button>
+      </form>
+    </div>
+  );
+}
+
+/** Security page: set, change or remove the admin password, sign out. */
+export default function SecurityPage({ status, onChange }: { status: AuthStatus | null; onChange: (s: AuthStatus) => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setCurrent("");
+    setNext("");
+    setAgain("");
+  }, [status?.enabled]);
+
+  if (!status) return <Card className="text-sm text-slate-500">Loading…</Card>;
+  const fail = (e: unknown) => {
+    if (e instanceof ApiError) {
+      setProblems(e.problems);
+      setError(e.problems.length ? null : e.message);
+    } else setError(String(e));
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setProblems([]);
+    setError(null);
+    setNotice(null);
+    if (next !== again) {
+      setProblems([{ field: "again", message: "The two new passwords differ." }]);
+      return;
+    }
+    setBusy(true);
+    try {
+      onChange(await api.setPassword(current, next));
+      setNotice(status.enabled ? "Password changed. Other browsers are signed out." : "Password set. Senko now asks for it.");
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!window.confirm("Remove the admin password? Anyone who can reach this port can then use Senko.")) return;
+    setBusy(true);
+    setProblems([]);
+    setError(null);
+    try {
+      onChange(await api.clearPassword(current));
+      setNotice("Password removed.");
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="max-w-2xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold text-white">Security</h1>
+        <p className="mt-1 text-sm text-slate-400">
+          One admin password protects the web UI and the API. Run containers keep using their own per-task token.
+        </p>
+      </div>
+
+      <Card className="flex items-start gap-3">
+        {status.enabled ? <ShieldCheck className="mt-0.5 h-5 w-5 text-bolt" /> : <ShieldAlert className="mt-0.5 h-5 w-5 text-amber-300" />}
+        <div className="text-sm">
+          {status.enabled ? (
+            <p className="text-slate-200">
+              The admin password is <b className="text-white">on</b>
+              {status.env_managed ? " (set by SENKO_ADMIN_PASSWORD on the server)" : status.set_at ? ` since ${new Date(status.set_at).toLocaleString()}` : ""}.
+              A sign-in lasts {status.session_hours} hours.
+            </p>
+          ) : (
+            <p className="text-amber-200">
+              No admin password: anyone who can reach this port can use Senko and start scans. Set one before you open Senko to your network.
+            </p>
+          )}
+        </div>
+        {status.enabled && (
+          <Button kind="ghost" onClick={() => api.logout().then(onChange)}>
+            <LogOut className="h-4 w-4" /> Sign out
+          </Button>
+        )}
+      </Card>
+
+      {status.env_managed ? (
+        <Card className="text-sm text-slate-400">
+          To change it, edit <code className="text-slate-200">SENKO_ADMIN_PASSWORD</code> in <code className="text-slate-200">.env</code> and run{" "}
+          <code className="text-slate-200">docker compose up -d</code>.
+        </Card>
+      ) : (
+        <form onSubmit={save}>
+          <Card className="space-y-4">
+            <h2 className="flex items-center gap-2 font-semibold text-white">
+              <KeyRound className="h-4 w-4 text-bolt" /> {status.enabled ? "Change password" : "Set a password"}
+            </h2>
+            {status.enabled && (
+              <Field label="Current password" name="current" problems={problems}>
+                <input type="password" autoComplete="current-password" className={inputClass} value={current} onChange={(e) => setCurrent(e.target.value)} />
+              </Field>
+            )}
+            <Field label="New password" name="new" problems={problems} hint={`At least ${status.min_length} characters. A passphrase of a few words works well.`}>
+              <input type="password" autoComplete="new-password" className={inputClass} value={next} onChange={(e) => setNext(e.target.value)} />
+            </Field>
+            <Field label="New password again" name="again" problems={problems}>
+              <input type="password" autoComplete="new-password" className={inputClass} value={again} onChange={(e) => setAgain(e.target.value)} />
+            </Field>
+            <ErrorBox message={error} />
+            {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy || !next}>
+                <Lock className="h-4 w-4" /> {status.enabled ? "Change password" : "Set password"}
+              </Button>
+              {status.enabled && (
+                <Button kind="danger" onClick={remove} disabled={busy || !current}>
+                  Remove password
+                </Button>
+              )}
+            </div>
+            {status.enabled && <p className="text-xs text-slate-500">Removing the password needs the current password too.</p>}
+          </Card>
+        </form>
+      )}
+      <p className="text-xs text-slate-500">
+        Forgot it? Set <code>SENKO_ADMIN_PASSWORD</code> in <code>.env</code> and restart: the server password wins and you can sign in with it.
+      </p>
+    </div>
+  );
+}

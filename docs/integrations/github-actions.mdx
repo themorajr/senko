@@ -1,9 +1,9 @@
 ---
 title: "GitHub Actions"
-description: "Run Strix security scans on every pull request"
+description: "Run Senko security scans on every pull request"
 ---
 
-Integrate Strix into your GitHub workflow to catch vulnerabilities before they reach production.
+Integrate Senko into your GitHub workflow to catch vulnerabilities before they reach production.
 
 ## Basic Workflow
 
@@ -14,21 +14,21 @@ on:
   pull_request:
 
 jobs:
-  strix-scan:
+  senko-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install Strix
-        run: curl -sSL https://strix.ai/install | bash
+      - name: Install Senko
+        run: uv tool install git+https://github.com/themorajr/senko.git
 
       - name: Run Security Scan
         env:
           STRIX_LLM: ${{ secrets.STRIX_LLM }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-        run: strix -n -t ./ --scan-mode quick
+        run: senko -n -t ./ --scan-mode quick
 ```
 
 ## Required Secrets
@@ -64,5 +64,5 @@ Use `quick` mode for PRs to keep feedback fast. Schedule `deep` scans nightly.
 </Tip>
 
 <Note>
-For pull_request workflows, Strix automatically uses changed-files diff-scope in CI/headless runs. If diff resolution fails, ensure full history is fetched (`fetch-depth: 0`) or set `--diff-base`.
+For pull_request workflows, Senko automatically uses changed-files diff-scope in CI/headless runs. If diff resolution fails, ensure full history is fetched (`fetch-depth: 0`) or set `--diff-base`.
 </Note>

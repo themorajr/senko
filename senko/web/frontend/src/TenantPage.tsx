@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LayoutDashboard, Plus, Radio, Target as TargetIcon, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, FileText, LayoutDashboard, Plus, Radio, Target as TargetIcon, Trash2 } from "lucide-react";
 import { api, SEVERITIES, type Dashboard, type Target, type Tenant } from "./api";
 import { Legend, SEV_COLOR, SeverityBadge, SeverityBars, SeverityChips, StackedRows, StatTile, Timeline } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx } from "./ui";
 
 export type TenantTab = "dashboard" | "targets";
+
+const linkButton =
+  "inline-flex items-center gap-1.5 rounded-lg border border-line px-3.5 py-2 text-sm font-semibold text-slate-200 transition-colors hover:border-bolt hover:text-bolt-bright";
 
 export default function TenantPage({
   tenantId,
@@ -55,7 +58,19 @@ export default function TenantPage({
           <h1 className="text-2xl font-semibold text-white">{tenant?.name ?? "…"}</h1>
           {tenant?.contact && <p className="mt-1 text-sm text-slate-400">{tenant.contact}</p>}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <a className={linkButton} href={api.tenantReportUrl(tenantId, "html", false)} target="_blank" rel="noreferrer" title="Report of every target of this client">
+            <FileText className="h-4 w-4" /> Report
+          </a>
+          <a className={linkButton} href={api.tenantReportUrl(tenantId, "html")} download>
+            <Download className="h-4 w-4" /> HTML
+          </a>
+          <a className={linkButton} href={api.tenantReportUrl(tenantId, "md")} download>
+            <Download className="h-4 w-4" /> Markdown
+          </a>
+          <a className={linkButton} href={api.tenantCsvUrl(tenantId)} download title="Every finding of every target, with its status">
+            <Download className="h-4 w-4" /> CSV
+          </a>
           <Button kind="danger" onClick={remove} disabled={!tenant || tenant.active_runs > 0}>
             <Trash2 className="h-4 w-4" /> Delete tenant
           </Button>

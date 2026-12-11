@@ -84,6 +84,10 @@ async def _call[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
         return await fn(client)
 
 
+# Public name for callers outside the proxy tools (Senko traffic recorder).
+call_caido = _call
+
+
 _REQUEST_EXISTS_QUERY = "query RequestExists($id: ID!) { request(id: $id) { id } }"
 _REQUEST_EXISTS_ATTEMPTS = 2
 

@@ -214,7 +214,7 @@ def notify_update(console: Console) -> None:
         return
     console.print(
         f"[#eab308]A new version of strix is available:[/] "
-        f"[dim]{get_version()}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
+        f"[dim]{get_version()}[/] [dim]→[/] [bold #1fb6ff]{latest}[/]"
         f"  [dim]·[/]  [#60a5fa]{get_upgrade_command()}[/]"
     )
     console.print()
@@ -235,7 +235,7 @@ def run_package_upgrade(console: Console, method: str) -> bool:
             f"Run it manually: [#60a5fa]{get_upgrade_command(method)}[/]"
         )
         return False
-    console.print("[#22c55e]✓ strix updated — restart the scan to use the new version[/]")
+    console.print("[#1fb6ff]✓ strix updated — restart the scan to use the new version[/]")
     return True
 
 
@@ -250,7 +250,7 @@ def prompt_update_if_available(console: Console) -> bool:
     console.print()
     console.print(
         f"[#eab308]A new version of strix is available:[/] "
-        f"[dim]{get_version()}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
+        f"[dim]{get_version()}[/] [dim]→[/] [bold #1fb6ff]{latest}[/]"
     )
     console.print(
         "[dim]  y — update now    n — not now (ask again next run)    s — skip this version[/]"
@@ -403,7 +403,7 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
 
     current = get_version()
     if current != "unknown" and not _is_newer(latest, current):
-        console.print(f"[#22c55e]strix {current} is already the latest version.[/]")
+        console.print(f"[#1fb6ff]strix {current} is already the latest version.[/]")
         return True
 
     target = _release_target()
@@ -426,5 +426,5 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
         return False
 
     _write_cache(latest_version=latest, checked_at=time.time())
-    console.print(f"[#22c55e]✓ Updated strix to {latest}[/]")
+    console.print(f"[#1fb6ff]✓ Updated strix to {latest}[/]")
     return True

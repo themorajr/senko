@@ -491,6 +491,11 @@ async def create_or_reuse(
     return bundle
 
 
+def cached_bundle(scan_id: str) -> dict[str, Any] | None:
+    """The live sandbox bundle of a scan, if it is up (Senko traffic recorder)."""
+    return _SESSION_CACHE.get(scan_id)
+
+
 _DISCARD_TASKS: set[asyncio.Task[None]] = set()
 
 

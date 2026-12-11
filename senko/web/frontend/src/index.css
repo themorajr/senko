@@ -1,13 +1,56 @@
 @import "tailwindcss";
 
-/* Senko base palette: black with lightning blue. Full theme lands in STEP 6. */
+/* Senko theme: lightning blue on black (STEP 10).
+   bolt #1fb6ff / bolt-bright #7df9ff on ink #05070a. Severity colours live in charts.tsx. */
 @theme {
   --color-bolt: #1fb6ff;
   --color-bolt-bright: #7df9ff;
   --color-ink: #05070a;
   --color-panel: #0b0f16;
   --color-line: #1a2230;
+  --font-sans: "Inter", "Noto Sans Thai", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html, body, #root { height: 100%; }
-body { background: var(--color-ink); color: #e6edf3; font-family: ui-sans-serif, system-ui, sans-serif; }
+body {
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgba(31, 182, 255, 0.07), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(125, 249, 255, 0.04), transparent 60%),
+    var(--color-ink);
+  background-attachment: fixed;
+  color: #e6edf3;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: rgba(31, 182, 255, 0.35); color: #fff; }
+
+:focus-visible { outline: 2px solid var(--color-bolt); outline-offset: 2px; border-radius: 6px; }
+
+/* Thin dark scrollbars with a blue thumb on hover. */
+* { scrollbar-width: thin; scrollbar-color: #1f2b3a transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #1f2b3a; border-radius: 999px; border: 2px solid var(--color-ink); }
+*::-webkit-scrollbar-thumb:hover { background: #1fb6ff66; }
+
+/* The bolt in the logo glows and flickers now and then, like a spark. */
+.bolt-glow { filter: drop-shadow(0 0 8px rgba(31, 182, 255, 0.85)); animation: senko-flicker 7s infinite; }
+@keyframes senko-flicker {
+  0%, 92%, 100% { opacity: 1; }
+  93% { opacity: 0.35; }
+  94% { opacity: 1; }
+  95.5% { opacity: 0.55; }
+  96.5% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .bolt-glow { animation: none; } }
+
+/* Sign-in backdrop: faint lightning grid. */
+.senko-backdrop {
+  background:
+    linear-gradient(rgba(31, 182, 255, 0.04) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, rgba(31, 182, 255, 0.04) 1px, transparent 1px) 0 0 / 40px 40px,
+    radial-gradient(700px 400px at 50% 30%, rgba(31, 182, 255, 0.12), transparent 70%),
+    var(--color-ink);
+}
