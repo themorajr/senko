@@ -18,6 +18,10 @@ contribute to this repository.
   /api/auth/* and /api/worker/* stay open), Traffic tab (`traffic.py` reads `traffic.jsonl` +
   `traffic_raw.jsonl` that `strix/core/traffic_log.py` copies from the sandbox's Caido history when
   `SENKO_TRAFFIC=1`), reports (`report.py`: Markdown source, HTML via markdown-it with html off).
+- Tool library (v0.9.0): `senko/api/toolbox.py` (tables `agent_tools` + `agent_tool_versions`, one
+  library for all targets, origin target kept) + engine `strix/tools/blackboard/library.py`
+  (`list_tools`, `view_tool`, `save_tool`, `run_tool`; runs only in the sandbox session; scope guard
+  `check_code` + action approvals). UI: Target tab Tools (`ToolsPanel.tsx`).
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

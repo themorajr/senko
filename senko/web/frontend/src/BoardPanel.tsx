@@ -268,6 +268,9 @@ function LogStack({ role, events }: { role: string; events: BoardEvent[] }) {
     );
   }
   const top = newest[0];
+  // Strikers' entries (e.g. a saved tool) sit in Nexus's stack: label them by who wrote them.
+  const topStyle = top.actor === role ? style : roleStyle(top.actor);
+  const TopIcon = topStyle.icon;
   const behind = Math.min(newest.length - 1, 2);
   return (
     <div className="space-y-2">
@@ -289,8 +292,8 @@ function LogStack({ role, events }: { role: string; events: BoardEvent[] }) {
           ))}
         <div className={cx("relative z-10 rounded-xl border bg-panel px-4 py-3 shadow-lg shadow-black/40", style.border)}>
           <div className="mb-1 flex items-center gap-2 text-xs">
-            <Icon className={cx("h-4 w-4", style.text)} />
-            <span className={cx("font-semibold uppercase", style.text)}>{style.label}</span>
+            <TopIcon className={cx("h-4 w-4", topStyle.text)} />
+            <span className={cx("font-semibold uppercase", topStyle.text)}>{topStyle.label}</span>
             <span className="text-slate-500">{top.kind}</span>
             <span className="ml-auto font-mono text-slate-500">{new Date(top.created_at).toLocaleTimeString()}</span>
             <span className="text-slate-500">{newest.length > 1 ? `${newest.length} entries` : ""}</span>
