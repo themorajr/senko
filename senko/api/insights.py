@@ -17,9 +17,14 @@ def severity_of(finding: dict[str, Any]) -> str:
     return sev if sev in _RANK else "info"
 
 
+def open_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Findings that count: a Verifier's false positives do not (STEP 7C-2)."""
+    return [f for f in findings if f.get("verification") != "false_positive"]
+
+
 def severity_counts(findings: list[dict[str, Any]]) -> dict[str, int]:
     counts = dict.fromkeys(SEVERITIES, 0)
-    for f in findings:
+    for f in open_findings(findings):
         counts[severity_of(f)] += 1
     return counts
 
@@ -65,7 +70,7 @@ def target_summary(target: dict[str, Any], runs: list[dict[str, Any]]) -> dict[s
         "active": any(r["status"] in ACTIVE for r in runs),
         "last_run": _run_brief(latest) if latest else None,
         "severity": severity_counts(findings),
-        "finding_count": len(findings),
+        "finding_count": len(open_findings(findings)),
     }
 
 
@@ -123,7 +128,7 @@ def tenant_dashboard(
         run_day = _parse_day(run["created_at"])
         if run_day and run_day >= start:
             runs_per_day[run_day] += 1
-        for finding in run["findings"]:
+        for finding in open_findings(run["findings"]):
             day = _parse_day(finding.get("timestamp")) or _parse_day(run["ended_at"]) or run_day
             if day and start <= day <= end:
                 found_per_day[day, severity_of(finding)] += 1
