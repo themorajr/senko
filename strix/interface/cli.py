@@ -26,6 +26,8 @@ from strix.runtime import session_manager
 from strix.tools.blackboard import (
     mission_scan_kwargs,
     mission_tools,
+    sentinel_tools,
+    verify_scan_kwargs,
     worker_scan_kwargs,
     worker_tools,
 )
@@ -263,9 +265,13 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             register_agent_tools(*operator_tools())
             # Senko mission mode: one session, Main -> one Planner -> a few workers.
             # Senko blackboard mode: this run is one worker doing one task.
+            # Senko on-demand Sentinel: one agent verifies one Grid finding.
             worker_kwargs = mission_scan_kwargs() or {}
             if worker_kwargs:
                 register_agent_tools(*worker_tools(), *mission_tools())
+            elif verify_kwargs := verify_scan_kwargs():
+                worker_kwargs = verify_kwargs
+                register_agent_tools(*worker_tools(), *sentinel_tools())
             else:
                 worker_kwargs = worker_scan_kwargs() or {}
                 if worker_kwargs:

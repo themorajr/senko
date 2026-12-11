@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -302,6 +302,14 @@ _ADDED_COLUMNS = (
     # v11 (STEP 7C-1): test window per target, why a run is paused.
     ("targets", "test_window", "TEXT NOT NULL DEFAULT '{}'"),
     ("runs", "pause_reason", "TEXT NOT NULL DEFAULT ''"),
+    # v14 (v0.9.0a): on-demand Sentinel. A verify run checks one Grid finding of an
+    # earlier run; the finding keeps the Sentinel's verdict.
+    ("runs", "parent_run_id", "TEXT NOT NULL DEFAULT ''"),
+    ("runs", "verify_finding_id", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verdict", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verdict_note", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verify_run_id", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_findings", "verified_at", "TEXT"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -682,13 +690,27 @@ class Store:
         llm_profile: str | None = None,
         budget_usd: float = 0,
         mode: str = "strix",
+        parent_run_id: str = "",
+        verify_finding_id: str = "",
     ) -> dict[str, Any]:
         run_id = new_id("run")
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO runs(id, target_id, status, max_turns, model, created_at, llm_profile,"
-                " budget_usd, mode) VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?)",
-                (run_id, target_id, max_turns, model, now(), llm_profile, budget_usd, mode),
+                " budget_usd, mode, parent_run_id, verify_finding_id)"
+                " VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    target_id,
+                    max_turns,
+                    model,
+                    now(),
+                    llm_profile,
+                    budget_usd,
+                    mode,
+                    parent_run_id,
+                    verify_finding_id,
+                ),
             )
         run = self.get_run(run_id)
         assert run is not None

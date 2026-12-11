@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
-from senko.api.board import ROLES, Board, norm_severity, vuln_class
+from senko.api.board import ROLES, VERDICTS, Board, norm_severity, vuln_class
 from senko.api.brain import (
     MAX_PENDING,
     Brain,
@@ -684,7 +684,8 @@ class Missions:
         )
 
     def session_task(self, run_id: str) -> dict[str, Any] | None:
-        return next(iter(self.board.tasks(run_id)), None)
+        tasks = self.board.tasks(run_id)
+        return next((t for t in tasks if not verify_finding_of(t)), None)
 
     def sync_session(
         self, run: dict[str, Any], run_dir: Path | None, status: str | None
@@ -708,8 +709,11 @@ class Missions:
         """Report id -> board status (reported / verified / false_positive) of a run."""
         out: dict[str, str] = {}
         for finding in self.board.findings(run_id):
+            status = finding["status"]
+            if status == "reported" and finding.get("verdict") == "unverified":
+                status = "unverified"  # a Sentinel tried and could not decide
             for ref in str(finding.get("report_ref") or "").split():
-                out[ref.rpartition(":")[2]] = finding["status"]
+                out[ref.rpartition(":")[2]] = status
         return out
 
     def run_findings(self, run_id: str) -> list[dict[str, Any]]:
@@ -1693,7 +1697,7 @@ class Missions:
 # -- worker writes (HTTP API and spooled files) ----------------------------------------
 
 
-def apply_worker_write(
+def apply_worker_write(  # noqa: PLR0911 - one return per kind of write
     board: Board, task: dict[str, Any], kind: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
     """One write a worker sent: ``facts``, ``findings`` (a lead) or ``handoff``."""
@@ -1747,6 +1751,8 @@ def apply_worker_write(
             source="worker",
         )
         return {"success": True, "handoff_id": handoff["id"], "status": handoff["status"]}
+    if kind == "verify" and verify_finding_of(task):
+        return _sentinel_verdict(board, task, payload)
     if kind == "verify":
         verdict = str(payload.get("verdict") or "inconclusive")
         found = board.verify_finding(run_id, str(payload.get("report_id") or ""), verdict)
@@ -1761,6 +1767,49 @@ def apply_worker_write(
         )
         return {"success": True, "finding_id": found["id"], "status": found["status"]}
     return {"success": False, "error": f"unknown write {kind}"}
+
+
+VERIFY_NOTE = "verify:"  # bb_tasks.note of an on-demand Sentinel task: verify:<finding id>
+
+
+def verify_finding_of(task: dict[str, Any]) -> str | None:
+    """The Grid finding an on-demand Sentinel task verifies, or None for other tasks."""
+    note = str(task.get("note") or "")
+    return note[len(VERIFY_NOTE) :].strip() or None if note.startswith(VERIFY_NOTE) else None
+
+
+def _sentinel_verdict(
+    board: Board, task: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any]:
+    """An on-demand Sentinel's verdict: the finding, the task's Relay, a Grid event."""
+    finding_id = verify_finding_of(task) or ""
+    raw = str(payload.get("verdict") or "unverified")
+    verdict = raw if raw in VERDICTS else "unverified"
+    evidence = _clip(payload.get("evidence"), 8000)
+    summary = _clip(payload.get("summary") or evidence, 2000)
+    found = board.set_verdict(
+        finding_id, verdict, note=evidence, verify_run_id=str(task.get("handle") or "")
+    )
+    if found is None:
+        return {"success": False, "error": "the finding is no longer on the Grid"}
+    if board.handoff_for(task["id"]) is None:
+        board.write_handoff(
+            task,
+            status="done" if verdict != "unverified" else "partial",
+            summary=f"Verdict {verdict.replace('_', ' ')}: {summary}",
+            tried=[_clip(evidence, 1500)],
+            next_steps=[],
+            blocker=None,
+            source="worker",
+        )
+    board.add_event(
+        task["run_id"],
+        actor="verifier",
+        kind="verify",
+        summary=f"{found['title']}: {verdict.replace('_', ' ')}",
+        detail={"finding_id": finding_id, "evidence": evidence, "on_demand": True},
+    )
+    return {"success": True, "finding_id": finding_id, "verdict": verdict}
 
 
 # -- auto handoff -----------------------------------------------------------------------
@@ -1843,4 +1892,5 @@ __all__ = [
     "apply_worker_write",
     "internal_url",
     "task_brief",
+    "verify_finding_of",
 ]

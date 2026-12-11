@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from strix.tools.blackboard.client import read_task_brief, worker_env
 from strix.tools.blackboard.library import library_tools
 from strix.tools.blackboard.mission import mission_enabled, mission_scan_kwargs, mission_tools
+from strix.tools.blackboard.sentinel import sentinel_tools, verify_enabled, verify_scan_kwargs
 from strix.tools.blackboard.tools import finish_task, record_facts, record_lead, search_blackboard
 
 
@@ -96,7 +97,7 @@ def worker_instructions(brief: str) -> str:
 
 def worker_scan_kwargs() -> dict[str, Any] | None:
     """Extra ``run_strix_scan`` arguments for a worker run, or None for a classic run."""
-    if worker_env() is None or mission_enabled():
+    if worker_env() is None or mission_enabled() or verify_enabled():
         return None
     return {
         "root_finish_tool": finish_task,
@@ -115,6 +116,8 @@ __all__ = [
     "record_facts",
     "record_lead",
     "search_blackboard",
+    "sentinel_tools",
+    "verify_scan_kwargs",
     "worker_scan_kwargs",
     "worker_tools",
 ]

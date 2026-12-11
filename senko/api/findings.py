@@ -106,7 +106,12 @@ def register(runs: list[dict[str, Any]], active: tuple[str, ...]) -> list[dict[s
                 entry["first_seen"] = when
             if when and str(when) > str(entry["last_seen"] or ""):
                 entry["last_seen"] = when
-    finished = [r for r in runs if r.get("status") not in active and r.get("ended_at")]
+    # An on-demand Sentinel run (mode "verify") checks one finding; it is no retest.
+    finished = [
+        r
+        for r in runs
+        if r.get("status") not in active and r.get("ended_at") and r.get("mode") != "verify"
+    ]
     for entry in out.values():
         if entry.get("status") != "retest" or not entry.get("status_at"):
             continue
