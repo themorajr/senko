@@ -9,6 +9,7 @@ import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
 import CoveragePanel, { ComparePanel } from "./CoveragePanel";
+import { TERMS, roleStyle } from "./roles";
 import { SeverityBadge, SeverityChips } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
@@ -132,7 +133,7 @@ export default function TargetPage({
           <h1 className="truncate text-2xl font-semibold text-white">{target.name}</h1>
           <p className="mt-1 text-sm text-slate-400">
             Guard: {target.guard_template} · Level: {target.run_level} · Model: {target.model} · Budget:{" "}
-            {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"} · Workers: {target.max_workers ?? 3}
+            {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"} · {TERMS.strikers}: {target.max_workers ?? 3}
             {target.test_window?.start && (
               <span className="ml-1 inline-flex items-center gap-1" title="Senko pauses the run outside this window and resumes it when it opens">
                 · <Clock className="h-3.5 w-3.5" /> {target.test_window.start}-{target.test_window.end} ({target.test_window.tz})
@@ -189,7 +190,7 @@ export default function TargetPage({
             }}
             disabled={busy || running}
             aria-label="Run mode"
-            title="Mission: one Strix session where Main leads, one Planner plans and runs up to the target's worker limit (default 3). Classic: one Strix root agent that spawns sub-agents."
+            title={`Mission: one Strix session where ${roleStyle("main").label} leads, ${roleStyle("planner").label} plans and runs up to the target's ${TERMS.strikers} limit (default 3), and ${roleStyle("verifier").label} verifies findings. Classic: one Strix root agent that spawns sub-agents.`}
           >
             {(meta?.run_modes ?? ["mission", "strix"]).map((m) => (
               <option key={m} value={m}>
@@ -210,7 +211,7 @@ export default function TargetPage({
             ["findings", "Findings", Bug],
             ["assets", "Assets", Network],
             ["coverage", "Coverage", ListChecks],
-            ["board", "Board", ClipboardList],
+            ["board", TERMS.grid, ClipboardList],
             ["flow", "Agent flow", Workflow],
             ["live", "Live agents", Activity],
             ["thunderline", "Thunderline", Zap],
@@ -364,8 +365,8 @@ export default function TargetPage({
           if (!shown)
             return (
               <Card className="text-sm text-slate-500">
-                No Mission run yet. Pick <b className="text-slate-300">Mission (team)</b> next to Start run: Main, the Planner and the
-                workers share their facts, leads and findings on this board.
+                No Mission run yet. Pick <b className="text-slate-300">Mission (team)</b> next to Start run: {roleStyle("main").label},{" "}
+                {roleStyle("planner").label} and the {TERMS.strikers} share their facts, leads and findings on the {TERMS.grid}.
               </Card>
             );
           return <BoardPanel key={shown} runId={shown} roles={meta?.board_roles} />;
@@ -425,7 +426,7 @@ export default function TargetPage({
                         setTab("board");
                       }}
                     >
-                      <ClipboardList className="h-3.5 w-3.5" /> Board
+                      <ClipboardList className="h-3.5 w-3.5" /> {TERMS.grid}
                     </Button>
                   )}
                   <Button

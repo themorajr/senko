@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, KeyRound, Send, Timer, User, Zap } from "lucide-react";
 import { api, ApiError, type Chat, type ChatEntry, type InputRequest, type LiveAgent } from "./api";
-import { roleStyle } from "./roles";
+import { TERMS, roleStyle } from "./roles";
 import { Button, Card, cx, inputClass } from "./ui";
 
 const LIVE = new Set(["running", "waiting"]);
@@ -110,8 +110,8 @@ export function AnswerForm({
         <Timer className="h-3.5 w-3.5" />
         {request.kind === "decision"
           ? left > 0
-            ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. With no answer, Main goes with: ${request.default_option}`
-            : `Time is up. Main went with: ${request.default_option}`
+            ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. With no answer, ${roleStyle("main").label} goes with: ${request.default_option}`
+            : `Time is up. ${roleStyle("main").label} went with: ${request.default_option}`
           : left > 0
             ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. Only this agent is paused; the others keep working.`
             : "Time is up. The agent carries on without logging in."}
@@ -224,7 +224,7 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
         <span className="font-semibold text-white">Thunderline</span>
         <span className="text-xs text-slate-500">
           {board
-            ? `Talk to ${roleStyle("main").label}: your message stays on the board as an order for the ${roleStyle("planner").label} and every worker.`
+            ? `Talk to ${roleStyle("main").label}: your message stays on the ${TERMS.grid} as an order for ${roleStyle("planner").label} and every ${roleStyle("worker").label}.`
             : "Talk to the agents while they work. They answer after their current step."}
         </span>
         <select

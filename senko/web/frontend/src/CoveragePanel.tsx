@@ -3,6 +3,7 @@ import { Scale } from "lucide-react";
 import { api, type CompareRow, type Coverage, type CoverageOutcome, type Run, type RunMode } from "./api";
 import { SeverityChips } from "./charts";
 import { formatUsd } from "./TargetForm";
+import { roleStyle } from "./roles";
 import { Card, StatusPill, cx, inputClass } from "./ui";
 
 // STEP 7D: what the team tested and what is still open (Strix's coverage
@@ -185,8 +186,8 @@ type Col = { key: keyof CompareRow; label: string; better: "low" | "high"; show:
 const COLS: Col[] = [
   { key: "duration_s", label: "Duration", better: "low", show: (r) => duration(r.duration_s), hint: "start to end" },
   { key: "cost_usd", label: "Cost", better: "low", show: (r) => formatUsd(r.cost_usd), hint: "LLM spend reported by the engine" },
-  { key: "findings", label: "Findings", better: "high", show: (r) => String(r.findings), hint: "filed findings, without the Verifier's false positives" },
-  { key: "verified", label: "Verified", better: "high", show: (r) => String(r.verified), hint: "findings the Verifier reproduced (Mission only)" },
+  { key: "findings", label: "Findings", better: "high", show: (r) => String(r.findings), hint: `filed findings, without ${roleStyle("verifier").label}'s false positives` },
+  { key: "verified", label: "Verified", better: "high", show: (r) => String(r.verified), hint: `findings ${roleStyle("verifier").label} reproduced (Mission only)` },
   { key: "surfaces", label: "Surfaces", better: "high", show: (r) => String(r.surfaces), hint: "surfaces in the coverage ledger" },
   { key: "endpoints", label: "Endpoints", better: "high", show: (r) => String(r.endpoints), hint: "distinct endpoint paths in coverage and findings" },
   { key: "still_open", label: "Still open", better: "low", show: (r) => String(r.still_open), hint: "coverage items left for follow-up" },

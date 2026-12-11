@@ -97,7 +97,7 @@ MODES = ("mission", "strix", "blackboard")
 # SENKO_LEGACY_BLACKBOARD=1 still allows it, for tests and comparisons.
 NEW_RUN_MODES = ("mission", "strix")
 LEGACY_BLACKBOARD_ENV = "SENKO_LEGACY_BLACKBOARD"
-SESSION_TITLE = "Mission session (Main -> Planner -> workers)"
+SESSION_TITLE = "Mission session (Nexus -> Cortex -> Strikers)"
 CHARTER_FILE = "charter.md"
 
 # Budgets (defaults; Main can extend the turn budget with the operator's OK).

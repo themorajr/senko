@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Code2, FolderOpen, KeyRound, TriangleAlert } from "lucide-react";
 import type { AuthPublic, AuthSecret, LlmProfiles, LlmSettings, Meta, OtpMode, Problem, TargetDraft } from "./api";
 import { SourcePicker } from "./SourcePicker";
+import { TERMS, roleStyle } from "./roles";
 import { Button, Combobox, Field, cx, inputClass, toLines } from "./ui";
 
 export interface TargetForm {
@@ -336,8 +337,8 @@ export function TargetFields({
           </div>
         </Field>
         <Field
-          label="Workers at once"
-          hint="Mission runs: how many workers the Planner may run at the same time (1-8)."
+          label={`${TERMS.strikers} at once`}
+          hint={`Mission runs: how many ${TERMS.strikers} ${roleStyle("planner").label} may run at the same time (1-8).`}
           problems={problems}
           name="max_workers"
         >

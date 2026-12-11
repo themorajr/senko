@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, FileText, Plus, Search, X } from "lucide-react";
-import { roleStyle } from "./roles";
+import { TERMS, roleStyle } from "./roles";
 import { api, ApiError, type Board, type BoardArtifact, type BoardDecision, type BoardEvent, type BoardSearch, type BoardTask } from "./api";
 import { SeverityBadge } from "./charts";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
@@ -40,7 +40,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
   const artifacts = useMemo(() => new Map((board?.artifacts ?? []).map((a) => [a.id, a])), [board]);
   const titles = useMemo(() => new Map((board?.tasks ?? []).map((t) => [t.id, t.title])), [board]);
 
-  if (!board) return error ? <ErrorBox message={error} /> : <Card className="text-sm text-slate-500">Loading the board…</Card>;
+  if (!board) return error ? <ErrorBox message={error} /> : <Card className="text-sm text-slate-500">Loading the {TERMS.grid}…</Card>;
   const c = board.counts;
 
   return (
@@ -118,9 +118,9 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
                     {h ? (
                       <div className="rounded-lg border border-line bg-panel p-3">
                         <div className="mb-2 flex items-center gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-wide text-bolt">Handoff</span>
+                          <span className="text-xs font-semibold uppercase tracking-wide text-bolt">{TERMS.relay}</span>
                           <StatusPill status={h.status} />
-                          {h.source === "auto" && <span className="text-xs text-amber-300">written by Senko (the worker left none)</span>}
+                          {h.source === "auto" && <span className="text-xs text-amber-300">written by Senko (the {roleStyle("worker").label} left none)</span>}
                         </div>
                         <p className="whitespace-pre-wrap text-slate-200">{h.summary}</p>
                         {h.blocker && <Detail label="Blocker"><span className="text-red-300">{h.blocker}</span></Detail>}
@@ -148,7 +148,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
                     )}
                     {t.status === "in_progress" && (
                       <Button kind="danger" onClick={() => api.cancelBoardTask(runId, t.id).then(load).catch((e) => setError(String(e.message ?? e)))}>
-                        <X className="h-3.5 w-3.5" /> Stop this worker
+                        <X className="h-3.5 w-3.5" /> Stop this {roleStyle("worker").label}
                       </Button>
                     )}
                   </div>
@@ -401,7 +401,7 @@ function AddTask({ runId, roles, tasks, onDone }: { runId: string; roles: string
   const [busy, setBusy] = useState(false);
   return (
     <Card className="space-y-3">
-      <p className="text-sm text-slate-400">A task you add runs as soon as a worker slot is free (and its prerequisite has ended).</p>
+      <p className="text-sm text-slate-400">A task you add runs as soon as a {roleStyle("worker").label} slot is free (and its prerequisite has ended).</p>
       <div className="grid gap-3 md:grid-cols-[1fr_10rem_14rem]">
         <input className={inputClass} placeholder="Title, e.g. Test SQL injection on /bank/doTransfer" value={title} onChange={(e) => setTitle(e.target.value)} />
         <select className={inputClass} value={role} onChange={(e) => setRole(e.target.value)}>
@@ -420,7 +420,7 @@ function AddTask({ runId, roles, tasks, onDone }: { runId: string; roles: string
           ))}
         </select>
       </div>
-      <textarea className={inputClass + " h-24"} placeholder="Objective: what the worker should do and report" value={objective} onChange={(e) => setObjective(e.target.value)} />
+      <textarea className={inputClass + " h-24"} placeholder={`Objective: what the ${roleStyle("worker").label} should do and report`} value={objective} onChange={(e) => setObjective(e.target.value)} />
       <ErrorBox message={error} />
       <div className="flex gap-2">
         <Button
@@ -455,7 +455,7 @@ function SearchBox({ runId, onOpen }: { runId: string; onOpen: (artifactId: stri
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Search the board and worker logs</h3>
+      <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Search the {TERMS.grid} and {roleStyle("worker").label} logs</h3>
       <form
         className="flex gap-2"
         onSubmit={(e) => {

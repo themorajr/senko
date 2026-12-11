@@ -1,7 +1,9 @@
 import { BrainCircuit, Crown, ShieldCheck, Swords, UserRound, type LucideIcon } from "lucide-react";
 
-// One place for the names, icons and colours of the mission roles, so the
-// rebrand (STEP 7E) is a change here only. Keys are the internal names.
+// One place for the names, icons and colours of the mission roles (STEP 7E
+// rebrand: Main -> Nexus, Planner -> Cortex, Worker -> Striker, Verifier ->
+// Sentinel). Keys are the internal names, which code, the API and the
+// database keep. The backend twin is senko/api/names.py.
 export interface RoleStyle {
   label: string;
   icon: LucideIcon;
@@ -11,12 +13,15 @@ export interface RoleStyle {
 }
 
 export const ROLE_STYLES: Record<string, RoleStyle> = {
-  main: { label: "Main", icon: Crown, text: "text-amber-300", border: "border-amber-400/40", hex: "#fbbf24" },
-  planner: { label: "Planner", icon: BrainCircuit, text: "text-bolt-bright", border: "border-bolt/40", hex: "#7df9ff" },
-  worker: { label: "Worker", icon: Swords, text: "text-slate-200", border: "border-line", hex: "#cbd5e1" },
-  verifier: { label: "Verifier", icon: ShieldCheck, text: "text-teal-300", border: "border-teal-400/40", hex: "#5eead4" },
+  main: { label: "Nexus", icon: Crown, text: "text-amber-300", border: "border-amber-400/40", hex: "#fbbf24" },
+  planner: { label: "Cortex", icon: BrainCircuit, text: "text-bolt-bright", border: "border-bolt/40", hex: "#7df9ff" },
+  worker: { label: "Striker", icon: Swords, text: "text-slate-200", border: "border-line", hex: "#cbd5e1" },
+  verifier: { label: "Sentinel", icon: ShieldCheck, text: "text-teal-300", border: "border-teal-400/40", hex: "#5eead4" },
   operator: { label: "You", icon: UserRound, text: "text-emerald-300", border: "border-emerald-400/40", hex: "#6ee7b7" },
 };
+
+/** Display names of the shared board and of a worker's hand-back. */
+export const TERMS = { grid: "Grid", relay: "Relay", strikers: "Strikers" } as const;
 
 /** The roles shown in a mission run's Agent flow legend, in order. */
 export const MISSION_ROLES = ["main", "planner", "worker", "verifier"] as const;
