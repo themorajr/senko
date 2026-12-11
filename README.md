@@ -123,29 +123,41 @@ The Exclude list always wins. A URL with a path (for example `https://app.exampl
 
 Pick the mode next to **Start run**:
 
-- **Mission (Main → Planner → Workers)** (default): one long Strix session with a fixed team.
-  The root agent is **Main**: it reads the target's Notes as orders, takes your Thunderline
+- **Mission (Nexus → Cortex → Strikers)** (default): one long Strix session with a fixed team.
+  The root agent is **Nexus**: it reads the target's Notes as orders, takes your Thunderline
   messages, decides the hard calls and writes the final report; it does no hands-on testing.
-  Main starts exactly one **Planner**, which plans and spawns the **workers** like classic Strix
-  does (at most the target's **Workers at once**, default 3; workers cannot spawn agents). Agents
-  share facts, leads and search through the run's Blackboard and can message each other. When
-  the Planner's context fills up it writes a handover memo and Main starts the next Planner from
-  it; the old Planner stays in Agent flow for review. Live agents shows each agent's role.
+  Nexus starts exactly one **Cortex** (the planner), which plans and spawns the **Strikers** (the
+  workers) like classic Strix does (at most the target's **Strikers at once**, default 3;
+  Strikers cannot spawn agents). Agents share facts, leads and search through the run's
+  **Grid** (the shared blackboard) and can message each other. When Cortex's context fills up it
+  writes a handover memo and Nexus starts the next Cortex from it; the old one stays in Agent
+  flow for review. Live agents shows each agent's role.
   **Pause / Resume** (Runs tab) stops the engine but keeps the session; Resume continues where
   it stopped. A target's **Test window** (e.g. 23:00-03:00 in your time zone) pauses its run when
   the window closes and resumes it when it opens; a run started outside the window waits for it.
-  With a USD budget, Main logs checkpoints at 25/50/75/90% and tells the team. When a mission
-  stops at its turn or budget limit before Main finished, a popup asks whether to extend it
+  With a USD budget, Nexus logs checkpoints at 25/50/75/90% and tells the team. When a mission
+  stops at its turn or budget limit before Nexus finished, a popup asks whether to extend it
   (more turns, budget +50%) or finish; no answer in 10 minutes = finish.
-  Every filed finding goes to a **Verifier**: Senko tells Main, which starts one Verifier at a
-  time to reproduce it independently with a Safe PoC and mark it verified, false positive or
-  inconclusive (badges on the Findings tab; false positives are not counted in the posture).
+  Every filed finding goes to a **Sentinel** (the verifier): Senko tells Nexus, which starts one
+  Sentinel at a time to reproduce it independently with a Safe PoC and mark it verified, false
+  positive or inconclusive (badges on the Findings tab; false positives are not counted in the
+  posture).
   The **Assets** tab maps what the agents recorded on the target (hosts, endpoints, parameters,
   technologies, findings per endpoint), limited to the target's Scope: other hosts,
   subdomains and Excluded paths are left out and only counted.
+
+  | Shown as | Role | Internal name (code, API, database, engine agent names) |
+  |---|---|---|
+  | Nexus | leads the mission, talks to you, writes the report | `main` (root agent) |
+  | Cortex | plans and runs the Strikers | `planner` (agents named `Planner…`) |
+  | Striker | hands-on testing, one job each | `worker` |
+  | Sentinel | reproduces each finding with a Safe PoC | `verifier` (agents named `Verifier…`) |
+  | Grid | the shared board of facts, leads and findings | `board` / blackboard |
+  | Relay | a worker's hand-back of its results | `handoff` |
+
 - **Classic (Strix)**: one Strix root agent plans the test and spawns sub-agents itself.
 - **Blackboard (retired)**: the STEP 7A/7B board of tasks (one Strix worker process per task,
-  an external LLM Planner). New runs can no longer use it (`SENKO_LEGACY_BLACKBOARD=1` re-enables
+  an external LLM planner). New runs can no longer use it (`SENKO_LEGACY_BLACKBOARD=1` re-enables
   it for tests); existing blackboard runs, their Board and their final report stay viewable.
 
 The **Coverage** tab shows what the team tested and what is still open, from Strix's coverage
@@ -155,7 +167,7 @@ reason). It updates live during a run and shows the final record with any gaps a
 The **Runs** tab starts with **Compare runs**: finished runs of the target side by side
 (duration, cost, findings, verified findings, surfaces reviewed, endpoints, items still open, and
 an average per mode), for benchmarks such as a Mission run against a Classic run on testfire.
-In a mission run, Agent flow colours each agent by role (Main, Planner, Worker, Verifier).
+In a mission run, Agent flow colours each agent by role (Nexus, Cortex, Striker, Sentinel).
 
 Data: with Docker Compose, a PostgreSQL database (service `db`, volume `senko-pg`); on the first
 start an existing SQLite `senko.db` is copied in once and kept as `senko.db.migrated`. Without

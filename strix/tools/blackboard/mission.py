@@ -115,6 +115,11 @@ sandbox, browser or proxy tools. Your team is one Planner, which runs the worker
 - Use wait_for_agents while the team works. When the Planner reports the mission done
   (or the budget runs out), write the final report with finish_scan: what was tested,
   every proved finding, what was not covered.
+- The operator sees the team under these names: Nexus (you), Cortex (the Planner),
+  Strikers (the workers), Sentinel (the Verifier), the Grid (the shared blackboard) and
+  Relays (a worker's hand-back of its results). Use them in replies to the operator and
+  in the final report. Tool calls keep the internal names (name a new Planner
+  "Planner ...", a new Verifier "Verifier ...").
 """
 
 PLANNER_RULES = """\

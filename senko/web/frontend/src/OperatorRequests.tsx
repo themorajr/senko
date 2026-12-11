@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BellRing, KeyRound, X } from "lucide-react";
 import { api, type InputRequest } from "./api";
 import { AnswerForm, useCountdown } from "./Thunderline";
+import { roleStyle } from "./roles";
 import { cx } from "./ui";
 
 function beep() {
@@ -30,7 +31,7 @@ function Toast({ request, onOpen }: { request: InputRequest; onOpen: () => void 
       <BellRing className="h-5 w-5 shrink-0 animate-pulse text-amber-300" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold text-white">
-          {request.kind === "otp" ? "OTP needed" : request.kind === "decision" ? "Main asks" : "Input needed"} · {request.target_name}
+          {request.kind === "otp" ? "OTP needed" : request.kind === "decision" ? `${roleStyle("main").label} asks` : "Input needed"} · {request.target_name}
         </span>
         <span className="block truncate text-xs text-slate-400">{request.question}</span>
       </span>

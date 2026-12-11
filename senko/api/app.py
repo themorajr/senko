@@ -85,6 +85,7 @@ from senko.api.mission import (
     PlannedTask,
     apply_worker_write,
 )
+from senko.api.names import ROLE_LABELS, display_name, rename_agents
 from senko.api.notify import (
     MIN_SEVERITIES,
     Notifier,
@@ -132,7 +133,7 @@ from strix.interface.viewer.transcript import (
     read_run_summary,
     read_vulnerabilities,
 )
-from strix.tools.blackboard.mission import role_for_name
+from strix.tools.blackboard.mission import PLANNER_NAME, VERIFIER_NAME, role_for_name
 
 
 if TYPE_CHECKING:
@@ -204,27 +205,36 @@ class AuthIn(BaseModel):
 
 
 def with_mission_roles(payload: dict[str, Any]) -> dict[str, Any]:
-    """Mission runs: the root agent is Main, "Planner..." agents plan, the rest work."""
+    """Mission runs: the root agent is Main, "Planner..." agents plan, the rest work.
+
+    Names are shown as their display names (STEP 7E): Nexus, Cortex, Sentinel.
+    """
     agents = [dict(a) for a in payload.get("agents") or [] if isinstance(a, dict)]
     roles: dict[str, str] = {}
+    names: dict[str, str] = {}
     for agent in agents:
-        if not agent.get("parent_id"):
-            roles[agent["id"]] = "main"
-            agent["name"] = "Main"
-        else:
-            roles[agent["id"]] = role_for_name(str(agent.get("name") or ""))
-        agent["role"] = roles[agent["id"]]
+        role = "main" if not agent.get("parent_id") else role_for_name(str(agent.get("name") or ""))
+        roles[agent["id"]] = agent["role"] = role
+        names[agent["id"]] = agent["name"] = display_name(str(agent.get("name") or ""), role)
     nodes = []
     for raw in payload.get("nodes") or []:
         item = dict(raw)
-        role = roles.get(str(item.get("agent_id") or ""))
-        if role:
-            item["role"] = role
-            if role == "main":
-                item["agent_name"] = "Main"
+        agent_id = str(item.get("agent_id") or "")
+        node_role = roles.get(agent_id)
+        if node_role:
+            item["role"] = node_role
+            if item.get("agent_name"):
+                item["agent_name"] = names[agent_id]
+            if item.get("type") in ("goal", "intent") and item.get("label") in (
+                PLANNER_NAME,
+                VERIFIER_NAME,
+            ):
+                item["label"] = names[agent_id]
         nodes.append(item)
     return {**payload, "agents": agents, "nodes": nodes}
 
+
+NEXUS = ROLE_LABELS["main"]  # Main's display name (STEP 7E)
 
 # STEP 7C-1: pause/resume, test windows, mission budget checkpoints and extension.
 BUDGET_STEPS = (25, 50, 75, 90)
@@ -557,8 +567,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             for v in filed[:10]
         ]
         note = (
-            "New finding(s) filed by the team. Send a Verifier (create_agent, name "
-            '"Verifier ...", one at a time) for each to reproduce it with a Safe PoC:\n'
+            f"New finding(s) filed by the team. Send a {ROLE_LABELS['verifier']} (create_agent, "
+            'name "Verifier ...", one at a time) for each to reproduce it with a Safe PoC:\n'
             + "\n".join(lines)
         )
         with contextlib.suppress(Exception):
@@ -580,7 +590,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if budget > 0:
             limit += f", ${spent:.2f} of ${budget:.2f} spent"
         question = (
-            f"The mission stopped at its limit ({limit}) before Main finished. "
+            f"The mission stopped at its limit ({limit}) before {NEXUS} finished. "
             "Extend and continue from where it stopped, or finish now?"
         )
         option = EXTEND_OPTION.format(turns=turns)
@@ -655,7 +665,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             return
         note = (
             f"Budget checkpoint: {step}% of the ${budget:.2f} LLM budget is used "
-            f"(${cost:.2f}). Main: keep the team on the strongest leads"
+            f"(${cost:.2f}). {NEXUS}: keep the team on the strongest leads"
             + (" and prepare to wrap up with finish_scan." if step >= 75 else ".")
         )
         board.add_event(run["id"], actor="main", kind="budget", summary=note, detail={"step": step})
@@ -685,7 +695,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.7.6", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.7.7", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -1296,7 +1306,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if run["status"] != "paused":
             raise HTTPException(status_code=409, detail=f"run is {run['status']}")
         if run["pause_reason"] == "extend":
-            raise HTTPException(status_code=409, detail="answer Main's question first")
+            raise HTTPException(status_code=409, detail=f"answer {NEXUS}'s question first")
         target = _target_or_404(run["target_id"])
         window = target.get("test_window")
         if not in_window(window):
@@ -1452,7 +1462,16 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         result = agent_events(run_dir, inner, after=max(0, after))
         if inner != agent_id and isinstance(result.get("agent"), dict):
             result["agent"] = {**result["agent"], "id": agent_id}
+        result = rename_agents(result, _display_names(run_id, run_dir))
         return dict(masked(run_id, result))
+
+    def _display_names(run_id: str, run_dir: Path | None) -> dict[str, str]:
+        """Mission runs: agent id -> display name (Nexus, Cortex 2, Sentinel ...)."""
+        run = store.get_run(run_id)
+        if run is None or run["mode"] != "mission" or run_dir is None:
+            return {}
+        payload = with_mission_roles(flows.get(run_dir))
+        return {a["id"]: a["name"] for a in payload["agents"]}
 
     def _agent_dir(run_id: str, agent_id: str | None) -> tuple[Path | None, str]:
         """The run dir an agent lives in (a worker's for ``<task>.<agent>`` ids)."""
@@ -1480,7 +1499,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         }
         if run_dir is None:
             return dict(masked(run_id, {**base, "agents": [], "events": [], "truncated": False}))
-        return dict(masked(run_id, {**base, **run_log(run_dir, after=max(0, after))}))
+        log = rename_agents(run_log(run_dir, after=max(0, after)), _display_names(run_id, run_dir))
+        return dict(masked(run_id, {**base, **log}))
 
     @app.get("/api/runs/{run_id}/steer")
     def list_steering(run_id: str) -> list[dict[str, Any]]:
@@ -1523,7 +1543,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if not message:
             raise HTTPException(status_code=422, detail="write a message")
         event = missions.operator_message(run, message)
-        note = f"Operator instruction (Main and the Planner have it too): {message}"
+        note = f"Operator instruction ({NEXUS} and {ROLE_LABELS['planner']} have it too): {message}"
         for task in board.tasks(run["id"]):
             worker_dir = (
                 missions.worker_run_dir(run["id"], task["id"])
@@ -1572,7 +1592,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                         "role": "agent",
                         "kind": "reply",
                         "agent_id": None,
-                        "agent_name": "Main",
+                        "agent_name": NEXUS,
                         "reply_to": event["detail"].get("reply_to"),
                         "message": event["summary"],
                         "created_at": event["created_at"],
@@ -1590,7 +1610,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                     {
                         **entry,
                         "agent_id": f"{task['id']}.{aid}" if aid else None,
-                        "agent_name": f"Worker · {task['title']}",
+                        "agent_name": f"{ROLE_LABELS['worker']} · {task['title']}",
                     }
                 )
         entries.sort(key=lambda e: str(e.get("created_at") or ""))
@@ -1622,7 +1642,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         }
         if run_dir is None:
             return {**base, "messages": []}
-        return {**base, "messages": masked(run_id, read_chat(run_dir))}
+        messages = rename_agents(read_chat(run_dir), _display_names(run_id, run_dir))
+        return {**base, "messages": masked(run_id, messages)}
 
     @app.post("/api/runs/{run_id}/chat", status_code=202)
     def chat(run_id: str, body: ChatIn) -> dict[str, Any]:
@@ -1648,7 +1669,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         return {
             "id": decision["id"],
             "agent_id": None,
-            "agent_name": "Main",
+            "agent_name": NEXUS,
             "question": decision["question"],
             "kind": "decision",
             "options": decision["options"],
@@ -1669,7 +1690,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 continue
             items: list[dict[str, Any]] = []
             for run_dir in _request_dirs(run):
-                items.extend(masked(run["id"], item) for item in pending_requests(run_dir))
+                names = _display_names(run["id"], run_dir)
+                items.extend(
+                    masked(run["id"], rename_agents(item, names))
+                    for item in pending_requests(run_dir)
+                )
             if run["mode"] in ("blackboard", "mission"):
                 items.extend(
                     _decision_request(d) for d in board.decisions(run["id"], status="pending")

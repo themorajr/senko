@@ -4,7 +4,7 @@ import { api, ApiError, type AgentEvent, type Flow, type LiveAgent, type Steerin
 import { roleStyle } from "./roles";
 import { Button, Card, ErrorBox, cx, inputClass } from "./ui";
 
-/** Mission runs: the agent's role (Main, Planner, Worker) as a small badge. */
+/** Mission runs: the agent's role (Nexus, Cortex, Striker, Sentinel) as a small badge. */
 function RoleBadge({ role }: { role: string }) {
   const style = roleStyle(role);
   const Icon = style.icon;
@@ -134,7 +134,7 @@ export default function LivePanel({
       </div>
 
       {selected && (
-        <div className="flex min-h-[520px] flex-col rounded-xl border border-line bg-panel">
+        <div className="flex min-h-[520px] min-w-0 flex-col rounded-xl border border-line bg-panel">
           <div className="border-b border-line p-4">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-base font-semibold text-white">{selected.name}</h3>
@@ -248,7 +248,7 @@ function SteerBox({
       {steering.length > 0 && (
         <ul className="space-y-1 text-xs">
           {steering.slice(-3).map((s) => (
-            <li key={s.id} className="flex gap-2 text-slate-400">
+            <li key={s.id} className="flex min-w-0 gap-2 text-slate-400">
               <span className={cx(s.status === "delivered" ? "text-emerald-300" : s.status === "rejected" ? "text-red-300" : "text-amber-300")}>
                 {s.status}
               </span>

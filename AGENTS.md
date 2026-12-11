@@ -11,6 +11,9 @@ contribute to this repository.
   (`board.py`: tasks, handoffs, facts, findings, searchable worker logs) and its dispatcher
   (`mission.py`: one Strix worker per task; `brain.py`: LLM Planner (fresh session per wake) and Main checkpoints, decisions to the operator, final report; `SENKO_PLANNER=rules` = no LLM), dashboards (`insights.py`), coverage tab + run comparison (`coverage.py`, reads Strix's coverage ledger), agent-flow graph and live view (`flow.py`), run launcher, Discord
   webhook alerts (`notify.py`: new Critical findings, finished/failed runs; webhook URL is write-only).
+- Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
+  roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
+  Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.
 - `senko/web/frontend` — Senko web app source (React + Vite + Tailwind). Build output is
   committed at `senko/web/static` and served by `senko serve`.
 - `strix/` — the pentest engine (kept under its upstream module name so upstream fixes merge
