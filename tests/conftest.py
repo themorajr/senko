@@ -63,3 +63,9 @@ def _isolate_approval_history(
     monkeypatch.setattr(
         approval_history, "HISTORY_DIR", tmp_path_factory.mktemp("approval-history")
     )
+
+
+@pytest.fixture(autouse=True)
+def _senko_open_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Senko API tests run without an admin password (v0.8.1 locks the API otherwise)."""
+    monkeypatch.setenv("SENKO_ALLOW_NO_PASSWORD", "1")

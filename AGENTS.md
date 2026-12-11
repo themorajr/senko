@@ -13,7 +13,8 @@ contribute to this repository.
   webhook alerts (`notify.py`: new Critical findings, finished/failed runs; webhook URL is write-only).
 - STEP 8-10: finding register + status per target (`findings.py`, table `finding_states`, key =
   hash of title + method + endpoint path), CSV export (formula-injection safe), admin password +
-  signed session cookie (`admin.py`, `SENKO_ADMIN_PASSWORD`, `SENKO_SESSION_HOURS`; /api/health,
+  signed session cookie (`admin.py`, `SENKO_ADMIN_PASSWORD`, `SENKO_SESSION_HOURS`; locked until the
+  first password, set with the setup token from the log; `SENKO_ALLOW_NO_PASSWORD=1` = open; /api/health,
   /api/auth/* and /api/worker/* stay open), Traffic tab (`traffic.py` reads `traffic.jsonl` +
   `traffic_raw.jsonl` that `strix/core/traffic_log.py` copies from the sandbox's Caido history when
   `SENKO_TRAFFIC=1`), reports (`report.py`: Markdown source, HTML via markdown-it with html off).

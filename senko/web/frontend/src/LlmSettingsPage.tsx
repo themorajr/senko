@@ -89,7 +89,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
       } else setNotice("Profile saved.");
       await reload(id);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setError(e instanceof ApiError ? e.problems.map((p) => p.message).join(" ") || e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -101,7 +101,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
       await api.deleteProfile(current.id);
       await reload();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setError(e instanceof ApiError ? e.problems.map((p) => p.message).join(" ") || e.message : String(e));
     }
   };
 
@@ -187,7 +187,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
             label="API key"
             hint={
               current?.api_key_set
-                ? `A key is saved (${current.api_key_hint || "hidden"}). Leave empty to keep it.`
+                ? `A key is saved (${current.api_key_hint || "hidden"}). Leave empty to keep it; type it again if you change the gateway URL.`
                 : "Stored on the Senko server only. It is never sent back to the browser."
             }
           >

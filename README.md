@@ -31,7 +31,7 @@ Senko keeps the Strix engine underneath and adds:
 - Finding status per target (open, retest, fixed, accepted risk, false positive) that carries across runs, with a "still found / not found again" result after a retest, and CSV export per target or tenant
 - Report export as HTML and Markdown, per target and per tenant (severity summary, findings, write-ups, run history)
 - A Traffic tab: every HTTP request the agents sent through the sandbox proxy, filterable, with out-of-scope requests marked red and the raw request/response on click
-- An optional admin password for the web UI (set it on the Security page, or with `SENKO_ADMIN_PASSWORD`)
+- An admin password for the web UI (set on first start with the setup token from the server log, or with `SENKO_ADMIN_PASSWORD`)
 
 ## Requirements
 
@@ -207,6 +207,7 @@ upstream updates merge cleanly. Common ones:
 | `STRIX_TELEMETRY` | Off by default in Senko |
 | `SENKO_ADMIN_PASSWORD` | Web UI admin password (overrides the one set on the Security page) |
 | `SENKO_SESSION_HOURS` | How long a web UI sign-in lasts (default 12) |
+| `SENKO_ALLOW_NO_PASSWORD` | `1` lets the web UI run without a password (local development only) |
 
 ## License
 

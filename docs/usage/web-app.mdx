@@ -16,7 +16,8 @@ After `git pull`, run the same two commands again.
 
 ## First steps
 
-1. **Security**: set the admin password (or `SENKO_ADMIN_PASSWORD` in `.env`, which wins).
+1. **Admin password**: the UI is locked until it has one. Open it, enter the setup token from
+   `docker compose logs api` and choose a password (or set `SENKO_ADMIN_PASSWORD` in `.env`, which wins).
 2. **LLM Settings**: gateway URL and API key, **Fetch models**, pick a default model. Several
    profiles can be saved; OpenRouter gets provider routing and reasoning settings.
 3. **Tenants → New tenant**: one tenant per client.
@@ -79,10 +80,14 @@ at most 60 raw copies every 4 seconds (later requests of a burst are listed with
 
 ## Admin password
 
-One password protects the UI and the API. Without one, Senko shows a warning on every page.
+One password protects the UI and the API. Until it has one, Senko is locked: the first screen asks
+for the one-time setup token that the server prints to its log (`docker compose logs api`) and
+writes to `admin-setup-token` in the data folder, so nobody else who reaches the port can claim it.
 
-- Set, change or remove it on the **Security** page, or set `SENKO_ADMIN_PASSWORD` in `.env`
-  (then the page cannot change it).
+- Set it on that first screen, change it on the **Security** page, or set `SENKO_ADMIN_PASSWORD`
+  in `.env` (then the page cannot change it).
+- `SENKO_ALLOW_NO_PASSWORD=1` brings back the old open mode (local development only); only then can
+  the password be removed.
 - A sign-in lasts `SENKO_SESSION_HOURS` (default 12). Changing the password signs every browser out.
 - After 5 wrong passwords, a client address waits 30 seconds, doubling up to 15 minutes.
 - The run containers use their own per-task tokens, not the password.

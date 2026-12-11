@@ -3,8 +3,71 @@ import { KeyRound, LogOut, Lock, ShieldAlert, ShieldCheck, Zap } from "lucide-re
 import { api, ApiError, type AuthStatus, type Problem } from "./api";
 import { Button, Card, ErrorBox, Field, inputClass } from "./ui";
 
-/** Full-screen sign-in shown when an admin password is set and this browser has no session. */
-export function LoginPage({ onDone }: { onDone: (s: AuthStatus) => void }) {
+/** Full-screen first-password setup, shown while the server has no admin password. */
+function SetupForm({ status, onDone }: { status: AuthStatus; onDone: (s: AuthStatus) => void }) {
+  const [token, setToken] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setProblems([]);
+    setError(null);
+    if (next !== again) {
+      setProblems([{ field: "again", message: "The two passwords differ." }]);
+      return;
+    }
+    setBusy(true);
+    try {
+      onDone(await api.setPassword("", next, token.trim()));
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setProblems(err.problems);
+        setError(err.problems.length ? null : err.message);
+      } else setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-panel/90 p-8 shadow-[0_0_60px_rgba(31,182,255,0.12)]">
+      <div className="flex items-center gap-2">
+        <Zap className="bolt-glow h-6 w-6 text-bolt" />
+        <span className="text-xl font-semibold tracking-tight text-white">Senko</span>
+      </div>
+      <div>
+        <h1 className="text-lg font-semibold text-white">Set the admin password</h1>
+        <p className="mt-1 text-sm text-slate-400">
+          Senko is locked until it has a password. The setup token is in the server log: run{" "}
+          <code className="text-slate-200">docker compose logs api</code> (or read <code className="text-slate-200">admin-setup-token</code> in the data folder).
+        </p>
+      </div>
+      <Field label="Setup token" name="setup_token" problems={problems}>
+        <input autoFocus autoComplete="off" spellCheck={false} className={inputClass} value={token} onChange={(e) => setToken(e.target.value)} />
+      </Field>
+      <Field label="New password" name="new" problems={problems} hint={`At least ${status.min_length} characters. A passphrase of a few words works well.`}>
+        <input type="password" autoComplete="new-password" className={inputClass} value={next} onChange={(e) => setNext(e.target.value)} />
+      </Field>
+      <Field label="New password again" name="again" problems={problems}>
+        <input type="password" autoComplete="new-password" className={inputClass} value={again} onChange={(e) => setAgain(e.target.value)} />
+      </Field>
+      <ErrorBox message={error} />
+      <Button type="submit" disabled={busy || !token.trim() || !next}>
+        <KeyRound className="h-4 w-4" /> {busy ? "Saving…" : "Set password and open Senko"}
+      </Button>
+      <p className="text-xs text-slate-500">
+        Or set <code>SENKO_ADMIN_PASSWORD</code> in <code>.env</code> and run <code>docker compose up -d</code>.
+      </p>
+    </form>
+  );
+}
+
+/** Full-screen sign-in (or first-password setup) shown when this browser has no session. */
+export function LoginPage({ status, onDone }: { status: AuthStatus; onDone: (s: AuthStatus) => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -22,6 +85,14 @@ export function LoginPage({ onDone }: { onDone: (s: AuthStatus) => void }) {
       setBusy(false);
     }
   };
+
+  if (status.setup_required) {
+    return (
+      <div className="senko-backdrop flex min-h-full items-center justify-center p-6">
+        <SetupForm status={status} onDone={onDone} />
+      </div>
+    );
+  }
 
   return (
     <div className="senko-backdrop flex min-h-full items-center justify-center p-6">
@@ -171,13 +242,13 @@ export default function SecurityPage({ status, onChange }: { status: AuthStatus 
               <Button type="submit" disabled={busy || !next}>
                 <Lock className="h-4 w-4" /> {status.enabled ? "Change password" : "Set password"}
               </Button>
-              {status.enabled && (
+              {status.enabled && status.open_allowed && (
                 <Button kind="danger" onClick={remove} disabled={busy || !current}>
                   Remove password
                 </Button>
               )}
             </div>
-            {status.enabled && <p className="text-xs text-slate-500">Removing the password needs the current password too.</p>}
+            {status.enabled && status.open_allowed && <p className="text-xs text-slate-500">Removing the password needs the current password too.</p>}
           </Card>
         </form>
       )}
