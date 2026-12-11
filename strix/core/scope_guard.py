@@ -241,6 +241,17 @@ class ScopeGuard:
                     return True
         return False
 
+    def allows_url(self, url: str) -> bool:
+        """Senko asset map: is this URL in Scope and not Excluded? (no allow-list hosts)"""
+        host = _url_host(url)
+        if not host:
+            return False
+        normalized = _normalize_url(url)
+        in_scope = (host not in self.allow and self._in_scope(host)) or any(
+            rule.url_prefix and normalized.startswith(rule.url_prefix) for rule in self.scope
+        )
+        return in_scope and not self._excluded(host) and not self._excluded_url([url])
+
     def _excluded(self, host: str) -> str | None:
         ip = _as_ip(host)
         for rule in self.exclude:

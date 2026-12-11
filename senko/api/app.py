@@ -45,6 +45,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from senko.api.assets import build_assets
 from senko.api.auth import (
     OTP_MODES,
     empty_auth,
@@ -1383,6 +1384,22 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.get("/api/runs/{run_id}/flow")
     def run_flow(run_id: str) -> dict[str, Any]:
         return _flow_payload(_run_or_404(run_id))
+
+    @app.get("/api/targets/{target_id}/assets")
+    def target_assets(target_id: str) -> dict[str, Any]:
+        """The target's scoped asset map from its mission/blackboard runs (STEP 7C-2)."""
+        target = _target_or_404(target_id)
+        runs = [
+            r
+            for r in store.list_runs(target_id=target_id)
+            if r["mode"] in ("mission", "blackboard")
+        ]
+        facts = [f for r in runs for f in board.facts(r["id"])]
+        findings = [f for r in runs for f in board.findings(r["id"])]
+        payload = build_assets(target, facts, findings)
+        payload["runs"] = len(runs)
+        secrets_seen = sorted({v for r in runs for v in load_redactions(data / "runs" / r["id"])})
+        return dict(redact(payload, secrets_seen))
 
     @app.get("/api/targets/{target_id}/live")
     def target_live(target_id: str, run_id: str | None = None) -> dict[str, Any]:
