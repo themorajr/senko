@@ -31,6 +31,10 @@ export interface AuthStatus {
   set_at: string | null;
   session_hours: number;
   min_length: number;
+  /** No password yet: the API is locked until one is set with the server's setup token. */
+  setup_required: boolean;
+  /** SENKO_ALLOW_NO_PASSWORD=1 on the server: running without a password is allowed. */
+  open_allowed: boolean;
 }
 
 export interface TrafficRow {
@@ -564,7 +568,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && (data as { detail?: unknown }).detail === "login required") {
+  const authDetail = (data as { detail?: unknown }).detail;
+  if (res.status === 401 && (authDetail === "login required" || authDetail === "setup required")) {
     window.dispatchEvent(new Event(LOGIN_EVENT));
   }
   if (!res.ok) {
@@ -590,7 +595,8 @@ export const api = {
   authStatus: () => call<AuthStatus>("GET", "/api/auth/status"),
   login: (password: string) => call<AuthStatus>("POST", "/api/auth/login", { password }),
   logout: () => call<AuthStatus>("POST", "/api/auth/logout"),
-  setPassword: (current: string, next: string) => call<AuthStatus>("PUT", "/api/auth/password", { current, new: next }),
+  setPassword: (current: string, next: string, setupToken = "") =>
+    call<AuthStatus>("PUT", "/api/auth/password", { current, new: next, setup_token: setupToken }),
   clearPassword: (current: string) => call<AuthStatus>("DELETE", "/api/auth/password", { current }),
   targetRegister: (id: string) =>
     call<{ run_id: null; view: "all"; findings: Finding[] }>("GET", `/api/targets/${id}/findings?view=all`),

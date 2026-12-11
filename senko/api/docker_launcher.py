@@ -15,6 +15,10 @@ How a run is laid out::
 - The worker and its sandbox share one Docker network (``senko-runs`` by default):
   the engine reaches the sandbox's tool server by container IP on that network,
   which works from inside a container, unlike a host port published on 127.0.0.1.
+- The API is NOT on that network (v0.8.1): a sandbox runs whatever the agent types,
+  so it must not reach the API. The worker also joins the API's own network
+  (``SENKO_CONTROL_NETWORK``, ``senko-control`` in docker-compose.yml) to report to
+  the Blackboard; the sandbox stays on ``senko-runs`` only.
 - The handle is the worker container's name, so a run survives an API restart:
   the API finds the container again and reads its exit code.
 
@@ -23,6 +27,7 @@ Configuration (environment of the API process, all optional):
 ``SENKO_WORKER_IMAGE``     worker image (default ``senko-worker:latest``)
 ``SENKO_SANDBOX_IMAGE``    tool sandbox image the engine starts (default ``senko-sandbox:latest``)
 ``SENKO_RUN_NETWORK``      network shared by a worker and its sandbox (default ``senko-runs``)
+``SENKO_CONTROL_NETWORK``  network the worker also joins to reach the API (unset = none)
 ``SENKO_DATA_VOLUME``      named volume or host path holding the data dir
                            (default: the data dir itself, bind-mounted)
 ``SENKO_DOCKER_SOCKET``    socket path given to the worker (default ``/var/run/docker.sock``)
@@ -155,6 +160,7 @@ class DockerLauncher:
             sandbox_image or env.get("SENKO_SANDBOX_IMAGE") or DEFAULT_SANDBOX_IMAGE
         )
         self.network = network or env.get("SENKO_RUN_NETWORK") or DEFAULT_NETWORK
+        self.control_network = env.get("SENKO_CONTROL_NETWORK", "").strip() or None
         self.data_volume = data_volume or env.get("SENKO_DATA_VOLUME") or str(self.data_dir)
         self.docker_socket = docker_socket or env.get("SENKO_DOCKER_SOCKET") or DEFAULT_SOCKET
         self.mem_limit = env.get("SENKO_WORKER_MEM_LIMIT", "").strip() or None
@@ -318,7 +324,7 @@ class DockerLauncher:
             if stale is not None:  # a previous attempt with the same run id
                 stale.remove(force=True)
             try:
-                container = self.client.containers.run(**kwargs)
+                container = self._run(kwargs)
             except Exception as exc:
                 if type(exc).__name__ == "ImageNotFound":
                     msg = (
@@ -329,6 +335,32 @@ class DockerLauncher:
                 raise
         logger.info("run %s started in container %s", spec.run_id, container.name)
         return f"{HANDLE_PREFIX}{container.name}"
+
+    def _run(self, kwargs: dict[str, Any]) -> Any:
+        """Create and start the worker; with a control network, join it before the start."""
+        if not self.control_network:
+            return self.client.containers.run(**kwargs)
+        from docker.errors import NotFound  # noqa: PLC0415
+
+        try:
+            control = self.client.networks.get(self.control_network)
+        except NotFound as exc:
+            msg = (
+                f"Docker network {self.control_network} (SENKO_CONTROL_NETWORK) not found. "
+                "It is the API's own network: run `docker compose up -d` again."
+            )
+            raise RuntimeError(msg) from exc
+        container = self.client.containers.create(
+            **{k: v for k, v in kwargs.items() if k != "detach"}
+        )
+        try:
+            control.connect(container)
+            container.start()
+        except Exception:
+            with contextlib.suppress(Exception):
+                container.remove(force=True)
+            raise
+        return container
 
     def poll(self, handle: str) -> int | None:
         if handle in self._exit_codes:

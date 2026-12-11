@@ -332,6 +332,8 @@ class LoginIn(BaseModel):
 class PasswordIn(BaseModel):
     current: str = Field(default="", max_length=200)
     new: str = Field(default="", max_length=200)
+    # First password only (no password yet): the token the server printed to its log.
+    setup_token: str = Field(default="", max_length=200)
 
 
 class FindingStatusIn(BaseModel):
@@ -452,10 +454,38 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             raise HTTPException(status_code=404, detail="LLM profile not found")
         return profile
 
+    def _same_gateway(a: str | None, b: str | None) -> bool:
+        return (a or "").strip().rstrip("/").lower() == (b or "").strip().rstrip("/").lower()
+
+    def _key_for(current: dict[str, Any], gateway_url: str | None, api_key: str | None) -> str:
+        """The API key to use with ``gateway_url``: the stored key only for its own gateway.
+
+        A stored key is never sent to a different gateway: whoever changes the URL
+        must type the key again, or the key could be pointed at a server that
+        records it (the key is write-only everywhere else).
+        """
+        if api_key is not None:
+            return api_key
+        stored = str(current.get("api_key") or "")
+        if (
+            stored
+            and gateway_url is not None
+            and not _same_gateway(gateway_url, current.get("gateway_url"))
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=[
+                    {
+                        "field": "api_key",
+                        "message": "Enter the API key again: the gateway URL changed.",
+                    }
+                ],
+            )
+        return stored
+
     def update_profile(current: dict[str, Any], body: LlmSettingsIn) -> dict[str, Any]:
         update = body.model_dump()
-        if body.api_key is None:
-            update["api_key"] = current.get("api_key", "")
+        update["api_key"] = _key_for(current, body.gateway_url, body.api_key)
         update["provider_routing"] = ", ".join(routing_slugs(body.provider_routing))
         if update["gateway_url"] != current.get("gateway_url"):
             update["models"] = []
@@ -465,7 +495,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     def fetch_into(current: dict[str, Any], body: FetchModelsIn) -> dict[str, Any]:
         gateway = body.gateway_url or current["gateway_url"]
-        key = body.api_key if body.api_key is not None else current["api_key"]
+        key = _key_for(current, gateway, body.api_key)
         provider = body.provider or current["provider"]
         try:
             models, limits = fetch_model_list(gateway, key, provider)
@@ -712,6 +742,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        admin.announce()  # no password yet: print the setup token to the log
         thread = threading.Thread(target=poll_loop, name="senko-run-sync", daemon=True)
         thread.start()
         try:
@@ -721,23 +752,24 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.8.0", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.8.1", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
     app.state.notifier = notifier
-    admin = AdminAuth(store)
+    admin = AdminAuth(store, data)
     app.state.admin = admin
 
     @app.middleware("http")
     async def require_admin(request: Request, call_next: Any) -> Any:
-        """Once an admin password is set, the API answers only signed-in browsers."""
+        """The API answers only signed-in browsers (and nobody before the first password)."""
         if (
             needs_login(request.url.path)
-            and admin.enabled()
+            and not admin.is_open()
             and not admin.valid(request.cookies.get(SESSION_COOKIE))
         ):
-            return JSONResponse({"detail": "login required"}, status_code=401)
+            detail = "setup required" if admin.setup_required() else "login required"
+            return JSONResponse({"detail": detail}, status_code=401)
         return await call_next(request)
 
     def runs_of(**where: str) -> list[dict[str, Any]]:
@@ -775,7 +807,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 status_code=429, detail=f"Too many wrong passwords. Try again in {int(wait) + 1} s."
             )
         if not admin.enabled():
-            return admin.status(None)
+            if admin.is_open():
+                return admin.status(None)
+            raise HTTPException(
+                status_code=409, detail="No admin password yet: set one with the setup token."
+            )
         if not admin.check(body.password):
             admin.failed(client)
             raise HTTPException(status_code=401, detail="Wrong password.")
@@ -788,8 +824,25 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         response.delete_cookie(SESSION_COOKIE, path="/")
         return {**admin.status(None), "authenticated": not admin.enabled()}
 
-    def _require_current(request: Request, current: str) -> None:
+    def _require_current(request: Request, current: str, setup_token: str) -> None:
         if not admin.enabled():
+            if admin.open_allowed():
+                return
+            # First password: only whoever can read the server log (or data dir) may set it.
+            client = _client(request)
+            if admin.wait_seconds(client) > 0 or not admin.check_setup_token(setup_token):
+                admin.failed(client)
+                raise HTTPException(
+                    status_code=422,
+                    detail=[
+                        {
+                            "field": "setup_token",
+                            "message": "Wrong setup token. Find it in the server log "
+                            "(docker compose logs api) or the admin-setup-token file.",
+                        }
+                    ],
+                )
+            admin.succeeded(client)
             return
         if not admin.valid(request.cookies.get(SESSION_COOKIE)):
             raise HTTPException(status_code=401, detail="login required")
@@ -805,7 +858,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.put("/api/auth/password")
     def set_password(body: PasswordIn, request: Request, response: Response) -> dict[str, Any]:
         """Set the first password (no login yet) or change it (needs the current one)."""
-        _require_current(request, body.current)
+        _require_current(request, body.current, body.setup_token)
         try:
             admin.set_password(body.new)
         except AdminError as exc:
@@ -817,12 +870,13 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     @app.delete("/api/auth/password")
     def clear_password(body: PasswordIn, request: Request, response: Response) -> dict[str, Any]:
-        _require_current(request, body.current)
+        _require_current(request, body.current, body.setup_token)
         try:
             admin.clear_password()
         except AdminError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         response.delete_cookie(SESSION_COOKIE, path="/")
+        admin.announce()  # locked again until a new password: print a new setup token
         return admin.status(None)
 
     # -- meta / settings ---------------------------------------------------

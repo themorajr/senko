@@ -5,8 +5,13 @@ login endpoints and the ``/api/worker/*`` endpoints, which run containers call
 with their own per-task token). It is not a user system: there is one admin.
 
 - The password comes from ``SENKO_ADMIN_PASSWORD`` (then it cannot be changed in
-  the UI), or is set on the Security page and stored as a scrypt hash in the
-  ``admin`` setting. With neither, Senko stays open and the UI warns about it.
+  the UI), or is set in the web UI and stored as a scrypt hash in the ``admin``
+  setting.
+- With neither, the API is locked (v0.8.1): only the first-password form works,
+  and it needs the one-time *setup token* that the server prints to its log and
+  writes to ``<data>/admin-setup-token``. So nobody else who reaches the port (a
+  browser tab on another site, or an agent's sandbox) can claim Senko first.
+  ``SENKO_ALLOW_NO_PASSWORD=1`` restores the old open mode (local development).
 - A login sets an HttpOnly, SameSite=Strict cookie holding an HMAC-signed expiry
   (``SENKO_SESSION_HOURS``, default 12). Changing or removing the password rotates
   the signing key, which signs every browser out.
@@ -20,8 +25,10 @@ import hashlib
 import hmac
 import os
 import secrets
+import sys
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 
@@ -31,6 +38,8 @@ if TYPE_CHECKING:
 
 SETTINGS_KEY = "admin"
 ENV_PASSWORD = "SENKO_ADMIN_PASSWORD"  # noqa: S105  # nosec B105 - a variable name
+ENV_ALLOW_OPEN = "SENKO_ALLOW_NO_PASSWORD"
+SETUP_TOKEN_FILE = "admin-setup-token"  # noqa: S105  # nosec B105 - a file name
 COOKIE = "senko_session"
 MIN_LENGTH = 10
 MAX_LENGTH = 200
@@ -81,11 +90,13 @@ def session_hours() -> float:
 class AdminAuth:
     """Password check, session cookies and login throttling."""
 
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, data_dir: Path | str | None = None) -> None:
         self.store = store
+        self.data_dir = Path(data_dir) if data_dir is not None else None
         self._lock = threading.Lock()
         self._fails: dict[str, tuple[int, float]] = {}
         self._cache: dict[str, Any] | None = None
+        self._setup_token: str | None = None
 
     # -- configuration -------------------------------------------------------
 
@@ -107,6 +118,72 @@ class AdminAuth:
     def enabled(self) -> bool:
         return bool(self.env_password() or self._setting().get("hash"))
 
+    @staticmethod
+    def open_allowed() -> bool:
+        """``SENKO_ALLOW_NO_PASSWORD=1``: no password means an open API (development only)."""
+        return os.environ.get(ENV_ALLOW_OPEN, "").strip().lower() in ("1", "true", "yes")
+
+    def setup_required(self) -> bool:
+        """No password yet and open mode not allowed: the API waits for the first password."""
+        return not self.enabled() and not self.open_allowed()
+
+    def is_open(self) -> bool:
+        """The API answers without a session (no password and open mode allowed)."""
+        return not self.enabled() and self.open_allowed()
+
+    # -- first-password setup token ------------------------------------------------
+
+    def _token_path(self) -> Path | None:
+        return self.data_dir / SETUP_TOKEN_FILE if self.data_dir is not None else None
+
+    def setup_token(self) -> str:
+        """The one-time token that the first-password form needs (made once per process)."""
+        with self._lock:
+            if self._setup_token is None:
+                self._setup_token = secrets.token_urlsafe(18)
+                path = self._token_path()
+                if path is not None:
+                    try:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(self._setup_token + "\n", encoding="utf-8")
+                        path.chmod(0o600)
+                    except OSError:
+                        pass  # the log line below still carries it
+            return self._setup_token
+
+    def check_setup_token(self, token: str) -> bool:
+        return bool(token) and hmac.compare_digest(
+            token.strip().encode("utf-8"), self.setup_token().encode("utf-8")
+        )
+
+    def announce(self) -> None:
+        """Print the setup token to the server log when Senko waits for its first password."""
+        if not self.setup_required():
+            return
+        token = self.setup_token()
+        where = self._token_path()
+        lines = [
+            "",
+            "=" * 72,
+            "Senko has no admin password yet. The web UI is locked until you set one.",
+            f"Setup token: {token}",
+        ]
+        if where is not None:
+            lines.append(f"(also saved in {where})")
+        lines += [
+            "Open the web UI, enter this token and choose a password.",
+            "=" * 72,
+            "",
+        ]
+        sys.stderr.write("\n".join(lines) + "\n")
+        sys.stderr.flush()
+
+    def _forget_setup_token(self) -> None:
+        self._setup_token = None
+        path = self._token_path()
+        if path is not None:
+            path.unlink(missing_ok=True)
+
     def _secret(self) -> bytes:
         with self._lock:
             setting = self._setting()
@@ -119,7 +196,9 @@ class AdminAuth:
         setting = self._setting()
         return {
             "enabled": self.enabled(),
-            "authenticated": not self.enabled() or self.valid(token),
+            "authenticated": self.is_open() or (self.enabled() and self.valid(token)),
+            "setup_required": self.setup_required(),
+            "open_allowed": self.open_allowed(),
             "env_managed": bool(self.env_password()),
             "set_at": setting.get("set_at"),
             "session_hours": session_hours(),
@@ -150,6 +229,7 @@ class AdminAuth:
                     "set_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 }
             )
+            self._forget_setup_token()
 
     def clear_password(self) -> None:
         if self.env_password():
@@ -166,11 +246,11 @@ class AdminAuth:
         return f"{body}.{sig}"
 
     def valid(self, token: str | None) -> bool:
-        if not token or token.count(".") != 2:
+        if not token or token.count(".") != 2 or not token.isascii():
             return False
         expires, nonce, sig = token.split(".")
         want = hmac.new(self._secret(), f"{expires}.{nonce}".encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, want):
+        if not hmac.compare_digest(sig.encode(), want.encode()):
             return False
         try:
             return int(expires) > time.time()
@@ -209,4 +289,12 @@ def needs_login(path: str) -> bool:
     return not any(path == p or (p.endswith("/") and path.startswith(p)) for p in OPEN_PATHS)
 
 
-__all__ = ["COOKIE", "AdminAuth", "AdminError", "hash_password", "needs_login", "verify_hash"]
+__all__ = [
+    "COOKIE",
+    "ENV_ALLOW_OPEN",
+    "AdminAuth",
+    "AdminError",
+    "hash_password",
+    "needs_login",
+    "verify_hash",
+]

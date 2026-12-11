@@ -56,14 +56,20 @@ export default function App() {
   const [route, setRoute] = useState<Route>(parseHash);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
-  const signedIn = !!auth && (!auth.enabled || auth.authenticated);
+  const signedIn = !!auth && auth.authenticated;
 
   useEffect(() => {
     api
       .authStatus()
       .then(setAuth)
-      .catch(() => setAuth({ enabled: false, authenticated: true, env_managed: false, set_at: null, session_hours: 12, min_length: 10 }));
-    const onLogin = () => setAuth((a) => (a ? { ...a, enabled: true, authenticated: false } : a));
+      .catch(() =>
+        setAuth({ enabled: false, authenticated: true, env_managed: false, set_at: null, session_hours: 12, min_length: 10, setup_required: false, open_allowed: true }),
+      );
+    const onLogin = () =>
+      api
+        .authStatus()
+        .then(setAuth)
+        .catch(() => setAuth((a) => (a ? { ...a, authenticated: false } : a)));
     window.addEventListener(LOGIN_EVENT, onLogin);
     const onHash = () => setRoute(parseHash());
     window.addEventListener("hashchange", onHash);
@@ -98,7 +104,7 @@ export default function App() {
   ] as const;
 
   if (!auth) return <div className="senko-backdrop min-h-full" />;
-  if (!signedIn) return <LoginPage onDone={setAuth} />;
+  if (!signedIn) return <LoginPage status={auth} onDone={setAuth} />;
 
   return (
     <div className="flex min-h-full">

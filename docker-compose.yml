@@ -14,6 +14,10 @@
 # run; the worker starts that run's tool sandbox on the senko-runs network.
 # Anyone who can reach the API can start containers on this host, so the port is
 # bound to 127.0.0.1 by default. Set SENKO_BIND=0.0.0.0 to open it on your LAN.
+# The web UI stays locked until it has an admin password: set SENKO_ADMIN_PASSWORD
+# in .env, or open the UI and enter the setup token from `docker compose logs api`.
+# Networks: the api is on "control" (with each run's worker) but NOT on "runs",
+# where the agents' tool sandboxes live, so an agent cannot call the API.
 name: senko
 
 services:
@@ -58,6 +62,8 @@ services:
       SENKO_WORKER_IMAGE: senko-worker:${SENKO_TAG:-latest}
       SENKO_SANDBOX_IMAGE: senko-sandbox:${SENKO_TAG:-latest}
       SENKO_RUN_NETWORK: senko-runs
+      # Workers also join this network to report to the API; sandboxes never do.
+      SENKO_CONTROL_NETWORK: senko-control
       # Whitebox targets: the folder the Browse button shows (see volumes below).
       SENKO_SOURCES_DIR: /sources
       # Web UI password (optional). Empty = set it on the Security page instead.
@@ -84,7 +90,7 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - default
-      - runs
+      - control
     healthcheck:
       test:
         - CMD
@@ -119,8 +125,12 @@ services:
     network_mode: none
 
 networks:
+  # Workers and their tool sandboxes (created by the API when the first run starts).
   runs:
     name: senko-runs
+  # The API and the workers only. Sandboxes are never attached.
+  control:
+    name: senko-control
 
 volumes:
   senko-data:
