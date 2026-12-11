@@ -131,7 +131,11 @@ export default function CoveragePanel({ runs, runId, onPickRun }: { runs: Run[];
 
       {cov && !cov.total && (
         <Card className="text-sm text-slate-500">
-          {live ? "No coverage recorded yet. Agents record each surface they test as they go." : "This run recorded no coverage."}
+          {live
+            ? "No coverage recorded yet. Agents record each surface they test as they go."
+            : run?.mode === "mission"
+              ? "This run recorded no coverage. Mission runs before v0.7.8 did not ask the team to record it; the endpoints it mapped are on the Assets tab."
+              : "This run recorded no coverage."}
         </Card>
       )}
       {entries.length > 0 && (
@@ -189,8 +193,8 @@ const COLS: Col[] = [
   { key: "findings", label: "Findings", better: "high", show: (r) => String(r.findings), hint: `filed findings, without ${roleStyle("verifier").label}'s false positives` },
   { key: "verified", label: "Verified", better: "high", show: (r) => String(r.verified), hint: `findings ${roleStyle("verifier").label} reproduced (Mission only)` },
   { key: "surfaces", label: "Surfaces", better: "high", show: (r) => String(r.surfaces), hint: "surfaces in the coverage ledger" },
-  { key: "endpoints", label: "Endpoints", better: "high", show: (r) => String(r.endpoints), hint: "distinct endpoint paths in coverage and findings" },
-  { key: "still_open", label: "Still open", better: "low", show: (r) => String(r.still_open), hint: "coverage items left for follow-up" },
+  { key: "endpoints", label: "Endpoints", better: "high", show: (r) => String(r.endpoints), hint: "distinct in-scope endpoint paths the run found: coverage rows, findings and (Mission) endpoints mapped on the Grid" },
+  { key: "still_open", label: "Still open", better: "low", show: (r) => (r.still_open == null ? "-" : String(r.still_open)), hint: "coverage rows left for follow-up (- = no coverage recorded)" },
 ];
 
 const MODE_NAMES: Record<RunMode, string> = { mission: "Mission", strix: "Classic", blackboard: "Blackboard" };

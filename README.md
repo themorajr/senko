@@ -166,7 +166,9 @@ closed (finding reported, no issue found, ruled out, not applicable, or still op
 reason). It updates live during a run and shows the final record with any gaps afterwards.
 The **Runs** tab starts with **Compare runs**: finished runs of the target side by side
 (duration, cost, findings, verified findings, surfaces reviewed, endpoints, items still open, and
-an average per mode), for benchmarks such as a Mission run against a Classic run on testfire.
+an average per mode). Endpoints = distinct in-scope paths named in coverage rows and findings, plus,
+for Mission runs, the endpoints mapped on the Grid. Mission agents record coverage like Classic ones
+(required in their role prompts since v0.7.8), for benchmarks such as a Mission run against a Classic run on testfire.
 In a mission run, Agent flow colours each agent by role (Nexus, Cortex, Striker, Sentinel).
 
 Data: with Docker Compose, a PostgreSQL database (service `db`, volume `senko-pg`); on the first
