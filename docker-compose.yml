@@ -75,6 +75,8 @@ services:
       # Optional caps per run (worker / tool sandbox), e.g. 4g and 2:
       SENKO_WORKER_MEM_LIMIT: ${SENKO_WORKER_MEM_LIMIT:-}
       SENKO_WORKER_CPUS: ${SENKO_WORKER_CPUS:-}
+      # Traffic tab: requests a run records before it only counts them (0 = no cap).
+      SENKO_TRAFFIC_MAX: ${SENKO_TRAFFIC_MAX:-}
       STRIX_SANDBOX_MEM_LIMIT: ${STRIX_SANDBOX_MEM_LIMIT:-}
       STRIX_SANDBOX_CPUS: ${STRIX_SANDBOX_CPUS:-}
     volumes:
