@@ -140,7 +140,7 @@ export default function TrafficPanel({
       {page && page.ready && (
         <div className="overflow-x-auto rounded-xl border border-line">
           <table className="w-full text-left text-sm">
-            <thead className="bg-panel text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-panel senko-eyebrow text-slate-500">
               <tr>
                 <th className="px-3 py-2">Time</th>
                 <th className="px-3 py-2">Method</th>
@@ -189,7 +189,7 @@ export default function TrafficPanel({
 
       {s && s.hosts.length > 0 && (
         <Card>
-          <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <p className="mb-2 flex items-center gap-1.5 senko-eyebrow text-slate-400">
             <Globe className="h-3.5 w-3.5" /> Hosts
           </p>
           <div className="flex flex-wrap gap-2">
@@ -235,7 +235,7 @@ function RequestDrawer({ targetId, runId, requestId, onClose }: { targetId: stri
           <div className="mt-5 space-y-4">
             {(["request", "response"] as const).map((part) => (
               <section key={part}>
-                <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-bolt">{part}</h3>
+                <h3 className="mb-1.5 senko-eyebrow text-bolt">{part}</h3>
                 <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-panel p-3 font-mono text-xs text-slate-200">
                   {req.raw?.[part] || "(empty)"}
                 </pre>

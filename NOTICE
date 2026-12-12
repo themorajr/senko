@@ -38,3 +38,14 @@ Third-party data
 senko/api/data/wstg.json holds test IDs, names and links from the OWASP Web
 Security Testing Guide (https://github.com/OWASP/wstg), (c) The OWASP
 Foundation, licensed CC BY-SA 4.0. See senko/api/data/WSTG-NOTICE.md.
+
+-------------------------------------------------------------------------
+Bundled fonts (web UI)
+-------------------------------------------------------------------------
+
+The web UI ships these fonts inside senko/web/static (from the @fontsource
+npm packages), each under the SIL Open Font License 1.1
+(https://openfontlicense.org):
+  - Chakra Petch, (c) Cadson Demak
+  - IBM Plex Sans and IBM Plex Sans Thai, (c) IBM Corp.
+  - JetBrains Mono, (c) The JetBrains Mono Project Authors

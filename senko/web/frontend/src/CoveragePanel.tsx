@@ -73,7 +73,7 @@ export default function CoveragePanel({ runs, runId, onPickRun }: { runs: Run[];
     <div className="space-y-4">
       <Card className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-xs font-semibold uppercase tracking-wide text-bolt">Coverage</p>
+          <p className="senko-eyebrow text-bolt">Coverage</p>
           <select className={inputClass + " !w-auto !py-1 text-xs"} value={shown} onChange={(e) => onPickRun(e.target.value)} aria-label="Run">
             {started.map((r) => (
               <option key={r.id} value={r.id}>
@@ -143,7 +143,7 @@ export default function CoveragePanel({ runs, runId, onPickRun }: { runs: Run[];
       {entries.length > 0 && (
         <div className="overflow-hidden rounded-xl border border-line">
           <table className="w-full text-left text-sm">
-            <thead className="bg-white/[0.03] text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-white/[0.03] senko-eyebrow text-slate-500">
               <tr>
                 <th className="px-3 py-2">Surface</th>
                 <th className="px-3 py-2">Tested for</th>
@@ -237,7 +237,7 @@ export function ComparePanel({ targetId, refreshKey }: { targetId: string; refre
   return (
     <Card className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-bolt">
+        <p className="inline-flex items-center gap-1.5 senko-eyebrow text-bolt">
           <Scale className="h-4 w-4" /> Compare runs
         </p>
         <span className="text-xs text-slate-500">Finished runs side by side, e.g. a Mission and a Classic run on the same target. Best value in each column is highlighted.</span>
@@ -250,7 +250,7 @@ export function ComparePanel({ targetId, refreshKey }: { targetId: string; refre
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="text-xs uppercase tracking-wide text-slate-500">
+            <thead className="senko-eyebrow text-slate-500">
               <tr>
                 <th className="px-2 py-1.5">Run</th>
                 <th className="px-2 py-1.5">Mode</th>
@@ -337,7 +337,7 @@ function WstgPanel({ runId, refresh }: { runId: string; refresh: number }) {
   return (
     <Card className="space-y-3">
       <div className="flex flex-wrap items-baseline gap-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-bolt">OWASP WSTG</p>
+        <p className="senko-eyebrow text-bolt">OWASP WSTG</p>
         <span className="text-sm text-slate-300">
           <b className="text-white">{t.finding + t.reviewed}</b> of {t.finding + t.reviewed + t.not_seen} tests touched
         </span>

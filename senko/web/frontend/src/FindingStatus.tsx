@@ -67,7 +67,7 @@ export function StatusEditor({ targetId, finding, onSaved }: { targetId: string;
 
   return (
     <section className="mt-5 space-y-2 rounded-lg border border-line bg-panel p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-bolt">Status</h3>
+      <h3 className="senko-eyebrow text-bolt">Status</h3>
       <div className="flex flex-wrap gap-1.5">
         {FINDING_STATUSES.map((s) => (
           <button

@@ -87,7 +87,7 @@ export function EvidenceSection({ targetId, finding }: { targetId: string; findi
   const missing = items ? gaps(items, finding) : [];
   return (
     <section className="mt-6">
-      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-bolt">Evidence (recorded traffic)</h3>
+      <h3 className="mb-1.5 senko-eyebrow text-bolt">Evidence (recorded traffic)</h3>
       <ErrorBox message={error} />
       {!items && !error && <p className="text-sm text-slate-500">Loading…</p>}
       {items && items.length === 0 && (
@@ -182,7 +182,7 @@ export function AttachToFinding({ runId, requestId, targetId }: { runId: string;
 
   return (
     <section className="mt-6 rounded-lg border border-line bg-panel p-3">
-      <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-bolt">
+      <h3 className="mb-2 flex items-center gap-1.5 senko-eyebrow text-bolt">
         <Paperclip className="h-3.5 w-3.5" /> Attach to finding
       </h3>
       {findings && findings.length === 0 && <p className="text-sm text-slate-500">This target has no findings yet.</p>}

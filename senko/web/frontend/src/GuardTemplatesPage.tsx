@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { api, ApiError, NOISE_LEVELS, type GuardTemplate, type GuardTemplateIn, type Meta, type NoiseLevel, type Problem } from "./api";
-import { Button, Card, ErrorBox, Field, cx, inputClass, toLines } from "./ui";
+import { Button, Card, ErrorBox, Field, PageHeader, cx, inputClass, toLines } from "./ui";
 
 type Draft = { name: string; description: string; mode: string; exclude: string; notes: string; noise: NoiseLevel | "" };
 
@@ -90,13 +90,15 @@ export default function GuardTemplatesPage({ meta }: { meta: Meta | null }) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-white">Guard templates</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Save a scope-guard setup once (guard mode, Exclude list, rules for the agents) and apply it to new or edited targets.
-          Applying copies the values into the target, so editing a template later does not change existing targets.
-        </p>
-      </div>
+      <PageHeader
+        title="Guard templates"
+        meta={
+          <p className="max-w-3xl">
+            Save a scope-guard setup once (guard mode, Exclude list, rules for the agents) and apply it to new or edited targets.
+            Applying copies the values into the target, so editing a template later does not change existing targets.
+          </p>
+        }
+      />
 
       <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
         <div className="space-y-2">
