@@ -25,6 +25,7 @@ from senko.api.llm import engine_env
 if TYPE_CHECKING:
     from pathlib import Path
 from strix.core.paths import RUNS_DIR_NAME, run_record_path
+from strix.core.traffic_log import MAX_ENV as TRAFFIC_MAX_ENV
 
 
 @dataclass
@@ -188,6 +189,9 @@ def build_run_spec(
         "NO_COLOR": "1",
         "PYTHONUNBUFFERED": "1",
     }
+    if os.environ.get(TRAFFIC_MAX_ENV, "").strip():
+        # How many requests a run records before it only counts them (default 200 000).
+        env[TRAFFIC_MAX_ENV] = os.environ[TRAFFIC_MAX_ENV].strip()
     if auth and auth.get("otp_mode") == "totp" and auth.get("totp_secret"):
         # Only the generate_totp tool reads it; it never enters the conversation.
         env["SENKO_TOTP_SECRET"] = str(auth["totp_secret"])

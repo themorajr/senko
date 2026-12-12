@@ -12,7 +12,11 @@ the history while it runs:
 
 Caido numbers requests from 1 in each sandbox. A resumed run gets a new sandbox,
 so every line carries ``seq`` (which engine start recorded it) and the line id is
-``<seq>-<caido id>``. Recording stops after ``MAX_ENTRIES`` lines per run.
+``<seq>-<caido id>``.
+
+Past ``max_entries()`` lines per run (``SENKO_TRAFFIC_MAX``, default 200 000, 0 = no
+cap) new requests are no longer written, but they are still counted by status class
+in the state file (``dropped``), so the Traffic page keeps showing the real total.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import functools
 import json
 import logging
 import os
+from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 
@@ -40,11 +45,39 @@ POLL_SECONDS = 4.0
 PAGE = 100
 RAW_PER_POLL = 60
 RAW_LIMIT = 32 * 1024
-MAX_ENTRIES = 20_000
+MAX_ENV = "SENKO_TRAFFIC_MAX"
+MAX_ENTRIES = 200_000
 
 
 def enabled() -> bool:
     return os.environ.get(ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def max_entries() -> int:
+    """Lines written per run; 0 = no cap. ``SENKO_TRAFFIC_MAX`` overrides the default."""
+    raw = os.environ.get(MAX_ENV, "").strip()
+    try:
+        value = int(raw) if raw else MAX_ENTRIES
+    except ValueError:
+        value = MAX_ENTRIES
+    return max(0, value)
+
+
+def status_class(status: Any) -> str:
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        return "none"
+    return f"{code // 100}xx" if 100 <= code < 600 else "none"
+
+
+def _iso(moment: Any) -> str | None:
+    """Caido's times are UTC: give naive ones an offset so browsers don't read them as local."""
+    if moment is None:
+        return None
+    if getattr(moment, "tzinfo", "") is None:
+        moment = moment.replace(tzinfo=UTC)
+    return str(moment.isoformat())
 
 
 def _text(raw: Any) -> str:
@@ -71,6 +104,11 @@ class TrafficRecorder:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         self.seq = int(state.get("seq") or 0) + 1
         self.count = int(state.get("count") or 0)
+        dropped = state.get("dropped")
+        self.dropped: dict[str, int] = (
+            {str(k): int(v) for k, v in dropped.items()} if isinstance(dropped, dict) else {}
+        )
+        self.cap = max_entries()
         self.last_id = 0
         self._state_path = state_path
         self._save_state()
@@ -79,7 +117,8 @@ class TrafficRecorder:
         with contextlib.suppress(OSError):
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
             self._state_path.write_text(
-                json.dumps({"seq": self.seq, "count": self.count}), encoding="utf-8"
+                json.dumps({"seq": self.seq, "count": self.count, "dropped": self.dropped}),
+                encoding="utf-8",
             )
 
     async def poll(self, client: Any) -> int:
@@ -88,8 +127,6 @@ class TrafficRecorder:
         from strix.tools.proxy import caido_api  # noqa: PLC0415
         from strix.tools.proxy.tools import call_caido  # noqa: PLC0415
 
-        if self.count >= MAX_ENTRIES:
-            return 0
         flt = f"row.id.gt:{self.last_id}" if self.last_id else None
         connection = await call_caido(
             client,
@@ -99,6 +136,8 @@ class TrafficRecorder:
         )
         rows: list[dict[str, Any]] = []
         raws = 0
+        seen = 0
+        dropped = 0
         for edge in connection.edges:
             req = edge.node.request
             resp = edge.node.response
@@ -107,10 +146,17 @@ class TrafficRecorder:
             except (TypeError, ValueError):
                 continue
             self.last_id = max(self.last_id, caido_id)
+            seen += 1
+            if self.cap and self.count + len(rows) >= self.cap:
+                # Over the cap: count it (by status class) so the total stays right.
+                key = status_class(resp.status_code if resp is not None else None)
+                self.dropped[key] = self.dropped.get(key, 0) + 1
+                dropped += 1
+                continue
             row: dict[str, Any] = {
                 "id": f"{self.seq}-{caido_id}",
                 "seq": self.seq,
-                "at": req.created_at.isoformat() if req.created_at else None,
+                "at": _iso(req.created_at),
                 "method": req.method,
                 "scheme": "https" if req.is_tls else "http",
                 "host": req.host,
@@ -135,11 +181,11 @@ class TrafficRecorder:
                             "response": _text(full.response.raw) if full.response else "",
                         }
             rows.append(row)
-            if self.count + len(rows) >= MAX_ENTRIES:
-                break
         if rows:
             self._write(rows)
-        return len(rows)
+        elif dropped:
+            self._save_state()
+        return seen
 
     def _write(self, rows: list[dict[str, Any]]) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -181,4 +227,15 @@ async def watch_traffic(scan_id: str, run_dir: Path, *, interval: float = POLL_S
             client = None
 
 
-__all__ = ["ENV", "INDEX_FILE", "RAW_FILE", "TrafficRecorder", "enabled", "watch_traffic"]
+__all__ = [
+    "ENV",
+    "INDEX_FILE",
+    "MAX_ENV",
+    "RAW_FILE",
+    "STATE_FILE",
+    "TrafficRecorder",
+    "enabled",
+    "max_entries",
+    "status_class",
+    "watch_traffic",
+]
