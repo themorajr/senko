@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -374,6 +374,8 @@ _ADDED_COLUMNS = (
     ("runs", "spawn_mode", "TEXT NOT NULL DEFAULT ''"),
     # v17 (v0.9.0f): how loud the agents may be on the target.
     ("targets", "noise", "TEXT NOT NULL DEFAULT 'balanced'"),
+    # v19 (v0.9.0h): backup LLM profile ids, in order, for failover.
+    ("targets", "llm_fallbacks", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -402,7 +404,7 @@ def _pg(ddl: str) -> str:
     return ddl.replace(" REAL", " DOUBLE PRECISION")
 
 
-_TARGET_JSON = ("scope", "exclude_list", "test_window")
+_TARGET_JSON = ("scope", "exclude_list", "test_window", "llm_fallbacks")
 DEFAULT_MAX_WORKERS = 3
 FINDING_FIELDS = (
     "id",
@@ -475,8 +477,23 @@ def _bounded(value: Any, default: int, low: int, high: int) -> int:
 NOISE_LEVELS = ("quiet", "balanced", "aggressive")  # v0.9.0f
 
 
-def _pool_values(data: dict[str, Any]) -> tuple[str, int, int, str]:
-    """Spawn mode and per-Striker caps (v0.9.0d), noise profile (v0.9.0f) of a target."""
+MAX_FALLBACKS = 3  # v0.9.0h
+
+
+def _fallbacks(data: dict[str, Any]) -> list[str]:
+    """Backup LLM profile ids (v0.9.0h): unique, not the main profile, at most 3."""
+    main = data.get("llm_profile_id")
+    out: list[str] = []
+    for item in data.get("llm_fallbacks") or []:
+        pid = str(item or "").strip()[:64]
+        if pid and pid != main and pid not in out:
+            out.append(pid)
+    return out[:MAX_FALLBACKS]
+
+
+def _pool_values(data: dict[str, Any]) -> tuple[str, int, int, str, str]:
+    """Spawn mode and per-Striker caps (v0.9.0d), noise profile (v0.9.0f) and backup
+    LLM profiles (v0.9.0h) of a target."""
     mode = str(data.get("spawn_mode") or "pool")
     noise = str(data.get("noise") or "balanced")
     return (
@@ -484,6 +501,7 @@ def _pool_values(data: dict[str, Any]) -> tuple[str, int, int, str]:
         _bounded(data.get("striker_turns"), DEFAULT_STRIKER_TURNS, 10, 300),
         _bounded(data.get("striker_minutes"), DEFAULT_STRIKER_MINUTES, 3, 120),
         noise if noise in NOISE_LEVELS else "balanced",
+        json.dumps(_fallbacks(data)),
     )
 
 
@@ -746,8 +764,8 @@ class Store:
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
                 " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd,"
                 " whitebox, source_dir, source_read_only, max_workers, test_window,"
-                " spawn_mode, striker_turns, striker_minutes, noise)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " spawn_mode, striker_turns, striker_minutes, noise, llm_fallbacks)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -780,7 +798,7 @@ class Store:
                 " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
                 " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?,"
                 " max_workers = ?, test_window = ?, spawn_mode = ?, striker_turns = ?,"
-                " striker_minutes = ?, noise = ? WHERE id = ?",
+                " striker_minutes = ?, noise = ?, llm_fallbacks = ? WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),

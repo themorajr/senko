@@ -620,6 +620,8 @@ _LIFECYCLE_TOOLS: dict[str, str] = {
     "finish_task": "scan_completed",
     # Senko on-demand Sentinel: ends the verify run with its verdict.
     "sentinel_verdict": "scan_completed",
+    # Senko retest (v0.9.0h): ends the retest run with its result.
+    "retest_verdict": "scan_completed",
 }
 
 

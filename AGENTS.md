@@ -73,6 +73,16 @@ contribute to this repository.
   parser (`POST /api/runs/{id}/board/import`). `strix/tools/blackboard/identity.py`: `diff_identity`
   replays one proxy request as 2-4 identities (captured credentials stripped) and compares status,
   body similarity and JSON fields (IDOR/BOLA). Skill names already reach the system prompt upstream.
+- Resilience (v0.9.0h, schema v19): target `llm_fallbacks` (up to 3 backup LLM profiles) ->
+  `SENKO_LLM_FAILOVER` (`llm.failover_env`); engine `strix/llm/failover.py` wraps the run's main model
+  (`StrixProvider.get_model`) in a circuit breaker shared by all agents: an account failure (402 / quota /
+  401 / 403) switches at once (15 min), 3 transient failures in a row switch for 5 min, then the main
+  model is tried again. Pool Strikers that die on a provider error are requeued with backoff (v0.9.0d).
+  Retest: `POST /api/targets/{id}/findings/{fkey}/retest` starts a verify-mode run with
+  `verify_finding_id` = `retest:<fkey>` (`verify.retest_brief`: report + saved evidence); the engine
+  (`SENKO_RETEST=1`) ends with `retest_verdict` -> `POST /api/worker/{task}/retest` sets the finding's
+  status (still_present -> open, fixed -> fixed, inconclusive -> stays retest) and its traffic refs
+  become the finding's evidence.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

@@ -56,7 +56,7 @@ MISSING_PROOF = (
     "(role verification) and of a baseline request (role baseline)."
 )
 _REPORT_TOOLS = frozenset({"create_vulnerability_report", "update_vulnerability_report"})
-_VERDICT_TOOLS = frozenset({"verify_finding", "sentinel_verdict"})
+_VERDICT_TOOLS = frozenset({"verify_finding", "sentinel_verdict", "retest_verdict"})
 _ID = re.compile(r"^\d{1,20}$")
 _PENDING: set[asyncio.Task[Any]] = set()
 

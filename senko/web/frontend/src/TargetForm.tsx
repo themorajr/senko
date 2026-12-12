@@ -25,6 +25,7 @@ export interface TargetForm {
   strikerTurns: string;
   strikerMinutes: string;
   noise: NoiseLevel; // v0.9.0f
+  fallbacks: string[]; // v0.9.0h: backup LLM profile ids, in order
   windowStart: string; // "" = any time
   windowEnd: string;
   windowTz: string;
@@ -99,6 +100,7 @@ export const emptyForm: TargetForm = {
   strikerTurns: "60",
   strikerMinutes: "20",
   noise: "balanced",
+  fallbacks: [],
   windowStart: "",
   windowEnd: "",
   windowTz: localZone(),
@@ -146,6 +148,7 @@ export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth
     strikerTurns: String(draft.striker_turns ?? 60),
     strikerMinutes: String(draft.striker_minutes ?? 20),
     noise: draft.noise ?? "balanced",
+    fallbacks: draft.llm_fallbacks ?? [],
     windowStart: draft.test_window?.start ?? "",
     windowEnd: draft.test_window?.end ?? "",
     windowTz: draft.test_window?.tz || localZone(),
@@ -202,6 +205,7 @@ export function draftFrom(f: TargetForm): TargetDraft {
     striker_turns: Math.min(300, Math.max(10, Math.round(Number(f.strikerTurns)) || 60)),
     striker_minutes: Math.min(120, Math.max(3, Math.round(Number(f.strikerMinutes)) || 20)),
     noise: f.noise,
+    llm_fallbacks: f.fallbacks,
     test_window: f.windowStart && f.windowEnd ? { start: f.windowStart, end: f.windowEnd, tz: f.windowTz.trim() || "UTC" } : null,
   };
 }
@@ -521,6 +525,40 @@ export function TargetFields({
           <Combobox value={form.model} options={profile?.models ?? []} onChange={(model) => set({ model })} />
         </Field>
       </div>
+
+      <Field
+        label="Backup LLM profiles"
+        hint="Tried in order when the main profile runs out of credit, its key stops working or it keeps failing. The run's model is used if the backup serves it, else the backup's default model."
+        problems={problems}
+        name="llm_fallbacks"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {form.fallbacks.map((id, i) => (
+            <span key={id} className="inline-flex items-center gap-1 rounded-lg border border-line bg-black/30 px-2 py-1 text-xs text-slate-200">
+              {i + 1}. {profileOf(profiles, id)?.name ?? id}
+              <button type="button" className="text-slate-500 hover:text-white" onClick={() => set({ fallbacks: form.fallbacks.filter((x) => x !== id) })}>
+                ×
+              </button>
+            </span>
+          ))}
+          {form.fallbacks.length < 3 && (
+            <select
+              className={cx(inputClass, "w-auto")}
+              value=""
+              onChange={(e) => e.target.value && set({ fallbacks: [...form.fallbacks, e.target.value] })}
+            >
+              <option value="">Add a backup…</option>
+              {profiles?.profiles
+                .filter((p) => p.id !== (form.profileId || profiles.default_id) && !form.fallbacks.includes(p.id))
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          )}
+        </div>
+      </Field>
 
       <AuthFields auth={form.auth} set={(patch) => set({ auth: { ...form.auth, ...patch } })} problems={problems} />
 

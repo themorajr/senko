@@ -96,6 +96,7 @@ from senko.api.llm import (
     THINKING_LEVELS,
     FetchError,
     api_style,
+    failover_env,
     fetch_model_list,
     new_profile,
     public_settings,
@@ -176,11 +177,15 @@ from senko.api.verify import (
     NOTE_ENV,
     NOTE_FILE,
     QUEUE_REASON,
+    RETEST_OUTCOMES,
+    RETEST_PREFIX,
     VERIFIABLE,
     VERIFY_MODE,
     VERIFY_TURNS,
     build_brief,
     nexus_order,
+    retest_brief,
+    retest_key,
 )
 from senko.api.window import describe as describe_window
 from senko.api.window import in_window, normalize_window
@@ -197,7 +202,7 @@ from strix.tools.blackboard.client import TASK_FILE_ENV, TOKEN_ENV, URL_ENV
 from strix.tools.blackboard.mission import PLANNER_NAME, VERIFIER_NAME, role_for_name
 from strix.tools.blackboard.scan_import import MAX_BYTES as SCAN_MAX_BYTES
 from strix.tools.blackboard.scan_import import parse_scan
-from strix.tools.blackboard.sentinel import VERIFY_ENV
+from strix.tools.blackboard.sentinel import RETEST_ENV, VERIFY_ENV
 
 
 if TYPE_CHECKING:
@@ -358,6 +363,8 @@ class TargetIn(BaseModel):
     striker_turns: int = Field(default=60, ge=10, le=300)
     striker_minutes: int = Field(default=20, ge=3, le=120)
     noise: Literal["quiet", "balanced", "aggressive"] = "balanced"
+    # v0.9.0h: backup LLM profiles tried in order when the main one is out of credit or down.
+    llm_fallbacks: list[str] = Field(default_factory=list, max_length=3)
 
 
 class SkillIn(BaseModel):
@@ -466,6 +473,15 @@ class WorkerLeadIn(BaseModel):
     vuln_class: str | None = Field(default=None, max_length=60)
     severity: str | None = Field(default=None, max_length=20)
     summary: str | None = Field(default=None, max_length=8000)
+
+
+class WorkerRetestIn(BaseModel):
+    """A retest Sentinel's result (v0.9.0h)."""
+
+    outcome: Literal["still_present", "fixed", "inconclusive"]
+    evidence: str = Field(max_length=8000)
+    summary: str = Field(default="", max_length=2000)
+    variants_tried: list[str] = Field(default_factory=list, max_length=20)
 
 
 class WorkerVerifyIn(BaseModel):
@@ -1070,8 +1086,13 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     def _verify_task(run: dict[str, Any]) -> dict[str, Any] | None:
         """The verify run's task on its parent run's Grid (its Blackboard identity)."""
         parent_id = str(run.get("parent_run_id") or "")
+        retest = retest_key(run) is not None
         for task in board.tasks(parent_id) if parent_id else []:
-            if task.get("handle") == run["id"] and verify_finding_of(task):
+            if task.get("handle") != run["id"]:
+                continue
+            if retest and str(task.get("note") or "").startswith(RETEST_PREFIX):
+                return task
+            if not retest and verify_finding_of(task):
                 return task
         return None
 
@@ -1089,6 +1110,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     def _verify_session(run: dict[str, Any], spec: Any) -> None:
         """Give a verify run its brief and a Blackboard token on the parent's Grid."""
+        if retest_key(run) is not None:
+            _retest_session(run, spec)
+            return
         parent = store.get_run(str(run.get("parent_run_id") or ""))
         finding = board.get_finding(str(run.get("verify_finding_id") or ""))
         if parent is None or finding is None or finding["run_id"] != parent["id"]:
@@ -1125,6 +1149,89 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             }
         )
 
+    def _register_row(target_id: str, fkey: str) -> dict[str, Any] | None:
+        """One finding of the target's register, with its full report when the run is kept."""
+        row = next(
+            (r for r in register(runs_of(target_id=target_id), _ACTIVE) if r["fkey"] == fkey),
+            None,
+        )
+        if row is None:
+            return None
+        run_dir = find_run_dir(data / "runs" / str(row.get("run_id") or ""))
+        report_id = str(row.get("id") or "").rpartition(":")[2]
+        for vuln in read_vulnerabilities(run_dir) if run_dir else []:
+            if str(vuln.get("id") or "") == report_id:
+                return {**vuln, **row}
+        return row
+
+    def _retest_session(run: dict[str, Any], spec: Any) -> None:
+        """A retest run (v0.9.0h): its brief, and a task on the finding's run for its token."""
+        key = retest_key(run) or ""
+        row = _register_row(run["target_id"], key)
+        if row is None:
+            raise RuntimeError("the finding to retest is gone")
+        spec.files[BRIEF_FILE] = retest_brief(
+            row, evidence.rows(run["target_id"], key, with_blobs=True)
+        )
+        task = _verify_task(run)
+        if task is None:
+            task = board.add_task(
+                str(run["parent_run_id"]),
+                title=f"Retest: {row.get('title')}",
+                objective=f"Retest after a fix: {row.get('title')} at {row.get('endpoint') or '?'}",
+                role="verify",
+                turn_budget=int(run["max_turns"] or VERIFY_TURNS),
+                created_by="operator",
+            )
+            board.update_task(task["id"], note=f"{RETEST_PREFIX}{key}", handle=run["id"])
+            token = board.claim(task["id"])
+        else:
+            token = secrets.token_urlsafe(24)
+            board.update_task(task["id"], status="in_progress", token=token, ended_at=None)
+        if token is None:
+            raise RuntimeError("could not claim the retest task")
+        spec.env.update(
+            {
+                VERIFY_ENV: "1",
+                RETEST_ENV: "1",
+                URL_ENV: f"{internal_url()}/api/worker/{task['id']}",
+                TOKEN_ENV: token,
+                TASK_FILE_ENV: str(spec.workdir / BRIEF_FILE),
+            }
+        )
+
+    def _close_retest(run: dict[str, Any], task: dict[str, Any], status: str) -> None:
+        """The retest run ended. No result = inconclusive; the finding stays on retest."""
+        if board.handoff_for(task["id"]) is None:
+            board.write_handoff(
+                task,
+                status="blocked" if status == "failed" else "partial",
+                summary=f"No retest result: the run {status}.",
+                tried=[],
+                next_steps=["Retest again"],
+                source="auto",
+            )
+            key = retest_key(run) or ""
+            _set_retest_state(
+                run["target_id"], key, "inconclusive", f"the retest run {status}", run["id"]
+            )
+        handoff = board.handoff_for(task["id"]) or {}
+        board.update_task(
+            task["id"],
+            status=handoff.get("status") or "done",
+            ended_at=now(),
+            token=None,
+            cost_usd=float(run.get("cost_usd") or 0),
+        )
+
+    def _set_retest_state(
+        target_id: str, key: str, outcome: str, summary: str, run_id: str
+    ) -> dict[str, Any]:
+        status = RETEST_OUTCOMES[outcome]
+        stamp = now()[:16].replace("T", " ")
+        note = f"Retest {stamp} ({run_id}): {outcome.replace('_', ' ')}. {summary}".strip()
+        return store.set_finding_state(target_id, key, status, _clip_line(note, 1000))
+
     def _start_queued_verify(run: dict[str, Any]) -> None:
         """Start the oldest waiting verify run of a target once nothing else runs there."""
         target = store.get_target(run["target_id"])
@@ -1154,6 +1261,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     def _verify_sync(run: dict[str, Any], run_dir: Path | None, status: str | None) -> None:
         """A verify run's reports -> its parent run; close its Grid task when it ends."""
         task = _verify_task(run)
+        if retest_key(run) is not None:
+            if status is not None and task is not None:
+                _close_retest(run, task, status)
+            return
         if status is not None and task is not None:
             _close_verify(run, task, run_dir, status)
         parent = store.get_run(str(run.get("parent_run_id") or ""))
@@ -1828,6 +1939,15 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             problems.append(
                 {"field": "llm_profile_id", "message": "That LLM profile no longer exists."}
             )
+        known = {p["id"] for p in load_profiles()["profiles"]}
+        main_id = (profile or {}).get("id")
+        data["llm_fallbacks"] = [
+            p for p in dict.fromkeys(data["llm_fallbacks"]) if p and p != main_id
+        ]
+        if any(p not in known for p in data["llm_fallbacks"]):
+            problems.append(
+                {"field": "llm_fallbacks", "message": "A backup LLM profile no longer exists."}
+            )
         if len(data["scope"]) > 1 and not data["bulk"]:
             problems.append(
                 {"field": "scope", "message": "One target at a time. Tick Bulk to add several."}
@@ -2211,6 +2331,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             raise HTTPException(status_code=500, detail="the run could not start") from exc
         return store.get_run(run["id"]) or run
 
+    def _failover_env(target: dict[str, Any], model: str) -> dict[str, str]:
+        """Backup LLM profiles of the target, for the engine's failover (v0.9.0h)."""
+        backups = [get_profile(pid) for pid in target.get("llm_fallbacks") or []]
+        return failover_env([b for b in backups if b], model)
+
     def _launch(run: dict[str, Any], target: dict[str, Any], note: str = "") -> None:
         """Start (or, with a run dir from an earlier start, resume) a classic/mission run.
 
@@ -2235,6 +2360,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         save_redactions(spec.workdir, secret_values(auth))
         spec.env.update(skills_env(data, disabled_skills()))
         spec.env.update(search_env(api_style(llm) == "openrouter"))
+        spec.env.update(_failover_env(target, run["model"]))
         if note and resume:
             spec.files[NOTE_FILE] = note
             spec.env[NOTE_ENV] = str(spec.workdir / NOTE_FILE)
@@ -3572,6 +3698,92 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     ) -> dict[str, Any]:
         task = _worker_task(task_id, x_senko_worker_token)
         return apply_worker_write(board, task, "handoff", body.model_dump())
+
+    @app.post("/api/worker/{task_id}/retest")
+    def worker_retest(
+        task_id: str,
+        body: WorkerRetestIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        """A retest Sentinel's result (v0.9.0h): the finding's status, the task's Relay."""
+        task = _worker_task(task_id, x_senko_worker_token)
+        note = str(task.get("note") or "")
+        run = store.get_run(str(task.get("handle") or ""))
+        if not note.startswith(RETEST_PREFIX) or run is None:
+            return {"success": False, "error": "this task is not a retest"}
+        key = note[len(RETEST_PREFIX) :]
+        tried = [*body.variants_tried]
+        summary = body.summary.strip() or body.outcome.replace("_", " ")
+        state = _set_retest_state(
+            run["target_id"], key, body.outcome, _clip_line(summary, 600), run["id"]
+        )
+        board.write_handoff(
+            task,
+            status="done" if body.outcome != "inconclusive" else "partial",
+            summary=f"Retest: {body.outcome.replace('_', ' ')}. {summary}",
+            tried=tried,
+            next_steps=[] if body.outcome != "inconclusive" else ["Retest again"],
+            source="worker",
+        )
+        board.add_event(
+            task["run_id"],
+            actor="verifier",
+            kind="retest",
+            summary=_clip_line(f"Retest {task['title'][8:]}: {body.outcome}", 200),
+            detail={"fkey": key, "retest_run_id": run["id"], "status": state["status"]},
+        )
+        return {"success": True, "status": state["status"]}
+
+    @app.post("/api/targets/{target_id}/findings/{fkey}/retest", status_code=201)
+    def retest_finding(target_id: str, fkey: str, body: VerifyIn | None = None) -> dict[str, Any]:
+        """Send a Sentinel to retest one finding after a fix (v0.9.0h).
+
+        A small run (mode ``verify``, ``verify_finding_id`` = ``retest:<key>``) that waits
+        while another run is busy on the target, like an on-demand Sentinel. Its result
+        sets the finding's status: still present -> open, fixed -> fixed, inconclusive ->
+        stays retest; its requests become the finding's new evidence.
+        """
+        target = _target_or_404(target_id)
+        row = _register_row(target_id, fkey)
+        if row is None:
+            raise HTTPException(status_code=404, detail="finding not found")
+        if any(
+            r["mode"] == VERIFY_MODE
+            and r["verify_finding_id"] == f"{RETEST_PREFIX}{fkey}"
+            and r["status"] in _ACTIVE
+            for r in store.list_runs(target_id=target_id)
+        ):
+            raise HTTPException(status_code=409, detail="a retest is already running")
+        llm = get_profile(target.get("llm_profile_id")) or llm_settings()
+        if not target["model"]:
+            raise HTTPException(status_code=422, detail="the target has no model")
+        if not llm.get("gateway_url") and not llm.get("api_key"):
+            raise HTTPException(
+                status_code=422, detail=f"configure LLM profile '{llm['name']}' first"
+            )
+        whitebox_source(target)
+        budget = body.budget_usd if body and body.budget_usd is not None else None
+        if budget is None:
+            budget = float(target.get("budget_usd") or 0)
+        run = store.create_run(
+            target_id,
+            max_turns=VERIFY_TURNS,
+            model=target["model"],
+            llm_profile=llm["name"],
+            budget_usd=budget,
+            mode=VERIFY_MODE,
+            parent_run_id=str(row["run_id"]),
+            verify_finding_id=f"{RETEST_PREFIX}{fkey}",
+        )
+        store.update_run(run["id"], pause_reason=QUEUE_REASON)
+        store.set_finding_state(
+            target_id, fkey, "retest", f"Retest run {run['id']} queued by the operator."
+        )
+        try:
+            _start_queued_verify(store.get_run(run["id"]) or run)
+        except Exception:
+            logger.exception("retest run %s could not start yet", run["id"])
+        return _mask_run(store.get_run(run["id"]) or run)
 
     @app.post("/api/worker/{task_id}/verify")
     def worker_verify(

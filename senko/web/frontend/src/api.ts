@@ -197,6 +197,8 @@ export interface TargetDraft {
   striker_minutes?: number;
   /** v0.9.0f: how loud the agents may be (prompt rules; Quiet blocks the loudest tools). */
   noise?: NoiseLevel;
+  /** v0.9.0h: backup LLM profile ids, tried in order when the main one is out of credit or down. */
+  llm_fallbacks?: string[];
   /** Only test between these times of day; empty = any time. */
   test_window?: TestWindow | null;
   /** Sent on save. Secrets: omit (undefined) to keep the stored value. */
@@ -784,6 +786,9 @@ export const api = {
   startRun: (targetId: string, budgetUsd?: number, mode: RunMode = "strix") =>
     call<Run>("POST", `/api/targets/${targetId}/runs`, { mode, ...(budgetUsd === undefined ? {} : { budget_usd: budgetUsd }) }),
   board: (runId: string) => call<Board>("GET", `/api/runs/${runId}/board`),
+  /** v0.9.0h: a Sentinel retests one finding after a fix; its result sets the status. */
+  retestFinding: (targetId: string, fkey: string) =>
+    call<Run>("POST", `/api/targets/${targetId}/findings/${encodeURIComponent(fkey)}/retest`, {}),
   verifyFinding: (runId: string, findingId: string, budgetUsd?: number) =>
     call<Run>("POST", `/api/runs/${runId}/board/findings/${findingId}/verify`, budgetUsd === undefined ? {} : { budget_usd: budgetUsd }),
   runReport: (runId: string) => call<{ markdown?: string; ready?: boolean }>("GET", `/api/runs/${runId}/data/report`),

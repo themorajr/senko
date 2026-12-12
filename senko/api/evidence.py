@@ -201,8 +201,13 @@ class EvidenceStore:
     def resolve(self, run: dict[str, Any], owner: dict[str, Any] | None = None) -> None:
         """Link rows of this run's findings that were not filed yet to their fingerprint."""
         owner = owner or self._owner(run)
+        retest = str(run.get("verify_finding_id") or "")
         for row in self.store.evidence_unresolved(owner["id"]):
             if row["run_id"] != run["id"]:
+                continue
+            if retest.startswith("retest:"):
+                # A retest run's requests are the retested finding's new evidence (v0.9.0h).
+                self.store.resolve_evidence(row["id"], "", retest[len("retest:") :])
                 continue
             entry = self._run_finding(run, owner, row["run_finding"], row["finding_id"])
             if entry is not None:
