@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
-import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Activity, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Search, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
+import { api, ApiError, SEVERITIES, type Finding, type Severity, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
 import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
-import AgentFlow, { FlowLegend } from "./AgentFlow";
+// React Flow + dagre are the biggest part of the bundle: load them when the Agent flow tab opens.
+const AgentFlow = lazy(() => import("./AgentFlow"));
+const FlowLegend = lazy(() => import("./AgentFlow").then((m) => ({ default: m.FlowLegend })));
 import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
@@ -16,8 +18,8 @@ import { EvidenceMark, EvidenceSection } from "./Evidence";
 import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
-import { SEV_COLOR, SeverityBadge, SeverityChips } from "./charts";
-import { Button, Card, ErrorBox, Fact, PageHeader, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
+import { SEV_COLOR, SEV_LABEL, SeverityBadge, SeverityChips } from "./charts";
+import { Button, Card, ErrorBox, Fact, PageHeader, PageSkeleton, Skeleton, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
 const PAUSE_REASONS: Record<string, string> = {
@@ -76,6 +78,8 @@ export default function TargetPage({
   const [registerRows, setRegisterRows] = useState<Finding[] | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [deleting, setDeleting] = useState<Run | null>(null);
+  const [sevOn, setSevOn] = useState<Severity[]>([]); // empty = every severity
+  const [findQ, setFindQ] = useState("");
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -130,10 +134,16 @@ export default function TargetPage({
     }
   }, [autoStart, started, start]);
 
-  if (!target) return <ErrorBox message={error} />;
+  if (!target) return error ? <ErrorBox message={error} /> : <PageSkeleton blocks={4} />;
   const running = target.active;
   const closed = (f: Finding) => CLOSED_STATUSES.has(f.status ?? "open") || f.verification === "false_positive";
-  const sorted = [...((view === "all" ? registerRows : findings?.findings) ?? [])].sort(
+  const allRows = (view === "all" ? registerRows : findings?.findings) ?? [];
+  const sevCount = (s: Severity) => allRows.filter((f) => f.severity === s).length;
+  const words = findQ.toLowerCase().split(/\s+/).filter(Boolean);
+  const sorted = allRows
+    .filter((f) => !sevOn.length || sevOn.includes(f.severity))
+    .filter((f) => !words.length || words.every((w) => `${f.title} ${f.endpoint ?? ""} ${f.method ?? ""}`.toLowerCase().includes(w)))
+    .sort(
     (a, b) =>
       Number(closed(a)) - Number(closed(b)) ||
       SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
@@ -365,8 +375,54 @@ export default function TargetPage({
               )}
               {view === "all" && <span className="text-xs text-slate-500">Each finding once, newest report first. Closed ones are listed last.</span>}
             </div>
+            {allRows.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel/60 p-2">
+                <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-500" aria-hidden />
+                  <input
+                    className={inputClass + " h-9 pl-8"}
+                    value={findQ}
+                    onChange={(e) => setFindQ(e.target.value)}
+                    placeholder="Filter by title or endpoint"
+                    aria-label="Filter findings by title or endpoint"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Severity">
+                  {SEVERITIES.map((s) => {
+                    const on = sevOn.includes(s);
+                    const n = sevCount(s);
+                    return (
+                      <button
+                        key={s}
+                        aria-pressed={on}
+                        disabled={!n && !on}
+                        onClick={() => setSevOn(on ? sevOn.filter((x) => x !== s) : [...sevOn, s])}
+                        className={cx(
+                          "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium disabled:opacity-35",
+                          on ? "border-bolt/60 bg-bolt/10 text-white" : "border-line-strong text-slate-300 hover:border-slate-500"
+                        )}
+                      >
+                        <span className="h-2 w-2 rounded-full" style={{ background: SEV_COLOR[s] }} aria-hidden />
+                        {SEV_LABEL[s]}
+                        <span className="font-mono text-[11px] text-slate-500">{n}</span>
+                      </button>
+                    );
+                  })}
+                  {(sevOn.length > 0 || findQ) && (
+                    <button onClick={() => { setSevOn([]); setFindQ(""); }} className="ml-1 text-xs text-bolt hover:underline">
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <span className="ml-auto pr-2 text-xs text-slate-500" aria-live="polite">
+                  {sorted.length} of {allRows.length}
+                </span>
+              </div>
+            )}
             {!sorted.length && (
-              <Card className="text-sm text-slate-500">{running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}</Card>
+              <Card className="text-sm text-slate-500">
+                {allRows.length ? "No findings match the filter." : running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}
+              </Card>
             )}
             {sorted.length > 0 && (
               <div className="overflow-hidden rounded-xl border border-line">
@@ -428,6 +484,7 @@ export default function TargetPage({
       )}
 
       {tab === "flow" && flow?.ready && (
+        <Suspense fallback={<Skeleton className="h-[max(560px,calc(100vh-230px))] rounded-xl" />}>
         <div className="space-y-3">
           <FlowLegend mission={flow.mode === "mission"} />
           <AgentFlow
@@ -455,6 +512,7 @@ export default function TargetPage({
             }}
           />
         </div>
+        </Suspense>
       )}
 
       {tab === "live" && flow?.ready && (
@@ -689,7 +747,7 @@ export default function TargetPage({
 }
 
 function FlowHeader({ flow, picked, onLatest }: { flow: Flow | null; picked: boolean; onLatest: () => void }) {
-  if (!flow) return <Card className="text-sm text-slate-500">Loading…</Card>;
+  if (!flow) return <Skeleton className="h-14 w-full rounded-xl" />;
   if (!flow.run_id) return <Card className="text-sm text-slate-500">No runs yet. Start a run to watch its agents here.</Card>;
   const c = flow.counts ?? {};
   const live = flow.agents.filter((a) => a.status === "running" || a.status === "waiting").length;

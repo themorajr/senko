@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, BookOpen, Building2, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
+import { Bell, BookOpen, Building2, LogOut, PanelLeftClose, PanelLeftOpen, Search, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
 import { api, LOGIN_EVENT, type AuthStatus, type Meta } from "./api";
 import SecurityPage, { LoginPage } from "./SecurityPage";
 import GuardTemplatesPage from "./GuardTemplatesPage";
@@ -7,6 +7,7 @@ import LlmSettingsPage from "./LlmSettingsPage";
 import NewTargetPage from "./NewTargetPage";
 import NotificationsPage from "./NotificationsPage";
 import OperatorRequests from "./OperatorRequests";
+import CommandPalette, { type Jump } from "./CommandPalette";
 import SkillsPage from "./SkillsPage";
 import TargetPage, { type Tab as TargetTab } from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
@@ -69,6 +70,19 @@ export default function App() {
     setRailState(on);
     localStorage.setItem(RAIL_KEY, on ? "1" : "0");
   };
+  const [palette, setPalette] = useState(false);
+  // Ctrl/⌘ + K opens the jump palette from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const signedIn = !!auth && auth.authenticated;
@@ -104,6 +118,7 @@ export default function App() {
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
     window.scrollTo(0, 0);
   };
+  const jump = (j: Jump) => go(j.page === "tenant" ? { page: "tenant", id: j.id, tab: "dashboard" } : j);
 
   const nav: { id: NavId; label: string; icon: typeof Building2; active: boolean }[][] = [
     [{ id: "tenants", label: "Tenants", icon: Building2, active: !NON_TENANT.includes(route.page) }],
@@ -130,6 +145,12 @@ export default function App() {
 
   return (
     <div className="flex min-h-full">
+      <button
+        onClick={() => document.getElementById("senko-main")?.focus()}
+        className="sr-only z-[60] rounded-lg bg-bolt px-3 py-2 font-display text-sm font-semibold text-black focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:px-3 focus:py-2"
+      >
+        Skip to content
+      </button>
       <aside
         className={cx(
           "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-[#04060a]/90 backdrop-blur md:flex",
@@ -147,7 +168,24 @@ export default function App() {
             </span>
           )}
         </div>
-        <nav className="flex-1 space-y-5 overflow-y-auto">
+        <button
+          onClick={() => setPalette(true)}
+          aria-label="Search and jump (Ctrl K)"
+          title={rail ? "Search and jump (Ctrl K)" : undefined}
+          className={cx(
+            "mb-5 flex h-9 w-full items-center gap-2 rounded-lg border border-line-strong bg-ink/70 text-[13px] text-slate-500 hover:border-bolt/60 hover:text-slate-200",
+            rail ? "justify-center" : "px-3"
+          )}
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden />
+          {!rail && (
+            <>
+              <span className="flex-1 text-left">Jump to…</span>
+              <kbd className="rounded border border-line-strong px-1.5 font-mono text-[10px] text-slate-500">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+            </>
+          )}
+        </button>
+        <nav className="flex-1 space-y-5 overflow-y-auto" aria-label="Main">
           {nav.map((group, gi) => (
             <div key={gi} className="space-y-0.5">
               {rail ? (
@@ -160,6 +198,7 @@ export default function App() {
                   key={item.id}
                   onClick={() => go({ page: item.id })}
                   title={rail ? item.label : undefined}
+                  aria-label={rail ? item.label : undefined}
                   aria-current={item.active ? "page" : undefined}
                   className={cx(
                     "relative flex w-full items-center gap-2.5 rounded-lg py-2 font-display text-[14px] font-medium",
@@ -180,6 +219,7 @@ export default function App() {
             <button
               onClick={() => api.logout().then(setAuth)}
               title={rail ? "Sign out" : undefined}
+              aria-label="Sign out"
               className={cx("flex w-full items-center gap-2.5 rounded-lg py-2 text-sm text-slate-500 hover:bg-white/[0.04] hover:text-white", rail ? "justify-center" : "px-3")}
             >
               <LogOut className="h-4 w-4" /> {!rail && "Sign out"}
@@ -188,6 +228,8 @@ export default function App() {
           <button
             onClick={() => setRail(!rail)}
             title={rail ? "Expand the menu" : "Collapse the menu"}
+            aria-label={rail ? "Expand the menu" : "Collapse the menu"}
+            aria-expanded={!rail}
             className={cx("flex w-full items-center gap-2.5 rounded-lg py-2 text-sm text-slate-500 hover:bg-white/[0.04] hover:text-white", rail ? "justify-center" : "px-3")}
           >
             {rail ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />} {!rail && "Collapse"}
@@ -202,10 +244,13 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1">
+      <main id="senko-main" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
         <div className="sticky top-0 z-30 flex items-center gap-2 border-b border-line bg-ink/90 px-4 py-3 backdrop-blur md:hidden">
           <Zap className="h-5 w-5 text-bolt" />
           <span className="font-display font-bold">Senko</span>
+          <button onClick={() => setPalette(true)} aria-label="Search and jump" className="ml-1 grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:text-white">
+            <Search className="h-4 w-4" />
+          </button>
           <div className="ml-auto flex min-w-0 gap-3 overflow-x-auto whitespace-nowrap text-sm [scrollbar-width:none]">
             {nav.flat().map((item) => (
               <button key={item.id} onClick={() => go({ page: item.id })} className={item.active ? "text-bolt-bright" : "text-slate-300"}>
@@ -262,6 +307,7 @@ export default function App() {
           {route.page === "security" && <SecurityPage status={auth} onChange={setAuth} />}
         </div>
       </main>
+      <CommandPalette open={palette} onClose={() => setPalette(false)} onJump={jump} />
       <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
     </div>
   );

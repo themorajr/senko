@@ -393,3 +393,27 @@ export function TabBar<T extends string>({
     </div>
   );
 }
+
+/** A shimmering placeholder block while data loads (keeps the layout from jumping). */
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden className={cx("senko-skeleton rounded-lg", className)} />;
+}
+
+/** Placeholder for a page header + a block of content. */
+export function PageSkeleton({ blocks = 3 }: { blocks?: number }) {
+  return (
+    <div className="space-y-6" role="status" aria-label="Loading">
+      <div className="space-y-3">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-14 w-full rounded-xl" />
+      </div>
+      <div className="grid gap-4 md:grid-cols-3">
+        {Array.from({ length: blocks }, (_, i) => (
+          <Skeleton key={i} className="h-32 rounded-xl" />
+        ))}
+      </div>
+      <Skeleton className="h-64 w-full rounded-xl" />
+    </div>
+  );
+}

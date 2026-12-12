@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Building2, Plus } from "lucide-react";
 import { api, ApiError, type Problem, type Tenant } from "./api";
 import { SeverityChips, SeverityStrip } from "./charts";
-import { Button, Card, ErrorBox, Field, PageHeader, inputClass } from "./ui";
+import { Button, Card, ErrorBox, Field, PageHeader, Skeleton, inputClass } from "./ui";
 
 export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const [tenants, setTenants] = useState<Tenant[] | null>(null);
@@ -69,6 +69,13 @@ export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }
         <Card className="text-center text-sm text-slate-400">No tenants yet. Add your first client.</Card>
       )}
 
+      {!tenants && !error && (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4" role="status" aria-label="Loading">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-[178px] rounded-xl" />
+          ))}
+        </div>
+      )}
       <div className="senko-stagger grid gap-4 md:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
         {tenants?.map((t) => (
           <button

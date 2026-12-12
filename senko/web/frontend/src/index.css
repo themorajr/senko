@@ -61,6 +61,13 @@ body {
 }
 @keyframes senko-charge { from { transform: scaleX(0); opacity: 0.2; } to { transform: none; opacity: 1; } }
 
+/* Loading placeholders: a slow sweep of light across a dark block. */
+.senko-skeleton {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.035) 25%, rgba(125, 249, 255, 0.07) 50%, rgba(255, 255, 255, 0.035) 75%) 0 0 / 200% 100%;
+  animation: senko-shimmer 1.4s linear infinite;
+}
+@keyframes senko-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
 /* A live tab or row: a small breathing dot instead of a shouted badge. */
 .senko-live { position: relative; display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--color-bolt-bright); box-shadow: 0 0 6px var(--color-bolt); }
 .senko-live::after { content: ""; position: absolute; inset: -3px; border-radius: 999px; border: 1px solid var(--color-bolt); animation: senko-ping 1.8s ease-out infinite; }
@@ -120,6 +127,12 @@ body {
 .senko-stagger > :nth-child(5) { animation-delay: 120ms; }
 .senko-stagger > :nth-child(n + 6) { animation-delay: 150ms; }
 
+/* Everything clickable says so; taps skip the 300 ms delay. */
+@layer base {
+  button:not(:disabled), [role="button"], [role="tab"], [role="option"], summary, label:has(> input[type="checkbox"]), select:not(:disabled) { cursor: pointer; }
+  button, a, [role="button"] { touch-action: manipulation; }
+}
+
 /* Press feedback on everything clickable. */
 @layer base {
   button, [role="button"], a, summary { transition: color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms, opacity 150ms, transform 120ms; }
@@ -131,7 +144,7 @@ button:not(:disabled):active, a:active, summary:active { transform: scale(0.97);
 .senko-tab-indicator { transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1), width 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 
 @media (prefers-reduced-motion: reduce) {
-  .senko-rail, .senko-live::after { animation: none !important; }
+  .senko-rail, .senko-live::after, .senko-skeleton { animation: none !important; }
   .senko-page, .senko-tab, .senko-overlay, .senko-overlay > *, .senko-stagger > * { animation: none !important; }
   .senko-tab-indicator { transition: none; }
   button:active, a:active, summary:active, [role="button"]:active { transform: none; }

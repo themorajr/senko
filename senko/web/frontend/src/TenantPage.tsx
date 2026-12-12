@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Download, FileText, LayoutDashboard, Plus, Target as TargetIcon, Trash2 } from "lucide-react";
 import { api, SEVERITIES, type Dashboard, type Target, type Tenant } from "./api";
 import { Legend, SEV_COLOR, SeverityBadge, SeverityBars, SeverityChips, StackedRows, StatTile, Timeline } from "./charts";
-import { Button, Card, ErrorBox, PageHeader, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
+import { Button, Card, ErrorBox, PageHeader, StatusPill, TabBar, cx, inputClass, segGroup, segItem, Skeleton } from "./ui";
 
 export type TenantTab = "dashboard" | "targets";
 
@@ -124,7 +124,19 @@ function DashboardTab({
     return () => clearInterval(timer);
   }, [load]);
 
-  if (!dash) return <ErrorBox message={error} />;
+  if (!dash)
+    return error ? (
+      <ErrorBox message={error} />
+    ) : (
+      <div className="space-y-4" role="status" aria-label="Loading">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-[104px] rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-56 w-full rounded-xl" />
+      </div>
+    );
   const t = dash.tenant;
   if (t.target_count === 0) {
     return (
