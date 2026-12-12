@@ -1840,8 +1840,11 @@ def _sentinel_verdict(
 # -- auto handoff -----------------------------------------------------------------------
 
 
-def transcript_text(run_dir: Path) -> str:
-    """A worker's whole conversation as plain text (what it said, every tool call)."""
+def transcript_text(run_dir: Path, agent_id: str | None = None) -> str:
+    """A worker's whole conversation as plain text (what it said, every tool call).
+
+    ``agent_id``: only that agent's events (a pool Striker in a mission session).
+    """
     try:
         state = build_run_state(run_dir)
     except Exception:
@@ -1849,6 +1852,8 @@ def transcript_text(run_dir: Path) -> str:
         return ""
     lines: list[str] = []
     for event in state.get("events", []):
+        if agent_id and event.get("agent_id") != agent_id:
+            continue
         data = event.get("data") or {}
         stamp = event.get("timestamp") or ""
         if event.get("type") == "chat":

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, FileText, Plus, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Lightbulb, Plus, Search, Upload, X } from "lucide-react";
 import { TERMS, roleStyle } from "./roles";
-import { api, ApiError, type Board, type BoardArtifact, type BoardDecision, type BoardEvent, type BoardSearch, type BoardTask } from "./api";
+import { api, ApiError, importScan, type Board, type BoardArtifact, type BoardDecision, type BoardEvent, type BoardSearch, type BoardTask, type Hypothesis } from "./api";
 import { SeverityBadge } from "./charts";
 import GridFindings, { sentinelBusy } from "./GridFindings";
 import QueuePanel from "./QueuePanel";
@@ -61,6 +61,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
         <span className="text-slate-300"><b className="text-white">{board.facts.length}</b> facts</span>
         <span className="text-slate-300"><b className="text-white">{board.findings.length}</b> findings</span>
         <span className="text-slate-300"><b className="text-white">{board.turns_used}</b> turns used</span>
+        <ImportScan runId={runId} onDone={load} />
         {board.active && board.mode !== "mission" && (
           <Button kind="ghost" onClick={() => setAdding((v) => !v)}>
             <Plus className="h-3.5 w-3.5" /> Add task
@@ -81,6 +82,8 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
       )}
 
       {board.queue && <QueuePanel runId={runId} queue={board.queue} active={!!board.active} onChange={load} />}
+
+      {(board.hypotheses?.length ?? 0) > 0 && <Hypotheses items={board.hypotheses ?? []} titles={titles} />}
 
       <MissionLog runId={runId} events={board.events ?? []} decisions={board.decisions ?? []} active={!!board.active} onAnswered={load} />
 
@@ -509,5 +512,88 @@ function ArtifactDrawer({ runId, artifact, onClose }: { runId: string; artifact:
         </pre>
       </div>
     </div>
+  );
+}
+
+const HYPOTHESIS_STYLE: Record<Hypothesis["status"], string> = {
+  open: "border-bolt/40 text-bolt-bright",
+  confirmed: "border-rose-400/50 text-rose-300",
+  refuted: "border-slate-500/50 text-slate-400",
+  abandoned: "border-slate-600/50 text-slate-500",
+};
+
+/** Cortex's hypothesis ledger (v0.9.0g): what it suspects, and why each closed one closed. */
+function Hypotheses({ items, titles }: { items: Hypothesis[]; titles: Map<string, string> }) {
+  const [showClosed, setShowClosed] = useState(false);
+  const open = items.filter((h) => h.status === "open");
+  const closed = items.filter((h) => h.status !== "open");
+  const shown = showClosed ? [...open, ...closed] : open;
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center gap-3">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-slate-400">
+          <Lightbulb className="h-4 w-4" /> Hypotheses
+        </h3>
+        <span className="text-xs text-slate-500">
+          {open.length} open · {closed.length} closed
+        </span>
+        {closed.length > 0 && (
+          <button className="text-xs text-bolt-bright hover:underline" onClick={() => setShowClosed((v) => !v)}>
+            {showClosed ? "Hide closed" : "Show closed"}
+          </button>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-line">
+        {shown.length === 0 && <p className="bg-panel px-4 py-2.5 text-sm text-slate-500">No open hypotheses.</p>}
+        {shown.map((h) => (
+          <div key={h.id} className="space-y-1 border-b border-line bg-panel px-4 py-2.5 text-sm last:border-b-0">
+            <div className="flex items-center gap-2">
+              <span className={cx("rounded border px-1.5 py-0.5 text-[10px] uppercase", HYPOTHESIS_STYLE[h.status])}>{h.status}</span>
+              <span className="min-w-0 flex-1 text-slate-100">{h.title}</span>
+              {h.reopened > 0 && <span className="text-xs text-amber-300">reopened ×{h.reopened}</span>}
+            </div>
+            {h.rationale && <p className="text-xs text-slate-400">{h.rationale}</p>}
+            {h.reason && <p className="text-xs text-slate-300">Why {h.status}: {h.reason}</p>}
+            {h.task_ids.length > 0 && (
+              <p className="text-xs text-slate-500">Tasks: {h.task_ids.map((t) => titles.get(t) ?? t).join(", ")}</p>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Operator: import an nmap / nuclei / httpx / ffuf output file as Grid facts and leads, no LLM. */
+function ImportScan({ runId, onDone }: { runId: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <label
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.05]"
+      title="nmap XML (-oX), nuclei JSONL (-jsonl), httpx JSON (-json) or ffuf JSON (-of json), up to 8 MB. Becomes facts and unverified leads without any model call."
+    >
+      <Upload className="h-3.5 w-3.5" />
+      {busy ? "Importing…" : note ?? "Import scan"}
+      <input
+        type="file"
+        className="hidden"
+        accept=".xml,.json,.jsonl,.txt"
+        disabled={busy}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setBusy(true);
+          importScan(runId, file)
+            .then((r) => {
+              setNote(`${r.kind}: +${r.facts} facts, ${r.leads} leads`);
+              onDone();
+            })
+            .catch((err) => setNote(err instanceof ApiError ? err.message : String(err)))
+            .finally(() => setBusy(false));
+        }}
+      />
+    </label>
   );
 }

@@ -85,6 +85,8 @@ You do not spawn workers. You QUEUE tasks on the Grid and Senko starts a worker
   then walk the order flow, then test IDOR on it) are separate tasks linked with
   prerequisites, never one huge task. Mark tasks that change data on the target
   (create, update, delete, submit forms) as mutating; those run one at a time per host.
+- Give each task 1-3 skills from <available_skills> (exact category/name, e.g.
+  vulnerabilities/idor) so its Striker starts with the right playbook.
 - Queue the first tasks at once (recon/mapping first), then keep the queue stocked:
   Senko fills free slots by priority without asking you.
 - Then wait with wait_for_agents. You are woken when a worker reports, when a Grid
@@ -105,6 +107,8 @@ You were started for ONE Grid task. Do only that task.
 - In agent_finish write what you did and found (result_summary), what you tried that
   failed, and next steps for a follow-up task (open_items / final_recommendations).
   That is your Relay: the next worker starts from it.
+- search_blackboard finds Grid facts, findings and what other Strikers did (their
+  transcripts): look there before re-testing something.
 - If you keep failing at the same thing, stop and say what blocks you (agent_finish
   with success false) instead of retrying.
 """
@@ -489,6 +493,11 @@ class Dispatcher:
         slots = f"{running}/{self.workers} Strikers running"
         queue = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()) if v) or "empty"
         lines.append(f"Queue: {queue}. {slots}.")
+        if snap.get("hypotheses_open"):
+            lines.append(
+                f"Open hypotheses: {snap['hypotheses_open']}; close the ones a Relay settled "
+                "(close_hypothesis)."
+            )
         if idle or (not counts.get("ready") and running < self.workers):
             lines.append(
                 "Slots are free and nothing is ready: queue follow-up tasks with "
@@ -649,6 +658,13 @@ class QueuedTask(BaseModel):
         default=0, description="Only if it needs more than the default turns (at most double)."
     )
     skills: list[str] = Field(default_factory=list, description="1-3 skill names (optional).")
+    hypothesis: str = Field(
+        default="", description="The hypothesis id (hyp_...) this task tests (optional)."
+    )
+    new_evidence: str = Field(
+        default="",
+        description="Only to re-test a refuted or abandoned hypothesis: what is new since.",
+    )
 
 
 def _clean_items(tasks: list[QueuedTask]) -> list[dict[str, Any]]:

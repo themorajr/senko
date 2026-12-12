@@ -38,6 +38,11 @@ from agents import RunContextWrapper, function_tool
 from strix.core.hooks import ON_LLM_TURN_KEY, ON_TOOL_RESULT_KEY
 from strix.tools.blackboard.client import post, worker_env
 from strix.tools.blackboard.evidence import MISSING_PROOF, TrafficRef
+from strix.tools.blackboard.hypotheses import (
+    HYPOTHESIS_RULES,
+    HYPOTHESIS_TOOL_NAMES,
+    hypothesis_tools,
+)
 from strix.tools.blackboard.pool import (
     POOL_PLANNER_RULES,
     POOL_TOOL_NAMES,
@@ -101,9 +106,18 @@ MAIN_TOOLS = frozenset(
     }
 )
 WORKER_DROPPED = frozenset(
-    {"create_agent", "stop_agent", "handover_planner", "verify_finding", *POOL_TOOL_NAMES}
+    {
+        "create_agent",
+        "stop_agent",
+        "handover_planner",
+        "verify_finding",
+        *POOL_TOOL_NAMES,
+        *HYPOTHESIS_TOOL_NAMES,
+    }
 )
-VERIFIER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner", *POOL_TOOL_NAMES})
+VERIFIER_DROPPED = frozenset(
+    {"create_agent", "stop_agent", "handover_planner", *POOL_TOOL_NAMES, *HYPOTHESIS_TOOL_NAMES}
+)
 
 MAIN_RULES = """\
 # Senko mission mode: you are MAIN
@@ -165,8 +179,8 @@ PLANNER_RULES = """\
 Main leads the mission and gave you the task below. You plan and run the work through
 workers; you are the only Planner.
 
-{spawning}- Tell each worker exactly what is already known (facts, findings, accounts, what
-  other workers cover) so it builds on the team's work instead of repeating it.
+{spawning}{hypotheses}- Tell each worker exactly what is already known (facts, findings,
+  accounts, what other workers cover) so it builds on the team's work instead of repeating it.
   search_blackboard and view_agent_graph show what the team has.
 - Read every worker report, then decide: continue a partial task with a new worker,
   follow up strong leads, drop duplicates. Keep a short todo list.
@@ -441,7 +455,7 @@ class MissionPolicy:
                 spawning = CORTEX_SPAWNING.format(workers=self.workers)
                 pool_rules = ""
             kwargs["task"] = (
-                PLANNER_RULES.format(spawning=spawning)
+                PLANNER_RULES.format(spawning=spawning, hypotheses=HYPOTHESIS_RULES)
                 + (f"\n{pool_rules}" if pool_rules else "")
                 + "\n"
                 + self._orders()
@@ -600,7 +614,12 @@ def mission_scan_kwargs() -> dict[str, Any] | None:
 
 
 def mission_tools() -> tuple[Tool, ...]:
-    return (handover_planner, verify_finding, *(pool_tools() if pool_enabled() else ()))
+    return (
+        handover_planner,
+        verify_finding,
+        *hypothesis_tools(),
+        *(pool_tools() if pool_enabled() else ()),
+    )
 
 
 __all__ = [

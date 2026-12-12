@@ -60,6 +60,7 @@ dependencies = [
   # PostgreSQL for the Senko API (Docker Compose; SQLite stays the default without it).
   "psycopg[binary]>=3.2.10",
   "tzdata>=2025.2",
+  "defusedxml>=0.7.1",
 ]
 
 [project.scripts]

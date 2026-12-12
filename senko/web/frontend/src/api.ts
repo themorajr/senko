@@ -964,6 +964,39 @@ export interface Board {
   /** v0.9.0d: "pool" when Cortex queues tasks and Senko starts Strikers. */
   spawn_mode?: string;
   queue?: StrikerQueue;
+  /** v0.9.0g: Cortex's hypothesis ledger. */
+  hypotheses?: Hypothesis[];
+}
+
+/** One line of Cortex's hypothesis ledger (v0.9.0g). */
+export interface Hypothesis {
+  id: string;
+  title: string;
+  rationale: string | null;
+  status: "open" | "confirmed" | "refuted" | "abandoned";
+  reason: string | null;
+  task_ids: string[];
+  reopened: number;
+  created_by: string;
+  created_at: string;
+  closed_at: string | null;
+}
+
+export interface ScanImport {
+  kind: string;
+  facts: number;
+  leads: number;
+}
+
+/** Operator: put an nmap / nuclei / httpx / ffuf output file on a run's Grid (v0.9.0g). */
+export async function importScan(runId: string, file: File, kind = "auto"): Promise<ScanImport> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("kind", kind);
+  const res = await fetch(`/api/runs/${runId}/board/import`, { method: "POST", body: form, cache: "no-store" });
+  const data = (await res.json().catch(() => ({}))) as { detail?: unknown } & Partial<ScanImport>;
+  if (!res.ok) throw new ApiError(typeof data.detail === "string" ? data.detail : `Import failed (${res.status})`);
+  return data as ScanImport;
 }
 
 /** The Striker pool's task queue of a mission run (v0.9.0d). */

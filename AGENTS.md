@@ -63,6 +63,16 @@ contribute to this repository.
   `senko/api/secretbox.py`: AES-GCM sealing of secret settings and `targets.auth` (key `SENKO_SECRET_KEY`
   or `<data>/secret.key`). `senko/api/hostcheck.py`: Host allow-list (`SENKO_ALLOWED_HOSTS`) and
   cross-site write refusal; runs are masked in every run/finding response (URL-encoded and base64 too).
+- Team tools (v0.9.0g, schema v18): Cortex keeps a hypothesis ledger (`bb_hypotheses`, `board.py`;
+  engine `strix/tools/blackboard/hypotheses.py`: `record_hypotheses`, `close_hypothesis` (needs a
+  reason), `list_hypotheses`); `Pool.queue` refuses a task that re-tests a refuted/abandoned hypothesis
+  unless it carries `new_evidence` (then the hypothesis reopens). Striker briefs are scoped to the task's
+  host; a finished Striker's transcript is indexed as a Grid artifact so `search_blackboard` finds it.
+  `strix/tools/blackboard/scan_import.py`: `import_scan` turns nmap XML / nuclei / httpx / ffuf output
+  into facts and leads with no model call (defusedxml); the Grid's Import scan button uses the same
+  parser (`POST /api/runs/{id}/board/import`). `strix/tools/blackboard/identity.py`: `diff_identity`
+  replays one proxy request as 2-4 identities (captured credentials stripped) and compares status,
+  body similarity and JSON fields (IDOR/BOLA). Skill names already reach the system prompt upstream.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

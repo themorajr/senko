@@ -113,6 +113,7 @@ from senko.api.mission import (
     apply_worker_write,
     internal_url,
     main_guidance,
+    transcript_text,
     verify_finding_of,
 )
 from senko.api.names import ROLE_LABELS, display_name, rename_agents
@@ -194,6 +195,8 @@ from strix.interface.viewer.transcript import (
 )
 from strix.tools.blackboard.client import TASK_FILE_ENV, TOKEN_ENV, URL_ENV
 from strix.tools.blackboard.mission import PLANNER_NAME, VERIFIER_NAME, role_for_name
+from strix.tools.blackboard.scan_import import MAX_BYTES as SCAN_MAX_BYTES
+from strix.tools.blackboard.scan_import import parse_scan
 from strix.tools.blackboard.sentinel import VERIFY_ENV
 
 
@@ -512,6 +515,17 @@ class PoolQueueIn(BaseModel):
     """Cortex queues tasks (Striker pool, v0.9.0d); the pool keeps at most 4 per call."""
 
     tasks: list[dict[str, Any]] = Field(max_length=8)
+
+
+class HypothesesIn(BaseModel):
+    """Cortex records hypotheses on the Grid (v0.9.0g)."""
+
+    items: list[dict[str, Any]] = Field(max_length=10)
+
+
+class HypothesisCloseIn(BaseModel):
+    status: Literal["confirmed", "refuted", "abandoned"]
+    reason: str = Field(min_length=1, max_length=2000)
 
 
 class PoolHeartbeatIn(BaseModel):
@@ -2915,6 +2929,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         session = missions.session_task(run_id) if run["mode"] == "mission" else None
         if run.get("spawn_mode") == POOL_MODE and session is not None:
             snap["queue"] = pool.snapshot(run_id, session["id"], slots=_pool_slots(run))
+        snap["hypotheses"] = board.hypotheses(run_id)  # v0.9.0g
         return dict(masked(run_id, snap))
 
     def _queue_run(run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -3008,6 +3023,47 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 else None
             ),
         }
+
+    @app.post("/api/runs/{run_id}/board/import")
+    async def import_scan_file(run_id: str, request: Request) -> dict[str, Any]:
+        """Operator: put an nmap / nuclei / httpx / ffuf output on the Grid (v0.9.0g, no LLM)."""
+        run = _board_run(run_id, read=True)
+        form = await request.form(max_files=1, max_fields=4)
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise HTTPException(status_code=422, detail="Choose a scan output file.")
+        raw = await upload.read(SCAN_MAX_BYTES + 1)
+        if len(raw) > SCAN_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="the file is larger than 8 MB")
+        kind = str(form.get("kind") or "auto")
+        parsed = await asyncio.to_thread(parse_scan, raw.decode("utf-8", errors="replace"), kind)
+        if "error" in parsed:
+            raise HTTPException(status_code=422, detail=parsed["error"])
+        added = sum(
+            0
+            if board.add_fact(
+                run["id"], None, kind=f["kind"], value=f["value"], detail=f.get("detail")
+            ).get("duplicate")
+            else 1
+            for f in parsed["facts"]
+        )
+        for lead in parsed["leads"]:
+            board.add_finding(
+                run["id"],
+                None,
+                title=lead["title"],
+                endpoint=lead.get("endpoint"),
+                severity=lead.get("severity") or "info",
+                cwe=lead.get("vuln_class"),
+                summary=lead.get("summary"),
+            )
+        board.add_event(
+            run["id"],
+            actor="operator",
+            kind="import",
+            summary=f"Imported {parsed['kind']}: {added} new facts, {len(parsed['leads'])} leads",
+        )
+        return {"kind": parsed["kind"], "facts": added, "leads": len(parsed["leads"])}
 
     @app.post("/api/runs/{run_id}/board/tasks", status_code=201)
     def add_board_task(run_id: str, body: BoardTaskIn) -> dict[str, Any]:
@@ -3251,7 +3307,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         task_id: str, x_senko_worker_token: str | None = Header(default=None)
     ) -> dict[str, Any]:
         run, session = _pool_session(task_id, x_senko_worker_token)
-        return {"success": True, **pool.snapshot(run["id"], session["id"], slots=_pool_slots(run))}
+        snap = pool.snapshot(run["id"], session["id"], slots=_pool_slots(run))
+        snap["hypotheses_open"] = sum(
+            1 for h in board.hypotheses(run["id"]) if h["status"] == "open"
+        )
+        return {"success": True, **snap}
 
     @app.post("/api/worker/{task_id}/pool/queue")
     def worker_pool_queue(
@@ -3326,7 +3386,88 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         result = pool.relay(run["id"], session["id"], pool_task, body.model_dump())
         if result.get("success") and body.loop:
             _ask_loop(run, pool_task, body.blocker or body.summary)
+        if result.get("success"):
+            threading.Thread(
+                target=_index_striker, args=(run["id"], pool_task), daemon=True
+            ).start()
         return result
+
+    # Hypothesis ledger (v0.9.0g): what Cortex believes, and what closed it.
+
+    @app.get("/api/worker/{task_id}/hypotheses")
+    def worker_hypotheses(
+        task_id: str, x_senko_worker_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        run, _session = _pool_session(task_id, x_senko_worker_token)
+        return {"hypotheses": board.hypotheses(run["id"])}
+
+    @app.post("/api/worker/{task_id}/hypotheses")
+    def worker_add_hypotheses(
+        task_id: str, body: HypothesesIn, x_senko_worker_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        run, _session = _pool_session(task_id, x_senko_worker_token)
+        result = board.add_hypotheses(run["id"], body.items, created_by="planner")
+        if result["added"]:
+            board.add_event(
+                run["id"],
+                actor="planner",
+                kind="hypothesis",
+                summary="Hypotheses: " + "; ".join(h["title"] for h in result["added"]),
+                detail=result,
+            )
+        return {"success": True, **result}
+
+    @app.post("/api/worker/{task_id}/hypotheses/{hypothesis_id}/close")
+    def worker_close_hypothesis(
+        task_id: str,
+        hypothesis_id: str,
+        body: HypothesisCloseIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        run, _session = _pool_session(task_id, x_senko_worker_token)
+        hyp = board.get_hypothesis(hypothesis_id)
+        if hyp is None or hyp["run_id"] != run["id"]:
+            raise HTTPException(status_code=404, detail="hypothesis not found")
+        try:
+            closed = board.close_hypothesis(hypothesis_id, body.status, body.reason)
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+        board.add_event(
+            run["id"],
+            actor="planner",
+            kind="hypothesis",
+            summary=f"{hyp['title']}: {body.status} ({_clip_line(body.reason, 160)})",
+            detail={"hypothesis_id": hypothesis_id},
+        )
+        return {"success": True, "hypothesis": closed}
+
+    def _index_striker(run_id: str, task_id: str) -> None:
+        """A pool Striker finished: index its transcript so others can search it (v0.9.0g)."""
+        try:
+            task = board.get_task(task_id)
+            run_dir = find_run_dir(data / "runs" / run_id)
+            if task is None or run_dir is None or not task.get("agent_id"):
+                return
+            if any(a.get("task_id") == task_id for a in board.artifacts(run_id)):
+                return
+            text = transcript_text(run_dir, agent_id=str(task["agent_id"]))
+            if not text:
+                return
+            folder = data / "runs" / run_id / "strikers"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{task_id}.txt"
+            path.write_text(text, encoding="utf-8")
+            board.add_artifact(
+                run_id,
+                task_id,
+                kind="transcript",
+                title=f"Transcript: {task['title']}",
+                path=str(path.relative_to(data)),
+                content=text,
+                size=len(text.encode("utf-8")),
+            )
+        except Exception:
+            logger.exception("could not index the transcript of %s", task_id)
 
     @app.post("/api/worker/{task_id}/pool/{pool_task}/release")
     def worker_pool_release(

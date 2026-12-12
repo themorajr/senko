@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -217,7 +217,22 @@ CREATE TABLE IF NOT EXISTS bb_decisions (
     created_at     TEXT NOT NULL,
     answered_at    TEXT
 );
-CREATE INDEX IF NOT EXISTS bb_decisions_run ON bb_decisions(run_id)
+CREATE INDEX IF NOT EXISTS bb_decisions_run ON bb_decisions(run_id);
+CREATE TABLE IF NOT EXISTS bb_hypotheses (
+    id         TEXT PRIMARY KEY,
+    run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    hkey       TEXT NOT NULL,
+    rationale  TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'open',
+    reason     TEXT NOT NULL DEFAULT '',
+    task_ids   TEXT NOT NULL DEFAULT '[]',
+    reopened   INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    closed_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS bb_hypotheses_run ON bb_hypotheses(run_id)
 """
 
 # Tool library (v13): scripts agents saved to reuse. One library for every target:
@@ -375,6 +390,7 @@ MIGRATED_TABLES = (
     "bb_artifacts",
     "bb_events",
     "bb_decisions",
+    "bb_hypotheses",
     "agent_tools",
     "agent_tool_versions",
     "finding_evidence",

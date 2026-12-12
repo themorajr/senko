@@ -184,7 +184,34 @@ class Pool:
 
     # -- writes from Cortex / the operator ---------------------------------------------
 
-    def queue(
+    def _hypothesis_gate(
+        self, run_id: str, title: str, item: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
+        """v0.9.0g: a task that re-tests a closed hypothesis needs new evidence.
+
+        Returns the hypothesis the task tests (if any) and a reason to refuse it ("" = ok).
+        A task names its hypothesis by id, or matches one by title.
+        """
+        ledger = self.board.hypotheses(run_id)
+        wanted = str(item.get("hypothesis") or "").strip()
+        hyp = next((h for h in ledger if wanted and h["id"] == wanted), None)
+        if hyp is None:
+            keys = {self.board.hypothesis_key(title), self.board.hypothesis_key(wanted)} - {""}
+            hyp = next((h for h in ledger if h["hkey"] in keys), None)
+        if wanted and hyp is None and wanted.startswith("hyp_"):
+            return None, f"unknown hypothesis {wanted!r}"
+        if hyp is None or hyp["status"] not in ("refuted", "abandoned"):
+            return hyp, ""
+        evidence = _clip(item.get("new_evidence"), 2000)
+        if not evidence:
+            return hyp, (
+                f"hypothesis {hyp['id']} '{hyp['title']}' was {hyp['status']} "
+                f"({_clip(hyp['reason'], 300)}); pass new_evidence to test it again"
+            )
+        self.board.reopen_hypothesis(hyp["id"], evidence)
+        return hyp, ""
+
+    def queue(  # noqa: PLR0912, PLR0915
         self,
         run_id: str,
         session_id: str,
@@ -217,6 +244,10 @@ class Pool:
                 continue
             if len(existing) + len(accepted) >= MAX_POOL_TASKS:
                 rejected.append({"title": title, "reason": f"the run has {MAX_POOL_TASKS} tasks"})
+                continue
+            hyp, why = self._hypothesis_gate(run_id, title, item)
+            if why:
+                rejected.append({"title": title, "reason": why})
                 continue
             key = norm_title(title)
             twin = by_title.get(key)
@@ -267,6 +298,8 @@ class Pool:
                 host=task_host(item.get("host"), objective),
                 skills=json.dumps(skills),
             )
+            if hyp is not None:
+                self.board.link_hypothesis(hyp["id"], task["id"])
             by_title[key] = task
             batch[key] = task["id"]
             known.add(task["id"])
@@ -479,16 +512,21 @@ def queue_brief(board: Board, run: dict[str, Any], task: dict[str, Any], orders:
     if others:
         lines += ["", "## Other Strikers are working on (do not repeat)"]
         lines += [f"- {t['title']}" + (f" ({t['host']})" if t.get("host") else "") for t in others]
+    # v0.9.0g: a scoped brief. Facts about this task's host, plus the 5 newest;
+    # the rest of the Grid (and other Strikers' transcripts) via search_blackboard.
     facts = board.facts(run["id"])
     host = str(task.get("host") or "")
-    near = [f for f in facts if host and host in str(f["value"]).lower()]
-    rest = [f for f in facts if f not in near]
-    picked = near[:25] + rest[-15:]
+    near = [f for f in facts if host and host in str(f["value"]).lower()][-10:]
+    rest = [f for f in facts if f not in near][-5:]
+    picked = near + rest
     if picked:
         lines += ["", "## Known facts (search_blackboard for more)"]
         lines += [f"- [{f['kind']}] {_clip(f['value'], 300)}" for f in picked]
         if len(facts) > len(picked):
-            lines.append(f"- … {len(facts) - len(picked)} more on the Grid")
+            lines.append(
+                f"- … {len(facts) - len(picked)} more on the Grid. search_blackboard also "
+                "searches what other Strikers did (their transcripts)."
+            )
     if orders:
         lines += ["", "## Orders from Nexus and the operator (follow them)"]
         lines += [f"- {o}" for o in orders]
