@@ -47,11 +47,18 @@ Put any of these in a `.env` file next to `docker-compose.yml`, then run `docker
 1. **Admin password**: the UI is locked until it has one. Open it, enter the setup token from
    `docker compose logs api` and choose a password (or set `SENKO_ADMIN_PASSWORD` in `.env`, which wins).
 2. **LLM Settings**: gateway URL and API key, **Fetch models**, pick a default model. Several
-   profiles can be saved; OpenRouter gets provider routing and reasoning settings.
+   profiles can be saved; OpenRouter gets provider routing and reasoning settings. Tick **Small
+   model** for models with a small context window: an agent that fills its context renames itself
+   "&lt;task&gt; #1", writes handover notes, and its parent starts "&lt;task&gt; #2" to continue.
+   **Web search** (same page) gives the agents' `web_search` tool a provider: by default runs on an
+   OpenRouter profile search with that key (OpenRouter's web plugin); Exa or Perplexity keys work too.
 3. **Tenants → New tenant**: one tenant per client.
-4. **Add target**: Scope, Exclude, Guard template, Run level, Goal, Budget (USD), and optionally
-   Target Authentication (test account, cookies, TOTP), a Whitebox source folder and a Test window.
-5. **Start run**.
+4. **Add target**: Scope, Exclude, Guard template, Run level (Low 300 / Medium 800 / High 1500 turns
+   per agent, X-High runs until its required Goal is met), Budget (USD), and optionally Target
+   Authentication (test account, cookies, TOTP), a Whitebox source folder and a Test window.
+   **Guard templates** (menu) saves a guard mode + Exclude list + rules to apply to new targets.
+5. **Start run**. With a budget, the run pauses at 90% of it and asks whether to add budget (a preset
+   or your own amount) or to wrap up with what is left. With no answer in 30 minutes it wraps up.
 
 ## Run modes
 

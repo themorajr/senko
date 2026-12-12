@@ -125,7 +125,37 @@ export interface LlmSettings {
   api_key_hint: string;
   provider_routing: string;
   api_style: string;
+  small_model?: boolean;
 }
+
+export type WebSearchProvider = "auto" | "openrouter" | "exa" | "perplexity" | "off";
+
+export interface WebSearchSettings {
+  provider: WebSearchProvider;
+  profile_id: string;
+  model: string;
+  max_results: number;
+  api_key_set: boolean;
+  api_key_hint: string;
+}
+
+export type WebSearchIn = Omit<WebSearchSettings, "api_key_set" | "api_key_hint"> & {
+  api_key?: string;
+  api_key_clear?: boolean;
+};
+
+export interface GuardTemplate {
+  id: string;
+  name: string;
+  description: string;
+  mode: string;
+  exclude: string[];
+  notes: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type GuardTemplateIn = Omit<GuardTemplate, "id" | "created_at" | "updated_at">;
 
 export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -201,6 +231,10 @@ export interface InputRequest {
   expires_at: string;
   timeout_seconds: number;
   seconds_left?: number;
+  /** Decisions: "extend", "budget" (Senko asks at 90% of the LLM budget), ... */
+  decision_kind?: string;
+  /** Budget decisions: the operator may type their own amount. */
+  custom_amount?: boolean;
   closed_at?: string;
   run_id?: string;
   target_id?: string;
@@ -529,6 +563,7 @@ export type LlmProfileIn = {
   thinking_level: string;
   default_model: string;
   provider_routing: string;
+  small_model?: boolean;
   api_key?: string;
 };
 
@@ -655,6 +690,12 @@ export const api = {
     call<LlmSettings>("PUT", "/api/settings/llm", body),
   fetchModels: (body: { gateway_url?: string; api_key?: string; provider?: string }) =>
     call<LlmSettings>("POST", "/api/settings/llm/fetch-models", body),
+  webSearch: () => call<WebSearchSettings>("GET", "/api/settings/web-search"),
+  saveWebSearch: (body: WebSearchIn) => call<WebSearchSettings>("PUT", "/api/settings/web-search", body),
+  guardTemplates: () => call<GuardTemplate[]>("GET", "/api/guard-templates"),
+  createGuardTemplate: (body: GuardTemplateIn) => call<GuardTemplate>("POST", "/api/guard-templates", body),
+  saveGuardTemplate: (id: string, body: GuardTemplateIn) => call<GuardTemplate>("PUT", `/api/guard-templates/${id}`, body),
+  deleteGuardTemplate: (id: string) => call<void>("DELETE", `/api/guard-templates/${id}`),
   profiles: () => call<LlmProfiles>("GET", "/api/llm/profiles"),
   createProfile: (body: LlmProfileIn) => call<LlmSettings>("POST", "/api/llm/profiles", body),
   saveProfile: (id: string, body: LlmProfileIn) => call<LlmSettings>("PUT", `/api/llm/profiles/${id}`, body),

@@ -31,7 +31,7 @@ function Toast({ request, onOpen }: { request: InputRequest; onOpen: () => void 
       <BellRing className="h-5 w-5 shrink-0 animate-pulse text-amber-300" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold text-white">
-          {request.kind === "otp" ? "OTP needed" : request.kind === "decision" ? `${roleStyle("main").label} asks` : "Input needed"} · {request.target_name}
+          {request.kind === "otp" ? "OTP needed" : request.kind === "decision" ? request.decision_kind === "budget" ? "Budget 90% used" : `${request.agent_name ?? roleStyle("main").label} asks` : "Input needed"} · {request.target_name}
         </span>
         <span className="block truncate text-xs text-slate-400">{request.question}</span>
       </span>

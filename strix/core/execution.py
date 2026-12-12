@@ -835,6 +835,13 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                         await enforce_image_budget(session, max_images)
                     except Exception:
                         logger.exception("image-budget enforcement failed for %s", agent_id)
+                on_context_fill = context.get("on_context_fill")
+                if callable(on_context_fill):
+                    # Senko small-model mode: a nearly full sub-agent hands its task over.
+                    try:
+                        await on_context_fill(context, agent, session, run_config)
+                    except Exception:
+                        logger.exception("on_context_fill hook failed for %s", agent_id)
                 try:
                     compacted = await _compact_session(agent, session, run_config, force=False)
                 except Exception:

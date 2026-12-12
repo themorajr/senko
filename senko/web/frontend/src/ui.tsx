@@ -19,7 +19,7 @@ export function Field({
   name,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   hint?: string;
   problems?: Problem[];
   name?: string;

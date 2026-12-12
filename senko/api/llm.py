@@ -49,6 +49,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "provider_routing": "",
     # Max output tokens per model id, as the gateway's model list reports them.
     "model_limits": {},
+    # Small-context model: sub-agents hand over to "<name> #2" before they overflow.
+    "small_model": False,
 }
 
 _TIMEOUT = 15
@@ -190,4 +192,6 @@ def engine_env(settings: dict[str, Any], model: str) -> dict[str, str]:
         env["STRIX_LLM_MAX_TOKENS"] = str(max_output_tokens(settings, model))
     if extra:
         env["LLM_EXTRA_BODY"] = json.dumps(extra)
+    if settings.get("small_model"):
+        env["SENKO_SMALL_MODEL"] = "1"
     return env

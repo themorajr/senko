@@ -178,8 +178,11 @@ def build_run_spec(
         "deep",
     ]
     budget = float(run.get("budget_usd") or 0)
+    ask_budget = False
     if budget > 0:  # 0 = unlimited
         argv += ["--max-budget", f"{budget:g}"]
+        # Classic + mission runs: Senko asks the operator at 90% (no early wrap-up).
+        ask_budget = run.get("mode") in ("strix", "mission")
     env = {
         **engine_env(llm, run["model"]),
         "SENKO_GUARD_FILE": str(workdir / "guard.json"),
@@ -189,6 +192,8 @@ def build_run_spec(
         "NO_COLOR": "1",
         "PYTHONUNBUFFERED": "1",
     }
+    if ask_budget:
+        env["SENKO_BUDGET_ASK"] = "1"
     if os.environ.get(TRAFFIC_MAX_ENV, "").strip():
         # How many requests a run records before it only counts them (default 200 000).
         env[TRAFFIC_MAX_ENV] = os.environ[TRAFFIC_MAX_ENV].strip()

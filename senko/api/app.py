@@ -28,6 +28,8 @@ Endpoints (all JSON, under ``/api``):
   ``GET /tenants/{id}/findings.csv``  finding status and CSV export (STEP 8)
 - ``GET /runs/{id}/traffic``, ``GET /runs/{id}/traffic/{rid}``  the HTTP requests of a run
 - ``GET /targets/{id}/report.{md|html}``, ``GET /tenants/{id}/report.{md|html}``  reports (STEP 9)
+- ``GET/PUT  /settings/web-search``        the agents' web_search provider (key write-only)
+- ``GET/POST /guard-templates``, ``PUT/DELETE /guard-templates/{id}``  saved guard templates
 
 The browser app (SPA) is served from ``/`` when a built bundle is present.
 """
@@ -38,6 +40,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import secrets
 import shutil
 import threading
@@ -53,6 +56,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from senko.api import guards, websearch
 from senko.api.admin import COOKIE as SESSION_COOKIE
 from senko.api.admin import AdminAuth, AdminError, needs_login
 from senko.api.assets import build_assets
@@ -81,6 +85,7 @@ from senko.api.llm import (
     PROVIDERS,
     THINKING_LEVELS,
     FetchError,
+    api_style,
     fetch_model_list,
     new_profile,
     public_settings,
@@ -192,6 +197,7 @@ class LlmSettingsIn(BaseModel):
     thinking_level: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] = "high"
     default_model: str = ""
     provider_routing: str = Field(default="", max_length=500)
+    small_model: bool = False
 
 
 class LlmProfileIn(LlmSettingsIn):
@@ -273,12 +279,27 @@ def with_mission_roles(payload: dict[str, Any]) -> dict[str, Any]:
 NEXUS = ROLE_LABELS["main"]  # Main's display name (STEP 7E)
 
 # STEP 7C-1: pause/resume, test windows, mission budget checkpoints and extension.
-BUDGET_STEPS = (25, 50, 75, 90)
+# Budget: 25/50/75% are only logged on the Grid (agents are not told, so they do not
+# wind down early); at 90% the run pauses and the operator picks how much to add.
+BUDGET_STEPS = (25, 50, 75)
+BUDGET_ASK_AT = 90
+BUDGET_ASK_MODES = ("strix", "mission")
+BUDGET_DECISION_SECONDS = 1800
+BUDGET_MAX_ADD = 10_000.0
+WRAP_OPTION = "Wrap up now with the remaining budget"
+ADD_OPTION = "Continue: add ${amount}"
+ADD_PATTERN = re.compile(r"^Continue: add \$(\d{1,5}(?:\.\d{1,2})?)$")
+WRAP_NOTE = (
+    "Senko: 90% of the LLM budget is used and the operator chose to wrap up. Start no "
+    "new work: let running agents finish or stop them, file only what is confirmed, "
+    "then end the scan with your final report."
+)
 EXTEND_MIN_TURNS = 50
 DELETE_CHALLENGE_SECONDS = 300  # how long a delete check (name + sum) stays valid
 PAUSE_NOTES = {
     "operator": "Paused by the operator; the session is kept for resume.",
     "window": "Paused: outside the target's test window. Resumes when it opens.",
+    "budget": "Paused at 90% of the LLM budget: waiting for the operator to add budget.",
 }
 
 
@@ -321,6 +342,27 @@ class SkillIn(BaseModel):
 
 class SkillToggleIn(BaseModel):
     enabled: bool
+
+
+class GuardTemplateIn(BaseModel):
+    """A saved guard template: a guard mode + Exclude list + notes to reuse."""
+
+    name: str = Field(max_length=80)
+    description: str = Field(default="", max_length=300)
+    mode: str = "strict"
+    exclude: list[str] = Field(default_factory=list, max_length=500)
+    notes: str = Field(default="", max_length=4000)
+
+
+class WebSearchIn(BaseModel):
+    """Web search for the agents. ``api_key``: ``None``/empty keeps the stored key."""
+
+    provider: Literal["auto", "openrouter", "exa", "perplexity", "off"] = "auto"
+    api_key: str | None = Field(default=None, max_length=300)
+    api_key_clear: bool = False
+    profile_id: str = Field(default="", max_length=64)
+    model: str = Field(default="", max_length=200)
+    max_results: int = Field(default=5, ge=1, le=20)
 
 
 class NotificationsIn(BaseModel):
@@ -599,7 +641,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         data,
         runner,
         context=mission_context,
-        spec_extras=lambda spec: spec.env.update(skills_env(data, disabled_skills())),
+        spec_extras=lambda spec: spec.env.update(
+            {
+                **skills_env(data, disabled_skills()),
+                **search_env(str(spec.env.get("STRIX_LLM") or "").startswith("openrouter/")),
+            }
+        ),
     )
 
     def sync_runs() -> None:  # noqa: PLR0912, PLR0915
@@ -638,7 +685,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             cost = run_cost(summary)
             if cost is not None and cost != run.get("cost_usd"):
                 updates["cost_usd"] = cost
-            if run["mode"] == "mission" and cost is not None:
+            if run["mode"] in BUDGET_ASK_MODES and cost is not None and code is None:
                 _budget_checkpoint(run, cost, run_dir)
             if code is None and run["status"] == "running":
                 target = store.get_target(run["target_id"]) or {}
@@ -659,6 +706,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 updates.update(status=status, exit_code=code, ended_at=now())
                 if status == "failed":
                     updates["error"] = log_tail(workdir)
+                elif status == "stopped" and _budget_wrapped(run["id"]):
+                    # The operator chose to wrap up at 90%; the limit ended it.
+                    status = "completed"
+                    updates["status"] = status
                 elif run["mode"] == "mission" and status == "stopped" and run_dir is not None:
                     # Out of turns or budget: Main asks whether to extend (popup).
                     _ask_extend(run)
@@ -768,7 +819,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         )
         board.add_event(run["id"], actor="main", kind="extend", summary=question)
 
-    def _paused_tick(run: dict[str, Any]) -> None:
+    def _paused_tick(run: dict[str, Any]) -> None:  # noqa: PLR0912
         """A paused run: resume it when its window opens or the operator extends it."""
         reason = run.get("pause_reason") or ""
         if reason == "window":
@@ -777,6 +828,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 _finish_paused(run, "stopped")
             elif in_window(target.get("test_window")):
                 _launch(run, target)
+            return
+        if reason == "budget":
+            _budget_answer(run)
             return
         if reason != "extend":
             return
@@ -811,9 +865,14 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             return
 
     def _budget_checkpoint(run: dict[str, Any], cost: float, run_dir: Path | None) -> None:
-        """Mission runs: Main logs 25/50/75/90% of the USD budget and tells the team."""
+        """Classic + mission runs: log 25/50/75% (mission Grid), ask at 90% (popup)."""
         budget = float(run.get("budget_usd") or 0)
-        if budget <= 0 or run_dir is None:
+        if budget <= 0 or run_dir is None or run["status"] != "running":
+            return
+        if cost >= budget * BUDGET_ASK_AT / 100:
+            _ask_budget(run, cost, budget)
+            return
+        if run["mode"] != "mission":
             return
         crossed = [step for step in BUDGET_STEPS if cost >= budget * step / 100]
         if not crossed:
@@ -826,19 +885,82 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         step = crossed[-1]
         if step in done or (done and max(done) >= step):
             return
-        note = (
-            f"Budget checkpoint: {step}% of the ${budget:.2f} LLM budget is used "
-            f"(${cost:.2f}). {NEXUS}: keep the team on the strongest leads"
-            + (" and prepare to wrap up with finish_scan." if step >= 75 else ".")
-        )
+        # Logged only: telling the agents makes them wind down long before the limit.
+        note = f"Budget checkpoint: {step}% of the ${budget:.2f} LLM budget is used (${cost:.2f})."
         board.add_event(run["id"], actor="main", kind="budget", summary=note, detail={"step": step})
-        with contextlib.suppress(Exception):
-            queue_item(
-                run_dir,
-                {"kind": "steer", "agent_id": None, "message": note},
-                prefix="st",
-                wait_seconds=0,
-            )
+
+    def _budget_decisions(run_id: str) -> list[dict[str, Any]]:
+        return [d for d in board.decisions(run_id) if d["kind"] == "budget"]
+
+    def _budget_wrapped(run_id: str) -> bool:
+        return any(
+            d["status"] in ("answered", "timeout") and d.get("answer") == WRAP_OPTION
+            for d in _budget_decisions(run_id)
+        )
+
+    def _add_options(budget: float) -> list[str]:
+        amounts = sorted({max(round(budget * share, 2), 0.1) for share in (0.5, 1.0, 2.0)})
+        return [ADD_OPTION.format(amount=f"{a:.2f}") for a in amounts]
+
+    def _ask_budget(run: dict[str, Any], cost: float, budget: float) -> None:
+        """90% spent: pause the run and ask whether (and how much) to add."""
+        if any(
+            abs(float(d["detail"].get("budget") or 0) - budget) < 0.005
+            for d in _budget_decisions(run["id"])
+        ):
+            return  # already asked at this budget (e.g. the operator chose to wrap up)
+        question = (
+            f"This run has used {BUDGET_ASK_AT}% of its LLM budget (${cost:.2f} of "
+            f"${budget:.2f}). Add budget and continue, or wrap up with what is left?"
+        )
+        board.add_decision(
+            run["id"],
+            kind="budget",
+            question=question,
+            options=[*_add_options(budget), WRAP_OPTION],
+            default_option=WRAP_OPTION,
+            timeout_seconds=BUDGET_DECISION_SECONDS,
+            detail={"budget": budget, "spent": cost, "custom_amount": True},
+        )
+        if run["mode"] == "mission":
+            board.add_event(run["id"], actor="main", kind="budget", summary=question)
+        _pause(run, "budget")
+
+    def _budget_answer(run: dict[str, Any]) -> None:
+        """A run paused at 90%: continue with more budget, or resume to wrap up."""
+        for decision in board.expired_decisions(run["id"]):
+            board.answer_decision(decision["id"], decision["default_option"], by="timeout")
+        for decision in board.unhandled_decisions(run["id"]):
+            if decision["kind"] != "budget":
+                continue
+            board.mark_handled(decision["id"])
+            target = store.get_target(run["target_id"])
+            if target is None:
+                _finish_paused(run, "stopped")
+                return
+            match = ADD_PATTERN.match(str(decision.get("answer") or ""))
+            if match:
+                budget = round(float(run.get("budget_usd") or 0) + float(match.group(1)), 2)
+                store.update_run(run["id"], budget_usd=budget)
+                if run["mode"] == "mission":
+                    board.add_event(
+                        run["id"],
+                        actor="main",
+                        kind="extend",
+                        summary=f"Budget raised to ${budget:.2f}; continuing.",
+                    )
+                _launch({**run, "budget_usd": budget}, target)
+            else:
+                if run["mode"] == "mission":
+                    by = "operator" if decision["answered_by"] == "operator" else "timeout"
+                    board.add_event(
+                        run["id"],
+                        actor="main",
+                        kind="budget",
+                        summary=f"Wrapping up with the remaining budget ({by}).",
+                    )
+                _launch(run, target, note=WRAP_NOTE)
+            return
 
     # -- on-demand Sentinel (v0.9.0a) ------------------------------------------------
 
@@ -1240,6 +1362,73 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.post("/api/settings/llm/fetch-models")
     def fetch(body: FetchModelsIn) -> dict[str, Any]:
         return public_settings(fetch_into(llm_settings(), body))
+
+    # -- saved guard templates (presets for the target form) --------------------
+
+    guards_lock = threading.RLock()
+
+    def guard_templates() -> list[dict[str, Any]]:
+        return guards.load(store.get_setting(guards.SETTING_KEY))
+
+    def _save_guard(template_id: str, body: GuardTemplateIn) -> dict[str, Any]:
+        with guards_lock:
+            try:
+                items, saved = guards.upsert(
+                    guard_templates(), template_id, body.model_dump(), now()
+                )
+            except guards.GuardTemplateError as exc:
+                raise HTTPException(
+                    status_code=422, detail=[{"field": exc.field, "message": str(exc)}]
+                ) from exc
+            store.set_setting(guards.SETTING_KEY, items)
+        return saved
+
+    @app.get("/api/guard-templates")
+    def list_guard_templates() -> list[dict[str, Any]]:
+        return guard_templates()
+
+    @app.post("/api/guard-templates", status_code=201)
+    def create_guard_template(body: GuardTemplateIn) -> dict[str, Any]:
+        return _save_guard(new_id("grd"), body)
+
+    @app.put("/api/guard-templates/{template_id}")
+    def put_guard_template(template_id: str, body: GuardTemplateIn) -> dict[str, Any]:
+        if not any(t["id"] == template_id for t in guard_templates()):
+            raise HTTPException(status_code=404, detail="guard template not found")
+        return _save_guard(template_id, body)
+
+    @app.delete("/api/guard-templates/{template_id}", status_code=204)
+    def delete_guard_template(template_id: str) -> None:
+        with guards_lock:
+            items = guard_templates()
+            rest = [t for t in items if t["id"] != template_id]
+            if len(rest) == len(items):
+                raise HTTPException(status_code=404, detail="guard template not found")
+            store.set_setting(guards.SETTING_KEY, rest)
+
+    # -- web search for the agents ---------------------------------------------
+
+    def search_env(run_openrouter: bool) -> dict[str, str]:
+        return websearch.engine_env(
+            store.get_setting(websearch.SETTING_KEY), run_openrouter, get_profile
+        )
+
+    @app.get("/api/settings/web-search")
+    def get_web_search() -> dict[str, Any]:
+        return websearch.public(store.get_setting(websearch.SETTING_KEY))
+
+    @app.put("/api/settings/web-search")
+    def put_web_search(body: WebSearchIn) -> dict[str, Any]:
+        if body.profile_id and get_profile(body.profile_id) is None:
+            raise HTTPException(status_code=422, detail="that LLM profile does not exist")
+        merged = websearch.merge(
+            store.get_setting(websearch.SETTING_KEY),
+            body.model_dump(),
+            api_key=body.api_key,
+            clear=body.api_key_clear,
+        )
+        store.set_setting(websearch.SETTING_KEY, merged)
+        return websearch.public(merged)
 
     # -- notifications (Discord) ----------------------------------------------
 
@@ -1837,6 +2026,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         )
         save_redactions(spec.workdir, secret_values(auth))
         spec.env.update(skills_env(data, disabled_skills()))
+        spec.env.update(search_env(api_style(llm) == "openrouter"))
         if note and resume:
             spec.files[NOTE_FILE] = note
             spec.env[NOTE_ENV] = str(spec.workdir / NOTE_FILE)
@@ -1987,8 +2177,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         run = _run_or_404(run_id)
         if run["status"] != "paused":
             raise HTTPException(status_code=409, detail=f"run is {run['status']}")
-        if run["pause_reason"] == "extend":
-            raise HTTPException(status_code=409, detail=f"answer {NEXUS}'s question first")
+        if run["pause_reason"] in ("extend", "budget"):
+            raise HTTPException(status_code=409, detail="answer the open question first")
         target = _target_or_404(run["target_id"])
         window = target.get("test_window")
         if not in_window(window):
@@ -2394,7 +2584,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         return {
             "id": decision["id"],
             "agent_id": None,
-            "agent_name": NEXUS,
+            "agent_name": "Senko" if decision["kind"] == "budget" else NEXUS,
             "question": decision["question"],
             "kind": "decision",
             "options": decision["options"],
@@ -2404,6 +2594,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "expires_at": decision["expires_at"],
             "timeout_seconds": max(int((expires - created).total_seconds()), 1),
             "seconds_left": left,
+            "decision_kind": decision["kind"],
+            "custom_amount": bool(decision["detail"].get("custom_amount")),
         }
 
     @app.get("/api/requests")
@@ -2420,7 +2612,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                     masked(run["id"], rename_agents(item, names))
                     for item in pending_requests(run_dir)
                 )
-            if run["mode"] in ("blackboard", "mission"):
+            if run["mode"] in ("blackboard", "mission", "strix"):
                 items.extend(
                     _decision_request(d) for d in board.decisions(run["id"], status="pending")
                 )
@@ -2445,7 +2637,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         decision = board.get_decision(decision_id)
         if decision is None or decision["run_id"] != run_id:
             raise HTTPException(status_code=404, detail="question not found")
-        if value not in decision["options"]:
+        match = ADD_PATTERN.match(value) if decision["kind"] == "budget" else None
+        if match is not None and not 0 < float(match.group(1)) <= BUDGET_MAX_ADD:
+            raise HTTPException(status_code=422, detail="the amount must be above $0")
+        if value not in decision["options"] and match is None:
             raise HTTPException(status_code=422, detail="pick one of the options")
         if run["status"] not in _ACTIVE or not board.answer_decision(
             decision_id, value, by="operator"

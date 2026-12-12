@@ -228,7 +228,7 @@ class TelemetrySettings(BaseSettings):
     run_record_timings: bool = Field(default=False, alias="STRIX_RUN_RECORD_TIMINGS")
 
 
-WebSearchProvider = Literal["auto", "perplexity", "exa"]
+WebSearchProvider = Literal["auto", "perplexity", "exa", "openrouter", "off"]
 ExaSearchType = Literal["auto", "fast", "instant", "deep-lite", "deep", "deep-reasoning"]
 
 
@@ -258,6 +258,21 @@ class IntegrationSettings(BaseSettings):
         ge=1,
         le=100,
         alias="STRIX_EXA_NUM_RESULTS",
+    )
+    # Senko: web search through OpenRouter's ``web`` plugin (tools/web_search/openrouter.py).
+    # Without a key the agents' own OpenRouter key and model are used.
+    openrouter_search_key: str | None = Field(
+        default=None,
+        alias="SENKO_WEB_SEARCH_KEY",
+        repr=False,
+    )
+    openrouter_search_base: str | None = Field(default=None, alias="SENKO_WEB_SEARCH_BASE")
+    openrouter_search_model: str | None = Field(default=None, alias="SENKO_WEB_SEARCH_MODEL")
+    web_search_max_results: int = Field(
+        default=5,
+        ge=1,
+        le=20,
+        alias="SENKO_WEB_SEARCH_MAX_RESULTS",
     )
     postman_api_key: str | None = Field(
         default=None,

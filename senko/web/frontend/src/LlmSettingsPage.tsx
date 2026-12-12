@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, KeyRound, Plus, Save, Star, Trash2 } from "lucide-react";
-import { api, ApiError, type LlmProfileIn, type LlmProfiles, type LlmSettings, type Meta } from "./api";
+import { Download, Globe, KeyRound, Plus, Save, Star, Trash2 } from "lucide-react";
+import {
+  api,
+  ApiError,
+  type LlmProfileIn,
+  type LlmProfiles,
+  type LlmSettings,
+  type Meta,
+  type WebSearchProvider,
+  type WebSearchSettings,
+} from "./api";
 import { Button, Card, Combobox, ErrorBox, Field, cx, inputClass } from "./ui";
 
 type Draft = LlmProfileIn & { api_key: string };
@@ -12,6 +21,7 @@ const blank: Draft = {
   thinking_level: "high",
   default_model: "",
   provider_routing: "",
+  small_model: false,
   api_key: "",
 };
 
@@ -31,6 +41,7 @@ const toDraft = (p: LlmSettings): Draft => ({
   thinking_level: p.thinking_level,
   default_model: p.default_model,
   provider_routing: p.provider_routing ?? "",
+  small_model: p.small_model ?? false,
   api_key: "",
 });
 
@@ -249,6 +260,22 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
             />
           </Field>
 
+          <label className="flex items-start gap-3 rounded-lg border border-line bg-white/[0.02] px-3 py-2.5">
+            <input
+              type="checkbox"
+              className="mt-1 h-4 w-4 accent-[#1fb6ff]"
+              checked={!!draft.small_model}
+              onChange={(e) => set({ small_model: e.target.checked })}
+            />
+            <span>
+              <span className="block text-sm font-medium text-slate-200">Small model (small context window)</span>
+              <span className="block text-xs text-slate-500">
+                When an agent's context is nearly full, it renames itself "&lt;task&gt; #1", writes handover notes and asks its
+                parent (Cortex in Mission runs) to start "&lt;task&gt; #2", which continues from those notes.
+              </span>
+            </span>
+          </label>
+
           <ErrorBox message={error} />
           {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
 
@@ -274,6 +301,158 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
           </div>
         </Card>
       </div>
+
+      <WebSearchCard profiles={data} />
     </div>
+  );
+}
+
+const SEARCH_LABELS: Record<WebSearchProvider, string> = {
+  auto: "Auto (run's OpenRouter key)",
+  openrouter: "OpenRouter",
+  exa: "Exa",
+  perplexity: "Perplexity",
+  off: "Off",
+};
+
+function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
+  const [saved, setSaved] = useState<WebSearchSettings | null>(null);
+  const [form, setForm] = useState<WebSearchSettings | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .webSearch()
+      .then((w) => {
+        setSaved(w);
+        setForm(w);
+      })
+      .catch((e) => setError(String(e.message ?? e)));
+  }, []);
+
+  if (!form) return null;
+  const set = (patch: Partial<WebSearchSettings>) => setForm((f) => (f ? { ...f, ...patch } : f));
+  const needsKey = form.provider === "exa" || form.provider === "perplexity";
+  const usesOpenRouter = form.provider === "openrouter" || form.provider === "auto";
+  const keySaved = saved?.api_key_set && saved.provider === form.provider;
+
+  const save = async (clear = false) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { api_key_set: _set, api_key_hint: _hint, ...rest } = form;
+      const next = await api.saveWebSearch({ ...rest, ...(key ? { api_key: key } : {}), api_key_clear: clear });
+      setSaved(next);
+      setForm(next);
+      setKey("");
+      setNotice("Web search saved. It applies to runs started from now on.");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.problems.map((p) => p.message).join(" ") || e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="space-y-5">
+      <div>
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+          <Globe className="h-5 w-5 text-bolt" /> Web search
+        </h2>
+        <p className="mt-1 text-sm text-slate-400">
+          The agents' web_search tool looks up CVEs, advisories and documentation. With OpenRouter it reuses an OpenRouter key
+          (OpenRouter's web plugin, about $0.005-0.01 per search plus the model's tokens; on the OpenRouter route the cost counts
+          toward the run budget).
+        </p>
+      </div>
+
+      <div className="grid gap-5 md:grid-cols-[260px_1fr_140px]">
+        <Field label="Provider">
+          <select className={inputClass} value={form.provider} onChange={(e) => set({ provider: e.target.value as WebSearchProvider })}>
+            {(Object.keys(SEARCH_LABELS) as WebSearchProvider[]).map((p) => (
+              <option key={p} value={p}>
+                {SEARCH_LABELS[p]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {form.provider === "openrouter" ? (
+          <Field label="Key from LLM profile" hint="Used when no key is typed below. Empty = the run's own profile (if it is OpenRouter).">
+            <select className={inputClass} value={form.profile_id} onChange={(e) => set({ profile_id: e.target.value })}>
+              <option value="">The run's own profile</option>
+              {profiles?.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.api_style})
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <div className="self-center text-xs text-slate-500">
+            {form.provider === "auto"
+              ? "Runs whose LLM profile is OpenRouter search with that key and model. Other runs have no web search unless EXA_API_KEY or PERPLEXITY_API_KEY is set on the server."
+              : form.provider === "off"
+                ? "The tool tells the agents that web search is off."
+                : `Needs a ${SEARCH_LABELS[form.provider]} API key.`}
+          </div>
+        )}
+        <Field label="Results per search">
+          <input
+            className={inputClass}
+            type="number"
+            min={1}
+            max={20}
+            value={form.max_results}
+            onChange={(e) => set({ max_results: Math.max(1, Math.min(20, Number(e.target.value) || 5)) })}
+            disabled={!usesOpenRouter}
+          />
+        </Field>
+      </div>
+
+      {usesOpenRouter && (
+        <Field
+          label="Search model (optional)"
+          hint="The OpenRouter model that reads the results and writes the answer. Empty = the run's model (or the picked profile's default model). A small, cheap model is enough."
+        >
+          <input className={inputClass + " font-mono"} value={form.model} onChange={(e) => set({ model: e.target.value })} placeholder="provider/model-id" />
+        </Field>
+      )}
+
+      {(needsKey || form.provider === "openrouter") && (
+        <Field
+          label={needsKey ? `${SEARCH_LABELS[form.provider]} API key` : "OpenRouter API key (optional)"}
+          hint={keySaved ? `A key is saved (${saved?.api_key_hint || "hidden"}). Leave empty to keep it.` : "Stored on the Senko server only; never sent back to the browser."}
+        >
+          <div className="relative">
+            <KeyRound className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+            <input
+              type="password"
+              autoComplete="off"
+              className={inputClass + " pl-9"}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder={keySaved ? "••••••••" : "key"}
+            />
+          </div>
+        </Field>
+      )}
+
+      <ErrorBox message={error} />
+      {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => void save()} disabled={busy}>
+          <Save className="h-4 w-4" /> {busy ? "Saving…" : "Save web search"}
+        </Button>
+        {keySaved && (
+          <Button kind="ghost" onClick={() => void save(true)} disabled={busy}>
+            <Trash2 className="h-4 w-4" /> Remove key
+          </Button>
+        )}
+      </div>
+    </Card>
   );
 }

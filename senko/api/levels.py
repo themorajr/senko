@@ -8,9 +8,9 @@ from typing import Literal
 RunLevel = Literal["low", "med", "high", "xhigh"]
 
 RUN_LEVELS: dict[str, dict[str, object]] = {
-    "low": {"label": "Low", "max_turns": 150, "needs_goal": False},
-    "med": {"label": "Medium", "max_turns": 250, "needs_goal": False},
-    "high": {"label": "High", "max_turns": 500, "needs_goal": False},
+    "low": {"label": "Low", "max_turns": 300, "needs_goal": False},
+    "med": {"label": "Medium", "max_turns": 800, "needs_goal": False},
+    "high": {"label": "High", "max_turns": 1500, "needs_goal": False},
     # xhigh keeps going until the goal is met or the run is stopped. The turn cap
     # is only a runaway backstop; Stop in the UI ends the run at any time.
     "xhigh": {"label": "X-High (goal)", "max_turns": 5000, "needs_goal": True},

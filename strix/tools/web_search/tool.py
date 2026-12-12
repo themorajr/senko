@@ -12,6 +12,7 @@ import requests
 from agents import RunContextWrapper, function_tool
 
 from strix.config import load_settings
+from strix.tools.web_search.openrouter import openrouter_content, search_settings
 
 
 if TYPE_CHECKING:
@@ -169,6 +170,15 @@ def _resolve_provider(  # noqa: PLR0911 - each provider/missing-key case needs i
     perplexity_key = integrations.perplexity_api_key
     exa_key = integrations.exa_api_key
 
+    if provider == "off":
+        return {
+            "success": False,
+            "error": "Web search is turned off for this scan. Proceed without it",
+        }
+    if provider == "openrouter":
+        if search_settings() is None:
+            return _not_configured_error("an OpenRouter key (Senko LLM Settings > Web search)")
+        return ("openrouter", "")
     if provider == "perplexity":
         if not perplexity_key:
             return _not_configured_error("PERPLEXITY_API_KEY")
@@ -182,6 +192,8 @@ def _resolve_provider(  # noqa: PLR0911 - each provider/missing-key case needs i
         return ("exa", exa_key)
     if perplexity_key:
         return ("perplexity", perplexity_key)
+    if search_settings() is not None:
+        return ("openrouter", "")
     return _not_configured_error("EXA_API_KEY or PERPLEXITY_API_KEY")
 
 
@@ -243,6 +255,11 @@ def _do_search(query: str) -> dict[str, Any]:
                 integrations.exa_search_type,
                 integrations.exa_num_results,
             )
+        if provider == "openrouter":
+            config = search_settings()
+            if config is None:
+                raise ValueError("OpenRouter web search is not configured")
+            return openrouter_content(config, _SYSTEM_PROMPT, query)
         return _perplexity_content(api_key, query)
 
     outcome = _guarded_call(
@@ -263,7 +280,7 @@ def _do_search(query: str) -> dict[str, Any]:
     }
 
 
-def _do_get_contents(urls: list[str]) -> dict[str, Any]:
+def _do_get_contents(urls: list[str]) -> dict[str, Any]:  # noqa: PLR0911
     cleaned = [url.strip() for url in urls if url and url.strip()]
     if not cleaned:
         return {"success": False, "error": "Provide at least one URL"}
@@ -275,6 +292,14 @@ def _do_get_contents(urls: list[str]) -> dict[str, Any]:
 
     integrations = load_settings().integrations
     api_key = integrations.exa_api_key
+    if not api_key and search_settings() is not None:
+        return {
+            "success": False,
+            "error": (
+                "Page fetching needs an Exa key, which this scan does not have. "
+                "Ask web_search a specific question about that page instead"
+            ),
+        }
     if not api_key:
         return _not_configured_error("EXA_API_KEY")
     if integrations.web_search_provider == "perplexity":
@@ -318,7 +343,7 @@ def _do_get_contents(urls: list[str]) -> dict[str, Any]:
 
 @function_tool(timeout=330)
 async def web_search(ctx: RunContextWrapper, query: str) -> str:
-    """Real-time web search (Exa or Perplexity) — your primary research tool.
+    """Real-time web search (Exa, Perplexity or OpenRouter) — your primary research tool.
 
     Use it liberally for anything that's not in your training data:
 
@@ -351,8 +376,8 @@ async def web_search(ctx: RunContextWrapper, query: str) -> str:
     With the Exa provider you get a ranked list of results, each with a
     title, URL, and a short security-focused summary. Read the result
     you need, then call ``web_get_contents`` with its URL to pull the
-    full page text when a summary is not enough. With Perplexity you get
-    a single synthesized cited answer.
+    full page text when a summary is not enough. With Perplexity or
+    OpenRouter you get a single synthesized answer with its sources.
 
     **Good example queries** (each is a full sentence, names a
     version/product, and asks one concrete thing):
