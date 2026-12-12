@@ -10,7 +10,7 @@ import {
   type WebSearchProvider,
   type WebSearchSettings,
 } from "./api";
-import { Button, Card, Combobox, ErrorBox, Field, cx, inputClass } from "./ui";
+import { Button, Card, Combobox, ErrorBox, Field, PageHeader, cx, inputClass } from "./ui";
 
 type Draft = LlmProfileIn & { api_key: string };
 
@@ -124,13 +124,10 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-white">LLM Settings</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Save one profile per gateway (e.g. a local model and a cloud provider). Each target picks a profile; the starred
-          one is the default.
-        </p>
-      </div>
+      <PageHeader
+        title="LLM settings"
+        meta="Save one profile per gateway (for example a local model and a cloud provider). Each target picks a profile; the starred one is the default."
+      />
 
       <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
         <div className="space-y-2">

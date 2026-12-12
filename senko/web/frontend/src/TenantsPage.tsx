@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Building2, Plus, Radio } from "lucide-react";
+import { Building2, Plus } from "lucide-react";
 import { api, ApiError, type Problem, type Tenant } from "./api";
-import { SeverityChips } from "./charts";
-import { Button, Card, ErrorBox, Field, inputClass } from "./ui";
+import { SeverityChips, SeverityStrip } from "./charts";
+import { Button, Card, ErrorBox, Field, PageHeader, Skeleton, inputClass } from "./ui";
 
 export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const [tenants, setTenants] = useState<Tenant[] | null>(null);
@@ -33,15 +33,15 @@ export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">Tenants</h1>
-          <p className="mt-1 text-sm text-slate-400">Each client gets its own targets, findings and dashboard.</p>
-        </div>
-        <Button onClick={() => setAdding((v) => !v)}>
-          <Plus className="h-4 w-4" /> New tenant
-        </Button>
-      </div>
+      <PageHeader
+        title="Tenants"
+        meta="Each client gets its own targets, findings and dashboard."
+        actions={
+          <Button onClick={() => setAdding((v) => !v)}>
+            <Plus className="h-4 w-4" /> New tenant
+          </Button>
+        }
+      />
 
       {adding && (
         <Card className="space-y-4">
@@ -69,32 +69,53 @@ export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }
         <Card className="text-center text-sm text-slate-400">No tenants yet. Add your first client.</Card>
       )}
 
-      <div className="senko-stagger grid gap-3 md:grid-cols-2">
+      {!tenants && !error && (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4" role="status" aria-label="Loading">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-[178px] rounded-xl" />
+          ))}
+        </div>
+      )}
+      <div className="senko-stagger grid gap-4 md:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
         {tenants?.map((t) => (
           <button
             key={t.id}
             onClick={() => onOpen(t.id)}
-            className="group rounded-xl border border-line bg-panel p-5 text-left transition-colors hover:border-bolt/60"
+            className="group flex flex-col rounded-xl border border-line bg-panel p-5 text-left transition-colors hover:border-bolt/60 hover:bg-raise"
           >
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-bolt/10 text-bolt">
-                <Building2 className="h-4.5 w-4.5" />
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line-strong bg-ink text-bolt group-hover:border-bolt/50">
+                <Building2 className="h-[18px] w-[18px]" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-white group-hover:text-bolt-bright">{t.name}</p>
+                <p className="truncate font-display text-[17px] font-semibold text-white group-hover:text-bolt-bright">{t.name}</p>
                 <p className="truncate text-xs text-slate-500">
-                  {t.target_count} targets · {t.run_count} runs
-                  {t.last_activity && ` · last ${new Date(t.last_activity).toLocaleDateString()}`}
+                  {t.contact || "No contact"}
+                  {t.last_activity && <> · active {new Date(t.last_activity).toLocaleDateString()}</>}
                 </p>
               </div>
               {t.active_runs > 0 && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-bolt/40 bg-bolt/10 px-2 py-0.5 text-xs text-bolt-bright">
-                  <Radio className="h-3 w-3" /> {t.active_runs} running
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bolt/40 bg-bolt/10 px-2 py-0.5 text-xs text-bolt-bright">
+                  <span className="senko-live" /> {t.active_runs} running
                 </span>
               )}
             </div>
-            <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
-              <span className="text-xs text-slate-500">{t.finding_count} open findings</span>
+            <dl className="mt-5 grid grid-cols-3 gap-3">
+              {(
+                [
+                  ["Targets", t.target_count],
+                  ["Runs", t.run_count],
+                  ["Open findings", t.finding_count],
+                ] as const
+              ).map(([label, n]) => (
+                <div key={label}>
+                  <dt className="text-[11px] text-slate-500">{label}</dt>
+                  <dd className="font-display text-xl font-semibold text-slate-100">{n}</dd>
+                </div>
+              ))}
+            </dl>
+            <SeverityStrip counts={t.severity} className="mt-4" />
+            <div className="mt-2 flex min-h-5 items-center">
               <SeverityChips counts={t.severity} />
             </div>
           </button>

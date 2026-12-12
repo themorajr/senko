@@ -291,7 +291,7 @@ export default function AgentFlow({
   const agent = node?.agent_id ? flow.agents.find((a) => a.id === node.agent_id) ?? null : null;
 
   return (
-    <div ref={box} className="relative h-[640px] overflow-hidden rounded-xl border border-line bg-[#070a0f]">
+    <div ref={box} className="relative h-[max(560px,calc(100vh-230px))] overflow-hidden rounded-xl border border-line bg-[#060910]">
       <ReactFlow
         nodes={graph.nodes}
         edges={graph.edges}
@@ -378,7 +378,7 @@ function NodeDetail({
     <aside className="absolute right-3 top-3 bottom-3 z-10 flex w-[360px] flex-col overflow-hidden rounded-xl border border-line bg-ink/95 shadow-2xl backdrop-blur">
       <div className="flex items-start gap-2 border-b border-line p-4">
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide" style={{ color: style.color }}>
+          <p className="flex items-center gap-1.5 senko-eyebrow" style={{ color: style.color }}>
             <style.Icon className="h-3.5 w-3.5" /> {style.label}
             {node.source === "operator" && <span className="normal-case text-slate-400">· from operator</span>}
           </p>
@@ -413,7 +413,7 @@ function NodeDetail({
         {node.error && <p className="text-xs text-red-300">{node.error}</p>}
         {node.detail && (
           <section>
-            <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-bolt">
+            <h4 className="mb-1 senko-eyebrow text-bolt">
               {isAgent ? "Task" : node.type === "fact" ? "Report" : "Detail"}
             </h4>
             <pre className="whitespace-pre-wrap break-words rounded-lg border border-line bg-panel p-3 font-sans text-[13px] text-slate-200">
@@ -423,7 +423,7 @@ function NodeDetail({
         )}
         {!!node.items?.length && node.type === "fact" && (
           <section>
-            <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-bolt">Observations</h4>
+            <h4 className="mb-1 senko-eyebrow text-bolt">Observations</h4>
             <ul className="list-disc space-y-1 pl-5 text-[13px] text-slate-300">
               {node.items.map((i, k) => (
                 <li key={k}>{i}</li>
@@ -433,7 +433,7 @@ function NodeDetail({
         )}
         {isAgent && agent?.last_message && (
           <section>
-            <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-bolt">Last said</h4>
+            <h4 className="mb-1 senko-eyebrow text-bolt">Last said</h4>
             <p className="whitespace-pre-wrap text-[13px] text-slate-300">{agent.last_message}</p>
           </section>
         )}

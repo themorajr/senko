@@ -123,7 +123,7 @@ export function Timeline({ days }: { days: Day[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const totals = days.map((d) => SEVERITIES.reduce((n, s) => n + d[s], 0));
   const max = Math.max(1, ...totals);
-  const height = 140;
+  const height = 180;
   const active = hover === null ? null : days[hover];
   return (
     <div>
@@ -170,10 +170,23 @@ export function Timeline({ days }: { days: Day[] }) {
 
 export function StatTile({ label, value, sub, accent }: { label: string; value: string | number; sub?: string; accent?: boolean }) {
   return (
-    <div className="rounded-xl border border-line bg-panel p-4">
-      <p className="text-xs uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={cx("mt-1 text-2xl font-semibold", accent ? "text-bolt-bright" : "text-white")}>{value}</p>
-      {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
+    <div className={cx("relative overflow-hidden rounded-xl border bg-panel px-5 py-4", accent ? "border-bolt/35" : "border-line")}>
+      {accent && <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-bolt shadow-[0_0_12px_rgba(31,182,255,0.9)]" />}
+      <p className="text-[13px] text-slate-400">{label}</p>
+      <p className={cx("mt-1 font-display text-[2.1rem] font-semibold leading-none", accent ? "text-bolt-bright" : "text-white")}>{value}</p>
+      {sub && <p className="mt-2 text-xs text-slate-500">{sub}</p>}
+    </div>
+  );
+}
+
+/** One thin stacked bar of severity counts (empty = a quiet track). */
+export function SeverityStrip({ counts, className }: { counts: SeverityCounts; className?: string }) {
+  const items = SEVERITIES.filter((s) => counts[s] > 0);
+  return (
+    <div className={cx("flex h-1.5 gap-[2px] overflow-hidden rounded-full bg-white/[0.05]", className)} aria-hidden>
+      {items.map((s) => (
+        <div key={s} style={{ flex: counts[s], background: SEV_COLOR[s] }} />
+      ))}
     </div>
   );
 }

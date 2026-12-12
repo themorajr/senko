@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, BookOpen, Building2, LogOut, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
+import { Bell, BookOpen, Building2, LogOut, PanelLeftClose, PanelLeftOpen, Search, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
 import { api, LOGIN_EVENT, type AuthStatus, type Meta } from "./api";
 import SecurityPage, { LoginPage } from "./SecurityPage";
 import GuardTemplatesPage from "./GuardTemplatesPage";
@@ -7,6 +7,7 @@ import LlmSettingsPage from "./LlmSettingsPage";
 import NewTargetPage from "./NewTargetPage";
 import NotificationsPage from "./NotificationsPage";
 import OperatorRequests from "./OperatorRequests";
+import CommandPalette, { type Jump } from "./CommandPalette";
 import SkillsPage from "./SkillsPage";
 import TargetPage, { type Tab as TargetTab } from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
@@ -57,8 +58,31 @@ function toHash(route: Route): string {
   }
 }
 
+type NavId = "tenants" | "skills" | "guards" | "notifications" | "settings" | "security";
+const NON_TENANT: Route["page"][] = ["settings", "skills", "notifications", "security", "guards"];
+const RAIL_KEY = "senko.navRail";
+
 export default function App() {
   const [route, setRoute] = useState<Route>(parseHash);
+  // The side menu can fold down to an icon rail to give run views more room.
+  const [rail, setRailState] = useState(() => localStorage.getItem(RAIL_KEY) === "1");
+  const setRail = (on: boolean) => {
+    setRailState(on);
+    localStorage.setItem(RAIL_KEY, on ? "1" : "0");
+  };
+  const [palette, setPalette] = useState(false);
+  // Ctrl/⌘ + K opens the jump palette from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const signedIn = !!auth && auth.authenticated;
@@ -94,20 +118,21 @@ export default function App() {
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
     window.scrollTo(0, 0);
   };
+  const jump = (j: Jump) => go(j.page === "tenant" ? { page: "tenant", id: j.id, tab: "dashboard" } : j);
 
-  const nav = [
-    {
-      id: "tenants",
-      label: "Tenants",
-      icon: Building2,
-      active: !["settings", "skills", "notifications", "security", "guards"].includes(route.page),
-    },
-    { id: "skills", label: "Skills", icon: BookOpen, active: route.page === "skills" },
-    { id: "guards", label: "Guard templates", icon: ShieldCheck, active: route.page === "guards" },
-    { id: "notifications", label: "Notifications", icon: Bell, active: route.page === "notifications" },
-    { id: "settings", label: "LLM Settings", icon: Settings, active: route.page === "settings" },
-    { id: "security", label: "Security", icon: Shield, active: route.page === "security" },
-  ] as const;
+  const nav: { id: NavId; label: string; icon: typeof Building2; active: boolean }[][] = [
+    [{ id: "tenants", label: "Tenants", icon: Building2, active: !NON_TENANT.includes(route.page) }],
+    [
+      { id: "skills", label: "Skills", icon: BookOpen, active: route.page === "skills" },
+      { id: "guards", label: "Guard templates", icon: ShieldCheck, active: route.page === "guards" },
+      { id: "settings", label: "LLM settings", icon: Settings, active: route.page === "settings" },
+    ],
+    [
+      { id: "notifications", label: "Notifications", icon: Bell, active: route.page === "notifications" },
+      { id: "security", label: "Security", icon: Shield, active: route.page === "security" },
+    ],
+  ];
+  const groupNames = ["Work", "Engine", "System"];
 
   if (!auth) return <div className="senko-backdrop min-h-full" />;
   if (!signedIn) return <LoginPage status={auth} onDone={setAuth} />;
@@ -115,49 +140,119 @@ export default function App() {
   // A new page fades in; switching tabs inside a page animates only the tab panel.
   const pageKey = route.page === "tenant" || route.page === "target" ? `${route.page}:${route.id}` : route.page;
 
+  // Forms and settings read best at a set width; everything else uses the whole screen.
+  const narrow = ["new-target", "settings", "notifications", "security", "guards"].includes(route.page);
+
   return (
     <div className="flex min-h-full">
-      <aside className="hidden w-60 shrink-0 border-r border-line bg-black/60 p-4 md:block">
-        <div className="mb-8 flex items-center gap-2 px-2">
-          <Zap className="bolt-glow h-5 w-5 text-bolt" />
-          <span className="text-lg font-semibold tracking-tight text-white">Senko</span>
+      <button
+        onClick={() => document.getElementById("senko-main")?.focus()}
+        className="sr-only z-[60] rounded-lg bg-bolt px-3 py-2 font-display text-sm font-semibold text-black focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:px-3 focus:py-2"
+      >
+        Skip to content
+      </button>
+      <aside
+        className={cx(
+          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-[#04060a]/90 backdrop-blur md:flex",
+          rail ? "w-[68px] px-2.5 py-4" : "w-60 px-3 py-4"
+        )}
+      >
+        <div className={cx("mb-6 flex h-9 items-center gap-2.5", rail ? "justify-center" : "px-2.5")}>
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-bolt/40 bg-bolt/10">
+            <Zap className="bolt-glow h-[18px] w-[18px] text-bolt" />
+          </span>
+          {!rail && (
+            <span className="leading-none">
+              <span className="block font-display text-[19px] font-bold tracking-[0.04em] text-white">Senko</span>
+              <span className="mt-0.5 block text-[11px] text-slate-500">AI pentest console</span>
+            </span>
+          )}
         </div>
-        <nav className="space-y-1">
-          {nav.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => go({ page: item.id })}
-              className={cx(
-                "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
-                item.active ? "bg-bolt/10 text-bolt-bright" : "text-slate-400 hover:bg-white/5 hover:text-white"
+        <button
+          onClick={() => setPalette(true)}
+          aria-label="Search and jump (Ctrl K)"
+          title={rail ? "Search and jump (Ctrl K)" : undefined}
+          className={cx(
+            "mb-5 flex h-9 w-full items-center gap-2 rounded-lg border border-line-strong bg-ink/70 text-[13px] text-slate-500 hover:border-bolt/60 hover:text-slate-200",
+            rail ? "justify-center" : "px-3"
+          )}
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden />
+          {!rail && (
+            <>
+              <span className="flex-1 text-left">Jump to…</span>
+              <kbd className="rounded border border-line-strong px-1.5 font-mono text-[10px] text-slate-500">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+            </>
+          )}
+        </button>
+        <nav className="flex-1 space-y-5 overflow-y-auto" aria-label="Main">
+          {nav.map((group, gi) => (
+            <div key={gi} className="space-y-0.5">
+              {rail ? (
+                gi > 0 && <div className="mx-2 mb-2 border-t border-line" />
+              ) : (
+                <p className="px-3 pb-1 text-[11px] font-medium text-slate-600">{groupNames[gi]}</p>
               )}
-            >
-              <item.icon className="h-4 w-4" />
-              {item.label}
-            </button>
+              {group.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => go({ page: item.id })}
+                  title={rail ? item.label : undefined}
+                  aria-label={rail ? item.label : undefined}
+                  aria-current={item.active ? "page" : undefined}
+                  className={cx(
+                    "relative flex w-full items-center gap-2.5 rounded-lg py-2 font-display text-[14px] font-medium",
+                    rail ? "justify-center px-0" : "px-3",
+                    item.active ? "bg-bolt/10 text-bolt-bright" : "text-slate-400 hover:bg-white/[0.04] hover:text-white"
+                  )}
+                >
+                  {item.active && <span aria-hidden className="absolute -left-3 top-1.5 bottom-1.5 w-[3px] rounded-r bg-bolt shadow-[0_0_10px_rgba(31,182,255,0.9)]" />}
+                  <item.icon className="h-[18px] w-[18px] shrink-0" />
+                  {!rail && item.label}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
-        {auth.enabled && (
+        <div className="space-y-1 border-t border-line pt-3">
+          {auth.enabled && (
+            <button
+              onClick={() => api.logout().then(setAuth)}
+              title={rail ? "Sign out" : undefined}
+              aria-label="Sign out"
+              className={cx("flex w-full items-center gap-2.5 rounded-lg py-2 text-sm text-slate-500 hover:bg-white/[0.04] hover:text-white", rail ? "justify-center" : "px-3")}
+            >
+              <LogOut className="h-4 w-4" /> {!rail && "Sign out"}
+            </button>
+          )}
           <button
-            onClick={() => api.logout().then(setAuth)}
-            className="mt-4 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-500 hover:bg-white/5 hover:text-white"
+            onClick={() => setRail(!rail)}
+            title={rail ? "Expand the menu" : "Collapse the menu"}
+            aria-label={rail ? "Expand the menu" : "Collapse the menu"}
+            aria-expanded={!rail}
+            className={cx("flex w-full items-center gap-2.5 rounded-lg py-2 text-sm text-slate-500 hover:bg-white/[0.04] hover:text-white", rail ? "justify-center" : "px-3")}
           >
-            <LogOut className="h-4 w-4" /> Sign out
+            {rail ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />} {!rail && "Collapse"}
           </button>
-        )}
-        <p className="mt-10 px-2 text-[11px] leading-relaxed text-slate-600">
-          Senko · Modified by Kaolat
-          <br />
-          Based on Strix (Apache-2.0)
-        </p>
+          {!rail && (
+            <p className="px-3 pt-2 text-[11px] leading-relaxed text-slate-600">
+              Modified by Kaolat
+              <br />
+              Based on Strix (Apache-2.0)
+            </p>
+          )}
+        </div>
       </aside>
 
-      <main className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-3 md:hidden">
+      <main id="senko-main" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+        <div className="sticky top-0 z-30 flex items-center gap-2 border-b border-line bg-ink/90 px-4 py-3 backdrop-blur md:hidden">
           <Zap className="h-5 w-5 text-bolt" />
-          <span className="font-semibold">Senko</span>
+          <span className="font-display font-bold">Senko</span>
+          <button onClick={() => setPalette(true)} aria-label="Search and jump" className="ml-1 grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:text-white">
+            <Search className="h-4 w-4" />
+          </button>
           <div className="ml-auto flex min-w-0 gap-3 overflow-x-auto whitespace-nowrap text-sm [scrollbar-width:none]">
-            {nav.map((item) => (
+            {nav.flat().map((item) => (
               <button key={item.id} onClick={() => go({ page: item.id })} className={item.active ? "text-bolt-bright" : "text-slate-300"}>
                 {item.id === "settings" ? "Settings" : item.label}
               </button>
@@ -167,13 +262,13 @@ export default function App() {
         {!auth.enabled && route.page !== "security" && (
           <button
             onClick={() => go({ page: "security" })}
-            className="flex w-full items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-left text-xs text-amber-200 hover:bg-amber-500/15 sm:px-8"
+            className="flex w-full items-center gap-2 border-b border-amber-500/25 bg-amber-500/[0.07] px-4 py-2 text-left text-xs text-amber-200 hover:bg-amber-500/15 sm:px-6 lg:px-8 2xl:px-12"
           >
             <ShieldAlert className="h-4 w-4 shrink-0" />
             No admin password: anyone who can reach this port can use Senko. Set one on the Security page.
           </button>
         )}
-        <div key={pageKey} className="senko-page mx-auto max-w-6xl px-4 py-8 sm:px-8">
+        <div key={pageKey} className={cx("senko-page px-4 py-6 sm:px-6 lg:px-8 2xl:px-12", narrow && "max-w-[1180px]")}>
           {route.page === "tenants" && <TenantsPage onOpen={(id) => go({ page: "tenant", id, tab: "dashboard" })} />}
           {route.page === "tenant" && (
             <TenantPage
@@ -212,6 +307,7 @@ export default function App() {
           {route.page === "security" && <SecurityPage status={auth} onChange={setAuth} />}
         </div>
       </main>
+      <CommandPalette open={palette} onClose={() => setPalette(false)} onJump={jump} />
       <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
     </div>
   );

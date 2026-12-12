@@ -69,7 +69,7 @@ export default function ToolsPanel({ targetId, live }: { targetId: string; live:
       ) : (
         <div className="overflow-hidden rounded-xl border border-line">
           <table className="w-full text-sm">
-            <thead className="bg-panel text-left text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-panel text-left senko-eyebrow text-slate-500">
               <tr>
                 <th className="px-3 py-2">Tool</th>
                 <th className="px-3 py-2">Made by</th>

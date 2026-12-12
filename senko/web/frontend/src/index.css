@@ -1,28 +1,77 @@
 @import "tailwindcss";
 
-/* Senko theme: lightning blue on black (STEP 10).
-   bolt #1fb6ff / bolt-bright #7df9ff on ink #05070a. Severity colours live in charts.tsx. */
+/* Senko theme (PR 40 redesign): lightning blue on black.
+   bolt #1fb6ff / bolt-bright #7df9ff on ink #05070a. Severity colours live in charts.tsx.
+   Surfaces step up from ink -> panel -> raise; seams (line) separate them.
+   Signature: "struck" corners. Large surfaces are cut on the top-left and bottom-right
+   like a lightning strike; controls get small even bevels; pills stay round. */
 @theme {
+  --breakpoint-3xl: 112rem; /* 1792px: big monitors get extra columns */
   --color-bolt: #1fb6ff;
   --color-bolt-bright: #7df9ff;
   --color-ink: #05070a;
-  --color-panel: #0b0f16;
-  --color-line: #1a2230;
-  --font-sans: "Inter", "Noto Sans Thai", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-panel: #0a0e15;
+  --color-raise: #0f1520;
+  --color-line: #1a2433;
+  --color-line-strong: #26344a;
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Thai", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Chakra Petch", "IBM Plex Sans Thai", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html, body, #root { height: 100%; }
 body {
   background:
-    radial-gradient(1200px 600px at 85% -10%, rgba(31, 182, 255, 0.07), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, rgba(125, 249, 255, 0.04), transparent 60%),
+    radial-gradient(1400px 520px at 70% -12%, rgba(31, 182, 255, 0.075), transparent 62%),
     var(--color-ink);
   background-attachment: fixed;
   color: #e6edf3;
   font-family: var(--font-sans);
+  font-feature-settings: "tnum";
   -webkit-font-smoothing: antialiased;
 }
+
+/* Headings, tabs and numbers speak in the display face. */
+@layer base {
+  h1, h2, h3, h4, [role="tab"], .font-display { font-family: var(--font-display); letter-spacing: 0.005em; }
+  h1 { font-weight: 600; }
+  h2, h3 { font-weight: 600; }
+}
+
+/* Small section labels: sentence case in the display face, never shouted. */
+.senko-eyebrow { font-family: var(--font-display); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; }
+
+/* -- Struck corners ------------------------------------------------------------------
+   Browsers without corner-shape keep ordinary rounded corners. */
+@supports (corner-shape: bevel) {
+  .rounded-xl, .rounded-2xl { border-radius: 14px 5px 14px 5px; corner-shape: bevel round bevel round; }
+  .rounded-lg { border-radius: 7px; corner-shape: bevel; }
+  .rounded-md { border-radius: 5px; corner-shape: bevel; }
+}
+
+/* Raised surfaces catch a hairline of light on their top edge. */
+.bg-panel.border { box-shadow: inset 0 1px 0 rgba(125, 249, 255, 0.035); }
+
+/* The charge rail under a page title: one sweep when the page opens. */
+.senko-rail {
+  height: 1px;
+  background: linear-gradient(90deg, var(--color-bolt) 0, rgba(31, 182, 255, 0.45) 160px, var(--color-line) 420px, var(--color-line) 100%);
+  transform-origin: left;
+  animation: senko-charge 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes senko-charge { from { transform: scaleX(0); opacity: 0.2; } to { transform: none; opacity: 1; } }
+
+/* Loading placeholders: a slow sweep of light across a dark block. */
+.senko-skeleton {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.035) 25%, rgba(125, 249, 255, 0.07) 50%, rgba(255, 255, 255, 0.035) 75%) 0 0 / 200% 100%;
+  animation: senko-shimmer 1.4s linear infinite;
+}
+@keyframes senko-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* A live tab or row: a small breathing dot instead of a shouted badge. */
+.senko-live { position: relative; display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--color-bolt-bright); box-shadow: 0 0 6px var(--color-bolt); }
+.senko-live::after { content: ""; position: absolute; inset: -3px; border-radius: 999px; border: 1px solid var(--color-bolt); animation: senko-ping 1.8s ease-out infinite; }
+@keyframes senko-ping { from { transform: scale(0.6); opacity: 0.9; } to { transform: scale(1.8); opacity: 0; } }
 
 ::selection { background: rgba(31, 182, 255, 0.35); color: #fff; }
 
@@ -78,6 +127,12 @@ body {
 .senko-stagger > :nth-child(5) { animation-delay: 120ms; }
 .senko-stagger > :nth-child(n + 6) { animation-delay: 150ms; }
 
+/* Everything clickable says so; taps skip the 300 ms delay. */
+@layer base {
+  button:not(:disabled), [role="button"], [role="tab"], [role="option"], summary, label:has(> input[type="checkbox"]), select:not(:disabled) { cursor: pointer; }
+  button, a, [role="button"] { touch-action: manipulation; }
+}
+
 /* Press feedback on everything clickable. */
 @layer base {
   button, [role="button"], a, summary { transition: color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms, opacity 150ms, transform 120ms; }
@@ -89,6 +144,7 @@ button:not(:disabled):active, a:active, summary:active { transform: scale(0.97);
 .senko-tab-indicator { transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1), width 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 
 @media (prefers-reduced-motion: reduce) {
+  .senko-rail, .senko-live::after, .senko-skeleton { animation: none !important; }
   .senko-page, .senko-tab, .senko-overlay, .senko-overlay > *, .senko-stagger > * { animation: none !important; }
   .senko-tab-indicator { transition: none; }
   button:active, a:active, summary:active, [role="button"]:active { transform: none; }

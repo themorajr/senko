@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BookOpen, Eye, Lock, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import { AlertTriangle, Eye, Lock, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type Problem, type Skill, type SkillList } from "./api";
-import { Button, Card, Combobox, ErrorBox, Field, Toggle, cx, inputClass } from "./ui";
+import { Button, Card, Combobox, ErrorBox, Field, PageHeader, Toggle, cx, inputClass } from "./ui";
 
 type Filter = "all" | "enabled" | "disabled" | "custom";
 
@@ -290,26 +290,26 @@ export default function SkillsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="flex items-center gap-2 text-2xl font-semibold text-white">
-            <BookOpen className="h-6 w-6 text-bolt" /> Skills
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
+      <PageHeader
+        title="Skills"
+        meta={
+          <>
             Playbooks the agents load for a vulnerability class, technology or tool.{" "}
             {data && (
-              <>
-                {total} skills · {data.custom_count} custom · {data.disabled_count} disabled
-              </>
+              <span className="text-slate-500">
+                {total} skills, {data.custom_count} custom, {data.disabled_count} disabled.
+              </span>
             )}
-          </p>
-        </div>
-        {!adding && (
-          <Button onClick={() => setAdding(true)}>
-            <Plus className="h-4 w-4" /> Add skill
-          </Button>
-        )}
-      </div>
+          </>
+        }
+        actions={
+          !adding && (
+            <Button onClick={() => setAdding(true)}>
+              <Plus className="h-4 w-4" /> Add skill
+            </Button>
+          )
+        }
+      />
 
       <GlobalWarning running={data?.running_runs ?? 0} />
 
@@ -363,8 +363,9 @@ export default function SkillsPage() {
 
       {data && groups.length === 0 && <p className="text-sm text-slate-500">No skills match.</p>}
 
+      <div className="gap-4 3xl:columns-2">
       {groups.map(([category, items]) => (
-        <Card key={category} className="p-0">
+        <Card key={category} className="mb-4 break-inside-avoid !p-0">
           <div className="flex items-center gap-2 border-b border-line px-5 py-3">
             <h2 className="font-mono text-sm font-semibold text-bolt-bright">{category}</h2>
             <span className="text-xs text-slate-500">{items.length}</span>
@@ -422,6 +423,7 @@ export default function SkillsPage() {
           </ul>
         </Card>
       ))}
+      </div>
 
       {viewing && <SkillViewer skillKey={viewing} onClose={() => setViewing(null)} />}
     </div>

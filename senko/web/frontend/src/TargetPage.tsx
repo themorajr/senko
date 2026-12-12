@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
-import { api, ApiError, SEVERITIES, type Finding, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Activity, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Search, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
+import { api, ApiError, SEVERITIES, type Finding, type Severity, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
 import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
-import AgentFlow, { FlowLegend } from "./AgentFlow";
+// React Flow + dagre are the biggest part of the bundle: load them when the Agent flow tab opens.
+const AgentFlow = lazy(() => import("./AgentFlow"));
+const FlowLegend = lazy(() => import("./AgentFlow").then((m) => ({ default: m.FlowLegend })));
 import LivePanel from "./LivePanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
@@ -16,8 +18,8 @@ import { EvidenceMark, EvidenceSection } from "./Evidence";
 import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
-import { SeverityBadge, SeverityChips } from "./charts";
-import { Button, Card, ErrorBox, StatusPill, TabBar, cx, inputClass } from "./ui";
+import { SEV_COLOR, SEV_LABEL, SeverityBadge, SeverityChips } from "./charts";
+import { Button, Card, ErrorBox, Fact, PageHeader, PageSkeleton, Skeleton, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
 const PAUSE_REASONS: Record<string, string> = {
@@ -76,6 +78,8 @@ export default function TargetPage({
   const [registerRows, setRegisterRows] = useState<Finding[] | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [deleting, setDeleting] = useState<Run | null>(null);
+  const [sevOn, setSevOn] = useState<Severity[]>([]); // empty = every severity
+  const [findQ, setFindQ] = useState("");
 
   const loadFlow = useCallback(() => {
     api.targetLive(targetId, flowRunId).then(setFlow).catch(() => undefined);
@@ -130,10 +134,16 @@ export default function TargetPage({
     }
   }, [autoStart, started, start]);
 
-  if (!target) return <ErrorBox message={error} />;
+  if (!target) return error ? <ErrorBox message={error} /> : <PageSkeleton blocks={4} />;
   const running = target.active;
   const closed = (f: Finding) => CLOSED_STATUSES.has(f.status ?? "open") || f.verification === "false_positive";
-  const sorted = [...((view === "all" ? registerRows : findings?.findings) ?? [])].sort(
+  const allRows = (view === "all" ? registerRows : findings?.findings) ?? [];
+  const sevCount = (s: Severity) => allRows.filter((f) => f.severity === s).length;
+  const words = findQ.toLowerCase().split(/\s+/).filter(Boolean);
+  const sorted = allRows
+    .filter((f) => !sevOn.length || sevOn.includes(f.severity))
+    .filter((f) => !words.length || words.every((w) => `${f.title} ${f.endpoint ?? ""} ${f.method ?? ""}`.toLowerCase().includes(w)))
+    .sort(
     (a, b) =>
       Number(closed(a)) - Number(closed(b)) ||
       SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
@@ -143,35 +153,21 @@ export default function TargetPage({
 
   return (
     <div className="space-y-6">
-      <button onClick={() => onBack(target.tenant_id)} className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
-        <ArrowLeft className="h-4 w-4" /> {target.tenant_name ?? "Tenant"} · Targets
-      </button>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="truncate text-2xl font-semibold text-white">{target.name}</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Guard: {target.guard_template} · Level: {target.run_level} · Model: {target.model} · Budget:{" "}
-            {target.budget_usd ? formatUsd(target.budget_usd) : "unlimited"} · {TERMS.strikers}: {target.max_workers ?? 3}
-            {target.test_window?.start && (
-              <span className="ml-1 inline-flex items-center gap-1" title="Senko pauses the run outside this window and resumes it when it opens">
-                · <Clock className="h-3.5 w-3.5" /> {target.test_window.start}-{target.test_window.end} ({target.test_window.tz})
+      <PageHeader
+        rail={false}
+        back={{ label: `${target.tenant_name ?? "Tenant"} targets`, onClick: () => onBack(target.tenant_id) }}
+        title={
+          <span className="inline-flex items-center gap-3">
+            {target.name}
+            {running && (
+              <span className="inline-flex items-center gap-2 rounded-full border border-bolt/40 bg-bolt/10 px-2.5 py-0.5 font-sans text-xs font-medium text-bolt-bright">
+                <span className="senko-live" /> Running
               </span>
             )}
-            {target.bulk && " · Bulk"}
-            {target.auth?.enabled && (
-              <span className="ml-1 inline-flex items-center gap-1 text-bolt-bright" title="Agents log in with the test account">
-                · <KeyRound className="h-3.5 w-3.5" /> Auth
-                {target.auth.otp_mode === "totp" ? " + TOTP" : target.auth.otp_mode === "operator" ? " + OTP from you" : ""}
-              </span>
-            )}
-            {target.whitebox && ` · Whitebox: ${target.source_dir}${target.source_read_only === false ? "" : " (read-only)"}`}
-            {(() => {
-              const live = target.runs?.find((r) => ACTIVE.has(r.status));
-              return live ? ` · Spent ${formatUsd(live.cost_usd ?? 0)}${live.budget_usd ? ` of ${formatUsd(live.budget_usd)}` : ""}` : "";
-            })()}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+          </span>
+        }
+        actions={
+          <>
           <Button kind="ghost" onClick={() => setEditing(true)} disabled={busy}>
             <Pencil className="h-4 w-4" /> Edit
           </Button>
@@ -219,10 +215,55 @@ export default function TargetPage({
           <Button onClick={start} disabled={busy || running}>
             <Play className="h-4 w-4" /> <span className="whitespace-nowrap">Start run</span>
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      >
+        <dl className="flex flex-wrap gap-x-10 gap-y-3 rounded-xl border border-line bg-panel/70 px-5 py-3 2xl:gap-x-14">
+          <Fact label="Guard">{target.guard_template}</Fact>
+          <Fact label="Level">{target.run_level}</Fact>
+          <Fact label="Model" title={target.model}>
+            <span className="font-mono text-[13px]">{target.model || "profile default"}</span>
+          </Fact>
+          <Fact label="Budget">{target.budget_usd ? formatUsd(target.budget_usd) : "Unlimited"}</Fact>
+          <Fact label={TERMS.strikers}>{target.max_workers ?? 3}</Fact>
+          {(() => {
+            const live = target.runs?.find((r) => ACTIVE.has(r.status));
+            return live ? (
+              <Fact label="Spent this run">
+                <span className="text-bolt-bright">{formatUsd(live.cost_usd ?? 0)}</span>
+                {live.budget_usd ? <span className="text-slate-500"> of {formatUsd(live.budget_usd)}</span> : null}
+              </Fact>
+            ) : (
+              <Fact label="Runs">{target.run_count}</Fact>
+            );
+          })()}
+          {target.test_window?.start && (
+            <Fact label="Test window" title="Senko pauses the run outside this window and resumes it when it opens">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5 text-slate-500" /> {target.test_window.start}-{target.test_window.end} ({target.test_window.tz})
+              </span>
+            </Fact>
+          )}
+          {target.auth?.enabled && (
+            <Fact label="Login" title="Agents log in with the test account">
+              <span className="inline-flex items-center gap-1 text-bolt-bright">
+                <KeyRound className="h-3.5 w-3.5" /> Test account
+                {target.auth.otp_mode === "totp" ? " + TOTP" : target.auth.otp_mode === "operator" ? " + OTP from you" : ""}
+              </span>
+            </Fact>
+          )}
+          {target.whitebox && (
+            <Fact label="Whitebox" title={target.source_dir}>
+              <span className="font-mono text-[13px]">{target.source_dir}</span>
+              {target.source_read_only === false ? "" : <span className="text-slate-500"> (read-only)</span>}
+            </Fact>
+          )}
+          {target.bulk && <Fact label="Mode">Bulk</Fact>}
+        </dl>
+      </PageHeader>
       <ErrorBox message={error} />
 
+      <div className="z-20 -mx-4 bg-ink/85 px-4 backdrop-blur-md sm:-mx-6 sm:px-6 md:sticky md:top-0 lg:-mx-8 lg:px-8 2xl:-mx-12 2xl:px-12">
       <TabBar
         active={tab}
         onPick={setTab}
@@ -244,20 +285,19 @@ export default function TargetPage({
           label,
           icon: Icon,
           extra: (id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && running && (
-            <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
-            </span>
+            <span className="senko-live ml-0.5" title="Live: updates while the run works" />
           ),
         }))}
       />
+      </div>
 
       <div key={tab} className="senko-tab space-y-6">
 
       {tab === "findings" && (
         <div className="space-y-6">
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-3 3xl:grid-cols-4">
             <Card>
-              <p className="text-xs font-semibold uppercase tracking-wide text-bolt">{target.bulk ? "Targets" : "Target"}</p>
+              <p className="senko-eyebrow text-bolt">{target.bulk ? "Targets" : "Target"}</p>
               <ul className="mt-2 space-y-1 break-all font-mono text-sm text-slate-200">
                 {target.scope.map((s) => (
                   <li key={s}>{s}</li>
@@ -266,24 +306,24 @@ export default function TargetPage({
               </ul>
             </Card>
             <Card>
-              <p className="text-xs font-semibold uppercase tracking-wide text-red-300">Exclude</p>
+              <p className="senko-eyebrow text-red-300">Exclude</p>
               <ul className="mt-2 space-y-1 break-all font-mono text-sm text-slate-200">
                 {target.exclude.length ? target.exclude.map((s) => <li key={s}>{s}</li>) : <li className="text-slate-500">Nothing excluded</li>}
               </ul>
             </Card>
             <Card>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Posture</p>
+              <p className="senko-eyebrow text-slate-400">Posture</p>
               <p className="mt-2 text-2xl font-semibold text-white">{target.finding_count}</p>
               <p className="mb-2 text-xs text-slate-500">open findings · {target.run_count} runs</p>
               <SeverityChips counts={target.severity} />
             </Card>
-          </div>
           {target.goal && (
-            <Card>
-              <p className="text-xs font-semibold uppercase tracking-wide text-bolt">Goal</p>
+            <Card className="md:col-span-3 3xl:col-span-1">
+              <p className="senko-eyebrow text-bolt">Goal</p>
               <p className="mt-2 text-sm text-slate-200">{target.goal}</p>
             </Card>
           )}
+          </div>
 
           <section className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -307,18 +347,18 @@ export default function TargetPage({
                   ))}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <a className={linkButton} href={api.targetCsvUrl(target.id)} download title="Every finding over all runs, with its status (opens in Excel)">
-                  <Download className="h-3.5 w-3.5" /> CSV
-                </a>
-                <a className={linkButton} href={api.targetReportUrl(target.id, "html", false)} target="_blank" rel="noreferrer" title="Open the report (print it to PDF from the browser)">
+              <div className={segGroup} role="group" aria-label="Export">
+                <a className={segItem} href={api.targetReportUrl(target.id, "html", false)} target="_blank" rel="noreferrer" title="Open the report (print it to PDF from the browser)">
                   <FileText className="h-3.5 w-3.5" /> Report
                 </a>
-                <a className={linkButton} href={api.targetReportUrl(target.id, "html")} download>
+                <a className={segItem} href={api.targetReportUrl(target.id, "html")} download title="Download the report as HTML">
                   <Download className="h-3.5 w-3.5" /> HTML
                 </a>
-                <a className={linkButton} href={api.targetReportUrl(target.id, "md")} download>
-                  <Download className="h-3.5 w-3.5" /> Markdown
+                <a className={segItem} href={api.targetReportUrl(target.id, "md")} download title="Download the report as Markdown">
+                  Markdown
+                </a>
+                <a className={segItem} href={api.targetCsvUrl(target.id)} download title="Every finding over all runs, with its status (opens in Excel)">
+                  CSV
                 </a>
               </div>
             </div>
@@ -335,8 +375,54 @@ export default function TargetPage({
               )}
               {view === "all" && <span className="text-xs text-slate-500">Each finding once, newest report first. Closed ones are listed last.</span>}
             </div>
+            {allRows.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel/60 p-2">
+                <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-500" aria-hidden />
+                  <input
+                    className={inputClass + " h-9 pl-8"}
+                    value={findQ}
+                    onChange={(e) => setFindQ(e.target.value)}
+                    placeholder="Filter by title or endpoint"
+                    aria-label="Filter findings by title or endpoint"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Severity">
+                  {SEVERITIES.map((s) => {
+                    const on = sevOn.includes(s);
+                    const n = sevCount(s);
+                    return (
+                      <button
+                        key={s}
+                        aria-pressed={on}
+                        disabled={!n && !on}
+                        onClick={() => setSevOn(on ? sevOn.filter((x) => x !== s) : [...sevOn, s])}
+                        className={cx(
+                          "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium disabled:opacity-35",
+                          on ? "border-bolt/60 bg-bolt/10 text-white" : "border-line-strong text-slate-300 hover:border-slate-500"
+                        )}
+                      >
+                        <span className="h-2 w-2 rounded-full" style={{ background: SEV_COLOR[s] }} aria-hidden />
+                        {SEV_LABEL[s]}
+                        <span className="font-mono text-[11px] text-slate-500">{n}</span>
+                      </button>
+                    );
+                  })}
+                  {(sevOn.length > 0 || findQ) && (
+                    <button onClick={() => { setSevOn([]); setFindQ(""); }} className="ml-1 text-xs text-bolt hover:underline">
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <span className="ml-auto pr-2 text-xs text-slate-500" aria-live="polite">
+                  {sorted.length} of {allRows.length}
+                </span>
+              </div>
+            )}
             {!sorted.length && (
-              <Card className="text-sm text-slate-500">{running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}</Card>
+              <Card className="text-sm text-slate-500">
+                {allRows.length ? "No findings match the filter." : running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}
+              </Card>
             )}
             {sorted.length > 0 && (
               <div className="overflow-hidden rounded-xl border border-line">
@@ -347,8 +433,9 @@ export default function TargetPage({
                     tabIndex={0}
                     onClick={() => setOpen(f)}
                     onKeyDown={(e) => e.key === "Enter" && setOpen(f)}
+                    style={{ boxShadow: `inset 3px 0 0 ${SEV_COLOR[f.severity]}` }}
                     className={cx(
-                      "flex w-full cursor-pointer items-center gap-3 border-b border-line bg-panel px-4 py-3 text-left last:border-b-0 hover:bg-white/[0.03]",
+                      "flex w-full cursor-pointer items-center gap-3 border-b border-line bg-panel px-5 py-3 text-left last:border-b-0 hover:bg-raise",
                       closed(f) && "opacity-55"
                     )}
                   >
@@ -358,7 +445,7 @@ export default function TargetPage({
                     <StatusBadge finding={f} />
                     <VerifyBadge status={f.verification} />
                     <EvidenceMark finding={f} />
-                    {f.endpoint && <span className="hidden max-w-[30%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
+                    {f.endpoint && <span className="hidden max-w-[40%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
                     {f.cvss != null && <span className="font-mono text-xs text-slate-400">CVSS {f.cvss}</span>}
                     {f.sentinel && (
                       <SentinelState
@@ -397,6 +484,7 @@ export default function TargetPage({
       )}
 
       {tab === "flow" && flow?.ready && (
+        <Suspense fallback={<Skeleton className="h-[max(560px,calc(100vh-230px))] rounded-xl" />}>
         <div className="space-y-3">
           <FlowLegend mission={flow.mode === "mission"} />
           <AgentFlow
@@ -424,6 +512,7 @@ export default function TargetPage({
             }}
           />
         </div>
+        </Suspense>
       )}
 
       {tab === "live" && flow?.ready && (
@@ -466,13 +555,13 @@ export default function TargetPage({
                 onClick={() => setLogRun(r)}
                 title="Open the run log"
                 className={cx(
-                  "cursor-pointer rounded-lg border bg-panel px-4 py-3 hover:border-bolt/60",
+                  "cursor-pointer rounded-xl border bg-panel px-5 py-3.5 hover:border-bolt/60 hover:bg-raise",
                   findings?.run_id === r.id ? "border-bolt/50" : "border-line"
                 )}
               >
                 <div className="flex flex-wrap items-center gap-3" onClick={(e) => (e.target as HTMLElement).closest("button") && e.stopPropagation()}>
                   <StatusPill status={r.status} />
-                  <span className="font-mono text-xs text-slate-400">{r.run_name ?? r.id}</span>
+                  <span className="font-mono text-[13px] text-slate-200">{r.run_name ?? r.id}</span>
                   {(r.mode === "blackboard" || r.mode === "mission") && (
                     <span className="rounded border border-bolt/40 px-1.5 py-0.5 text-[11px] uppercase text-bolt-bright">{r.mode}</span>
                   )}
@@ -502,16 +591,17 @@ export default function TargetPage({
                     {r.budget_usd ? ` / ${formatUsd(r.budget_usd)}` : ""}
                   </span>
                   <span className="ml-auto text-xs text-slate-500">{new Date(r.created_at).toLocaleString()}</span>
-                  <Button kind="ghost" onClick={() => setLogRun(r)}>
+                  <Button size="sm" kind="ghost" onClick={() => setLogRun(r)}>
                     <ScrollText className="h-3.5 w-3.5" /> Log
                   </Button>
                   {findings?.run_id !== r.id && (r.finding_count ?? 0) > 0 && (
-                    <Button kind="ghost" onClick={() => setRunId(r.id)}>
+                    <Button size="sm" kind="ghost" onClick={() => setRunId(r.id)}>
                       View findings
                     </Button>
                   )}
                   {(r.mode === "blackboard" || (r.mode === "verify" && r.parent_run_id)) && (
                     <Button
+                      size="sm"
                       kind="ghost"
                       onClick={() => {
                         setBoardRunId(r.mode === "verify" ? r.parent_run_id : r.id);
@@ -522,6 +612,7 @@ export default function TargetPage({
                     </Button>
                   )}
                   <Button
+                    size="sm"
                     kind="ghost"
                     onClick={() => {
                       setFlowRunId(r.id);
@@ -533,6 +624,7 @@ export default function TargetPage({
                   </Button>
                   {r.started_at && (
                     <Button
+                      size="sm"
                       kind="ghost"
                       onClick={() => {
                         setCoverageRunId(r.id);
@@ -544,6 +636,7 @@ export default function TargetPage({
                   )}
                   {r.started_at && (
                     <Button
+                      size="sm"
                       kind="ghost"
                       onClick={() => {
                         setTrafficRunId(r.id);
@@ -555,6 +648,7 @@ export default function TargetPage({
                   )}
                   {r.status === "running" && r.mode !== "blackboard" && (
                     <Button
+                      size="sm"
                       kind="ghost"
                       title="Stop the engine but keep the session; Resume continues where it stopped"
                       onClick={() => api.pauseRun(r.id).then(load).catch((e) => setError(e instanceof ApiError ? e.message : String(e)))}
@@ -564,6 +658,7 @@ export default function TargetPage({
                   )}
                   {r.status === "paused" && r.pause_reason !== "extend" && (
                     <Button
+                      size="sm"
                       kind="ghost"
                       onClick={() => api.resumeRun(r.id).then(load).catch((e) => setError(e instanceof ApiError ? e.message : String(e)))}
                     >
@@ -571,12 +666,12 @@ export default function TargetPage({
                     </Button>
                   )}
                   {ACTIVE.has(r.status) && r.status !== "stopping" && r.status !== "pausing" && (
-                    <Button kind="danger" onClick={() => api.stopRun(r.id).then(load).catch((e) => setError(String(e.message ?? e)))}>
+                    <Button size="sm" kind="danger" onClick={() => api.stopRun(r.id).then(load).catch((e) => setError(String(e.message ?? e)))}>
                       <Square className="h-3.5 w-3.5" /> Stop
                     </Button>
                   )}
                   {!ACTIVE.has(r.status) && (
-                    <Button kind="ghost" title="Delete this run and its data for good" onClick={() => setDeleting(r)}>
+                    <Button size="sm" kind="ghost" title="Delete this run and its data for good" onClick={() => setDeleting(r)}>
                       <Trash2 className="h-3.5 w-3.5 text-red-300" /> Delete
                     </Button>
                   )}
@@ -652,7 +747,7 @@ export default function TargetPage({
 }
 
 function FlowHeader({ flow, picked, onLatest }: { flow: Flow | null; picked: boolean; onLatest: () => void }) {
-  if (!flow) return <Card className="text-sm text-slate-500">Loading…</Card>;
+  if (!flow) return <Skeleton className="h-14 w-full rounded-xl" />;
   if (!flow.run_id) return <Card className="text-sm text-slate-500">No runs yet. Start a run to watch its agents here.</Card>;
   const c = flow.counts ?? {};
   const live = flow.agents.filter((a) => a.status === "running" || a.status === "waiting").length;
@@ -693,9 +788,6 @@ const SECTIONS: [string, string][] = [
   ["confidence_rationale", "Why this confidence"],
   ["remediation_steps", "Remediation"],
 ];
-
-const linkButton =
-  "inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-bolt hover:text-bolt-bright";
 
 function FindingDrawer({
   runId,
@@ -769,7 +861,7 @@ function FindingDrawer({
             if (!value) return null;
             return (
               <section key={key}>
-                <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-bolt">{label}</h3>
+                <h3 className="mb-1.5 senko-eyebrow text-bolt">{label}</h3>
                 <pre
                   className={cx(
                     "whitespace-pre-wrap break-words rounded-lg border border-line bg-panel p-3 text-sm text-slate-200",

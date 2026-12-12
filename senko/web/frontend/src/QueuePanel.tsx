@@ -49,7 +49,7 @@ export default function QueuePanel({
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-400">
+        <h3 className="flex items-center gap-2 text-[15px] font-semibold text-slate-100">
           <Layers className="h-4 w-4 text-bolt" /> {TERMS.strikers} queue
         </h3>
         <SlotBar used={queue.running} slots={queue.slots} />
