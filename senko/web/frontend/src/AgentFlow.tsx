@@ -53,10 +53,10 @@ const STATUS_DOT: Record<string, string> = {
   rejected: "bg-red-400",
 };
 
-type CardData = { node: FlowNode; selected: boolean };
+type CardData = { node: FlowNode; selected: boolean; dim?: boolean };
 
 const FlowCard = memo(function FlowCard({ data }: NodeProps<Node<CardData>>) {
-  const { node, selected } = data;
+  const { node, selected, dim } = data;
   const style = NODE_STYLE[node.type];
   const accent = node.type === "vuln" && node.severity ? SEV_COLOR[node.severity] : style.color;
   const live = node.status === "running";
@@ -65,8 +65,9 @@ const FlowCard = memo(function FlowCard({ data }: NodeProps<Node<CardData>>) {
   return (
     <div
       className={cx(
-        "rounded-lg border bg-[#0b0f16] px-3 py-2 text-left shadow-lg transition-colors",
-        selected ? "border-bolt-bright" : "border-line hover:border-slate-500"
+        "rounded-lg border bg-[#0b0f16] px-3 py-2 text-left shadow-lg transition-[border-color,opacity] duration-200",
+        selected ? "border-bolt-bright" : "border-line-strong hover:border-slate-400",
+        dim && "opacity-30"
       )}
       style={{
         width: NODE_W,
@@ -122,7 +123,22 @@ const FlowCard = memo(function FlowCard({ data }: NodeProps<Node<CardData>>) {
   );
 });
 
-const nodeTypes = { card: FlowCard };
+/** A faint band behind each agent's row, so a lane reads left to right at a glance. */
+const LaneBand = memo(function LaneBand({ data }: NodeProps<Node<{ w: number; odd: boolean; label?: string; color?: string }>>) {
+  return (
+    <div
+      className="pointer-events-none rounded-md"
+      style={{
+        width: data.w,
+        height: ROW_H - 8,
+        background: data.odd ? "rgba(125,249,255,0.022)" : "rgba(255,255,255,0.008)",
+        borderLeft: data.color ? `2px solid ${data.color}55` : undefined,
+      }}
+    />
+  );
+});
+
+const nodeTypes = { card: FlowCard, lane: LaneBand };
 
 type Layout = { nodes: Node<CardData>[]; edges: Edge[]; width: number; height: number };
 
@@ -183,10 +199,19 @@ function place(flow: Flow, placed: Placement): void {
   }
 }
 
-function layout(flow: Flow, selected: string | null, placed: Placement): Layout {
+function layout(flow: Flow, selected: string | null, placed: Placement, focus: string | null = null): Layout {
   place(flow, placed);
   const ids = new Set(flow.nodes.map((n) => n.id));
   const edges = flow.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+  // Hover or select a card: its own links stay bright, the rest of the graph steps back.
+  const near = new Set<string>();
+  if (focus) {
+    near.add(focus);
+    for (const e of edges) {
+      if (e.source === focus) near.add(e.target);
+      if (e.target === focus) near.add(e.source);
+    }
+  }
   let maxCol = 0;
   let maxRow = 0;
   const nodes = flow.nodes.map((n) => {
@@ -199,15 +224,37 @@ function layout(flow: Flow, selected: string | null, placed: Placement): Layout 
       width: NODE_W,
       height: NODE_H,
       position: { x: 20 + p.col * COL_W, y: 20 + p.row * ROW_H },
-      data: { node: n, selected: n.id === selected },
+      zIndex: 1,
+      data: { node: n, selected: n.id === selected, dim: !!focus && !near.has(n.id) },
+    };
+  });
+  const width = 40 + maxCol * COL_W + NODE_W;
+  // Lane bands: one per row, tinted with the role colour of the agent that owns it.
+  const owner = new Map<number, FlowNode>();
+  for (const n of flow.nodes) {
+    const p = placed.pos.get(n.id);
+    if (p && (n.type === "goal" || n.type === "intent") && !owner.has(p.row)) owner.set(p.row, n);
+  }
+  const lanes: Node[] = Array.from({ length: maxRow + 1 }, (_, row) => {
+    const a = owner.get(row);
+    return {
+      id: `lane:${row}`,
+      type: "lane",
+      position: { x: 8, y: 16 + row * ROW_H },
+      data: { w: width - 16, odd: row % 2 === 1, color: a?.role ? roleStyle(a.role).hex : undefined },
+      selectable: false,
+      draggable: false,
+      focusable: false,
+      zIndex: -1,
     };
   });
   return {
-    width: 40 + maxCol * COL_W + NODE_W,
+    width,
     height: 40 + maxRow * ROW_H + NODE_H,
-    nodes,
+    nodes: [...(lanes as Node<CardData>[]), ...nodes],
     edges: edges.map((e) => {
       const s = EDGE_STYLE[e.kind];
+      const lit = !focus || (near.has(e.source) && near.has(e.target) && (e.source === focus || e.target === focus));
       return {
         id: e.id,
         source: e.source,
@@ -217,7 +264,9 @@ function layout(flow: Flow, selected: string | null, placed: Placement): Layout 
         label: e.label,
         labelStyle: { fill: "#cbd5e1", fontSize: 10 },
         labelBgStyle: { fill: "#05070a" },
-        style: { stroke: s.color, strokeWidth: 1.6, strokeDasharray: s.dash },
+        pathOptions: { borderRadius: 14 },
+        zIndex: lit && focus ? 2 : 0,
+        style: { stroke: s.color, strokeWidth: lit && focus ? 2.6 : 1.8, strokeDasharray: s.dash, opacity: lit ? 1 : 0.12, transition: "opacity 200ms" },
         markerEnd: { type: MarkerType.ArrowClosed, color: s.color, width: 16, height: 16 },
       };
     }),
@@ -276,9 +325,10 @@ export default function AgentFlow({
   onOpenAgent: (agentId: string) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const placed = useRef<Placement>(newPlacement(flow.run_id));
   if (placed.current.runId !== flow.run_id) placed.current = newPlacement(flow.run_id);
-  const graph = useMemo(() => layout(flow, selected, placed.current), [flow, selected]);
+  const graph = useMemo(() => layout(flow, selected, placed.current, hovered ?? selected), [flow, selected, hovered]);
   const box = useRef<HTMLDivElement>(null);
   const rf = useRef<ReactFlowInstance<Node<CardData>, Edge> | null>(null);
   const newest = useMemo(() => [...flow.nodes].sort(byTime).at(-1) ?? null, [flow]);
@@ -310,7 +360,9 @@ export default function AgentFlow({
         minZoom={0.15}
         nodesDraggable={false}
         nodesConnectable={false}
-        onNodeClick={(_, n) => setSelected(n.id)}
+        onNodeClick={(_, n) => n.type === "card" && setSelected(n.id)}
+        onNodeMouseEnter={(_, n) => n.type === "card" && setHovered(n.id)}
+        onNodeMouseLeave={() => setHovered(null)}
         onPaneClick={() => setSelected(null)}
         proOptions={{ hideAttribution: true }}
       >
@@ -332,7 +384,7 @@ export default function AgentFlow({
             Newest
           </button>
         </Panel>
-        <Background color="#1a2230" gap={22} />
+        <Background color="#16202e" gap={24} size={1.2} />
         <Controls showInteractive={false} />
         <MiniMap
           pannable
@@ -340,6 +392,7 @@ export default function AgentFlow({
           maskColor="rgba(5,7,10,0.7)"
           style={{ background: "#0b0f16" }}
           nodeColor={(n) => {
+            if (n.type === "lane") return "transparent";
             const d = (n.data as CardData).node;
             if (d.role && (d.type === "goal" || d.type === "intent")) return roleStyle(d.role).hex;
             return d.type === "vuln" && d.severity ? SEV_COLOR[d.severity] : NODE_STYLE[d.type].color;

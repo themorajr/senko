@@ -9,6 +9,7 @@ import NotificationsPage from "./NotificationsPage";
 import OperatorRequests from "./OperatorRequests";
 import CommandPalette, { type Jump } from "./CommandPalette";
 import TenantSidebar from "./TenantSidebar";
+import Toasts from "./Toasts";
 import SkillsPage from "./SkillsPage";
 import TargetPage, { type Tab as TargetTab } from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
@@ -27,7 +28,7 @@ type Route =
   | { page: "skills" };
 
 // Tabs a link can open (Discord alerts link to findings / runs).
-const TARGET_TABS: TargetTab[] = ["findings", "assets", "coverage", "board", "flow", "live", "thunderline", "traffic", "tools", "runs"];
+const TARGET_TABS: TargetTab[] = ["overview", "findings", "assets", "coverage", "board", "flow", "live", "thunderline", "traffic", "tools", "runs"];
 
 function parseHash(): Route {
   const [page, id, sub] = window.location.hash.replace(/^#\/?/, "").split("/");
@@ -350,6 +351,7 @@ export default function App() {
           {route.page === "security" && <SecurityPage status={auth} onChange={setAuth} />}
         </div>
       </main>
+      <Toasts onOpenTarget={(id, tab) => go({ page: "target", id, tab })} />
       <CommandPalette open={palette} onClose={() => setPalette(false)} onJump={jump} />
       <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
     </div>

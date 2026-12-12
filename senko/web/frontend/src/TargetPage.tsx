@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeftRight, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Search, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
+import { Activity, ArrowLeftRight, Gauge, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Search, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
 import { api, ApiError, SEVERITIES, type Finding, type Severity, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
@@ -8,6 +8,7 @@ import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetF
 const AgentFlow = lazy(() => import("./AgentFlow"));
 const FlowLegend = lazy(() => import("./AgentFlow").then((m) => ({ default: m.FlowLegend })));
 import LivePanel from "./LivePanel";
+import MonitorPanel from "./MonitorPanel";
 import ThunderlinePanel from "./Thunderline";
 import AssetsPanel, { VerifyBadge } from "./AssetsPanel";
 import { SentinelState } from "./GridFindings";
@@ -19,7 +20,7 @@ import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
 import { SEV_COLOR, SEV_LABEL, SeverityBadge, SeverityChips } from "./charts";
-import { Button, Card, ErrorBox, Fact, PageHeader, PageSkeleton, Skeleton, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
+import { Button, Card, EmptyState, ErrorBox, Fact, PageHeader, PageSkeleton, Skeleton, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
 const PAUSE_REASONS: Record<string, string> = {
@@ -28,7 +29,7 @@ const PAUSE_REASONS: Record<string, string> = {
   extend: "waiting for your answer: extend or finish",
 };
 
-export type Tab = "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "tools" | "runs";
+export type Tab = "overview" | "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "tools" | "runs";
 
 const MODE_LABELS: Record<RunMode, string> = {
   mission: "Mission (team)",
@@ -62,7 +63,7 @@ export default function TargetPage({
   const [runBudget, setRunBudget] = useState(""); // "" = the target's budget
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
-  const [tab, setTab] = useState<Tab>(initialTab ?? (autoStart ? "flow" : "findings"));
+  const [tab, setTab] = useState<Tab>(initialTab ?? (autoStart ? "flow" : "overview"));
   const [flowRunId, setFlowRunId] = useState<string | undefined>(undefined);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [liveAgent, setLiveAgent] = useState<string | null>(null);
@@ -269,6 +270,7 @@ export default function TargetPage({
         onPick={setTab}
         tabs={(
           [
+            ["overview", "Overview", Gauge],
             ["findings", "Findings", Bug],
             ["assets", "Assets", Network],
             ["coverage", "Coverage", ListChecks],
@@ -284,7 +286,7 @@ export default function TargetPage({
           id,
           label,
           icon: Icon,
-          extra: (id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && running && (
+          extra: (id === "overview" || id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && running && (
             <span className="senko-live ml-0.5" title="Live: updates while the run works" />
           ),
         }))}
@@ -292,6 +294,15 @@ export default function TargetPage({
       </div>
 
       <div key={tab} className="senko-tab space-y-6">
+
+      {tab === "overview" && (
+        <MonitorPanel
+          target={target}
+          onTab={setTab}
+          onOpenLog={setLogRun}
+          onOpenFinding={(rid, finding) => setFlowFinding({ runId: rid, finding })}
+        />
+      )}
 
       {tab === "findings" && (
         <div className="space-y-6">
@@ -420,9 +431,21 @@ export default function TargetPage({
               </div>
             )}
             {!sorted.length && (
-              <Card className="text-sm text-slate-500">
-                {allRows.length ? "No findings match the filter." : running ? "The run is in progress. Findings appear here as agents report them." : "No findings."}
-              </Card>
+              allRows.length ? (
+                <EmptyState icon={Search} title="No findings match the filter">
+                  <button onClick={() => { setSevOn([]); setFindQ(""); }} className="text-bolt hover:underline">
+                    Clear the filter
+                  </button>
+                </EmptyState>
+              ) : (
+                <EmptyState icon={Bug} title={running ? "Scanning, nothing reported yet" : target.runs?.length ? "No findings" : "Not scanned yet"}>
+                  {running
+                    ? "Findings appear here as soon as agents report them."
+                    : target.runs?.length
+                      ? "The last run reported no vulnerabilities."
+                      : "Start a run to look for vulnerabilities on this target."}
+                </EmptyState>
+              )
             )}
             {sorted.length > 0 && (
               <div className="overflow-hidden rounded-xl border border-line">
@@ -536,10 +559,10 @@ export default function TargetPage({
           const shown = boardRunId ?? target.runs?.find((r) => r.mode === "blackboard" || r.mode === "mission")?.id;
           if (!shown)
             return (
-              <Card className="text-sm text-slate-500">
-                No Mission run yet. Pick <b className="text-slate-300">Mission (team)</b> next to Start run: {roleStyle("main").label},{" "}
+              <EmptyState icon={ClipboardList} title="No Mission run yet">
+                Pick <b className="text-slate-300">Mission (team)</b> next to Start run: {roleStyle("main").label},{" "}
                 {roleStyle("planner").label} and the {TERMS.strikers} share their facts, leads and findings on the {TERMS.grid}.
-              </Card>
+              </EmptyState>
             );
           return <BoardPanel key={shown} runId={shown} roles={meta?.board_roles} />;
         })()}
@@ -548,7 +571,7 @@ export default function TargetPage({
         <div className="space-y-4">
           <ComparePanel targetId={targetId} refreshKey={target.runs?.filter((r) => !ACTIVE.has(r.status)).length ?? 0} />
           <section className="space-y-2">
-                    {!target.runs?.length && <p className="text-sm text-slate-500">No runs yet.</p>}
+                    {!target.runs?.length && <EmptyState icon={History} title="No runs yet">Use Start run above. Each run and its log will be listed here.</EmptyState>}
             {target.runs?.map((r) => (
               <div
                 key={r.id}
@@ -748,7 +771,7 @@ export default function TargetPage({
 
 function FlowHeader({ flow, picked, onLatest }: { flow: Flow | null; picked: boolean; onLatest: () => void }) {
   if (!flow) return <Skeleton className="h-14 w-full rounded-xl" />;
-  if (!flow.run_id) return <Card className="text-sm text-slate-500">No runs yet. Start a run to watch its agents here.</Card>;
+  if (!flow.run_id) return <EmptyState icon={Workflow} title="No runs yet">Start a run to watch its agents and how they hand work to each other.</EmptyState>;
   const c = flow.counts ?? {};
   const live = flow.agents.filter((a) => a.status === "running" || a.status === "waiting").length;
   return (

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FileCheck2, Link2Off, Paperclip } from "lucide-react";
 import { api, ApiError, type EvidenceItem, type EvidenceRole, type Finding } from "./api";
-import { Button, ErrorBox, cx, inputClass } from "./ui";
+import { Button, EmptyState, ErrorBox, cx, inputClass } from "./ui";
 
 /** v0.9.0e: recorded requests that prove a finding (snapshots kept after a run is deleted). */
 
@@ -185,7 +185,7 @@ export function AttachToFinding({ runId, requestId, targetId }: { runId: string;
       <h3 className="mb-2 flex items-center gap-1.5 senko-eyebrow text-bolt">
         <Paperclip className="h-3.5 w-3.5" /> Attach to finding
       </h3>
-      {findings && findings.length === 0 && <p className="text-sm text-slate-500">This target has no findings yet.</p>}
+      {findings && findings.length === 0 && <EmptyState compact icon={FileCheck2} title="No findings yet">Evidence attaches to findings once a run reports them.</EmptyState>}
       {findings && findings.length > 0 && (
         <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
           <select className={inputClass} value={fkey} onChange={(e) => setFkey(e.target.value)}>

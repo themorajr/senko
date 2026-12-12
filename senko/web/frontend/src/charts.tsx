@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { SEVERITIES, type Severity, type SeverityCounts } from "./api";
 import { cx } from "./ui";
 
@@ -187,6 +187,158 @@ export function SeverityStrip({ counts, className }: { counts: SeverityCounts; c
       {items.map((s) => (
         <div key={s} style={{ flex: counts[s], background: SEV_COLOR[s] }} />
       ))}
+    </div>
+  );
+}
+
+/** Open findings over time: the per-day reports summed up, stacked by severity
+ *  (Critical at the bottom). Hover a day for its numbers. */
+export function TrendArea({ days, height = 200 }: { days: Day[]; height?: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  const [hover, setHover] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  if (!days.length) return null;
+  // Running totals per severity.
+  const run = Object.fromEntries(SEVERITIES.map((s) => [s, 0])) as SeverityCounts;
+  const cum = days.map((d) => {
+    for (const s of SEVERITIES) run[s] += d[s];
+    return { date: d.date, ...run };
+  });
+  const total = (c: SeverityCounts) => SEVERITIES.reduce((n, s) => n + c[s], 0);
+  const max = Math.max(1, ...cum.map(total));
+  const padTop = 8;
+  const h = height - padTop;
+  const x = (i: number) => (days.length === 1 ? width / 2 : (i / (days.length - 1)) * width);
+  const y = (v: number) => padTop + h - (v / max) * h;
+  // Stack from the bottom: critical first.
+  const layers = SEVERITIES.map((s, li) => {
+    const below = (c: SeverityCounts) => SEVERITIES.slice(0, li).reduce((n, k) => n + c[k], 0);
+    const top = cum.map((c, i) => `${x(i)},${y(below(c) + c[s])}`);
+    const bottom = cum.map((c, i) => `${x(i)},${y(below(c))}`).reverse();
+    return { s, d: `M${top.join("L")}L${bottom.join("L")}Z`, line: `M${top.join("L")}` };
+  });
+  const active = hover === null ? null : cum[hover];
+  return (
+    <div>
+      <div className="mb-2 flex h-5 flex-wrap items-center gap-x-3 text-xs text-slate-400">
+        {active ? (
+          <>
+            <span className="text-slate-200">{new Date(active.date).toLocaleDateString()}</span>
+            <span>{total(active)} open</span>
+            {SEVERITIES.filter((s) => active[s]).map((s) => (
+              <span key={s} className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-sm" style={{ background: SEV_COLOR[s] }} /> {SEV_LABEL[s]} {active[s]}
+              </span>
+            ))}
+          </>
+        ) : (
+          <span>
+            {total(cum[cum.length - 1])} open now. Hover the chart for any day.
+          </span>
+        )}
+      </div>
+      <div ref={box} className="relative" style={{ height }} onMouseLeave={() => setHover(null)}>
+        <svg width={width} height={height} className="block overflow-visible" role="img" aria-label="Open findings over time by severity">
+          {[0.5, 1].map((f) => (
+            <line key={f} x1={0} x2={width} y1={y(max * f)} y2={y(max * f)} stroke="rgba(255,255,255,0.05)" strokeDasharray="3 4" />
+          ))}
+          <line x1={0} x2={width} y1={y(0)} y2={y(0)} stroke="#1a2433" />
+          {layers.map((l) => (
+            <g key={l.s}>
+              <path d={l.d} fill={SEV_COLOR[l.s]} fillOpacity={0.22} />
+              <path d={l.line} fill="none" stroke={SEV_COLOR[l.s]} strokeWidth={2} strokeLinejoin="round" />
+            </g>
+          ))}
+          {active && hover !== null && (
+            <line x1={x(hover)} x2={x(hover)} y1={padTop} y2={y(0)} stroke="#7df9ff" strokeOpacity={0.5} strokeDasharray="2 3" />
+          )}
+        </svg>
+        {/* Hit targets: one invisible column per day, wider than any mark. */}
+        <div className="absolute inset-0 flex">
+          {days.map((d, i) => (
+            <div key={d.date} className="h-full flex-1" onMouseEnter={() => setHover(i)} />
+          ))}
+        </div>
+      </div>
+      <div className="mt-1 flex justify-between text-[11px] text-slate-500">
+        <span>{new Date(days[0].date).toLocaleDateString()}</span>
+        <span>{new Date(days[days.length - 1].date).toLocaleDateString()}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Targets x severity: each cell's blue deepens with its count of open findings.
+ *  The number is always printed, so the colour is never the only cue. */
+export function SeverityHeatmap({
+  rows,
+  onOpen,
+}: {
+  rows: { id: string; name: string; severity: SeverityCounts; active?: boolean }[];
+  onOpen?: (id: string) => void;
+}) {
+  if (!rows.length) return <p className="text-sm text-slate-500">No targets yet.</p>;
+  const max = Math.max(1, ...rows.flatMap((r) => SEVERITIES.map((s) => r.severity[s])));
+  const sum = (c: SeverityCounts) => SEVERITIES.reduce((n, s) => n + c[s], 0);
+  const sorted = [...rows].sort((a, b) => {
+    for (const s of SEVERITIES) if (b.severity[s] !== a.severity[s]) return b.severity[s] - a.severity[s];
+    return a.name.localeCompare(b.name);
+  });
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-separate border-spacing-[3px] text-sm">
+        <thead>
+          <tr>
+            <th className="w-[38%] pb-1 text-left text-[11px] font-medium text-slate-500">Target</th>
+            {SEVERITIES.map((s) => (
+              <th key={s} className="pb-1 text-[11px] font-medium text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full" style={{ background: SEV_COLOR[s] }} /> {SEV_LABEL[s]}
+                </span>
+              </th>
+            ))}
+            <th className="pb-1 text-right text-[11px] font-medium text-slate-500">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((r) => (
+            <tr key={r.id} className="group cursor-pointer" onClick={() => onOpen?.(r.id)}>
+              <td className="truncate pr-2 text-slate-300 group-hover:text-white">
+                <span className="inline-flex max-w-full items-center gap-2">
+                  {r.active && <span className="senko-live shrink-0" title="Running" />}
+                  <span className="truncate">{r.name}</span>
+                </span>
+              </td>
+              {SEVERITIES.map((s) => {
+                const n = r.severity[s];
+                const a = n ? 0.12 + 0.68 * (n / max) : 0;
+                return (
+                  <td
+                    key={s}
+                    title={`${r.name}: ${n} ${SEV_LABEL[s]}`}
+                    className="h-9 rounded-[4px] text-center font-mono text-xs"
+                    style={{
+                      background: n ? `rgba(31,182,255,${a.toFixed(3)})` : "rgba(255,255,255,0.025)",
+                      color: n ? (a > 0.5 ? "#021018" : "#e6edf3") : "#475569",
+                    }}
+                  >
+                    {n || "·"}
+                  </td>
+                );
+              })}
+              <td className="pl-2 text-right font-mono text-slate-200">{sum(r.severity)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

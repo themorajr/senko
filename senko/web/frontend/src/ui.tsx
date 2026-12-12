@@ -417,3 +417,49 @@ export function PageSkeleton({ blocks = 3 }: { blocks?: number }) {
     </div>
   );
 }
+
+/**
+ * Branded empty state: a struck-corner frame with the bolt mark, a short title,
+ * one line on what fills this space, and an optional next step.
+ * `compact` drops the card frame for use inside an existing card.
+ */
+export function EmptyState({
+  icon: Icon,
+  title,
+  children,
+  action,
+  compact = false,
+  className,
+}: {
+  icon?: ComponentType<{ className?: string }>;
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+  compact?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cx(
+        "senko-empty relative flex flex-col items-center text-center",
+        compact ? "gap-2 px-4 py-6" : "gap-3 rounded-xl border border-dashed border-line-strong bg-panel/60 px-6 py-10",
+        className,
+      )}
+    >
+      <div className="relative grid h-12 w-12 place-items-center rounded-lg border border-bolt/30 bg-bolt/[0.07] text-bolt-bright shadow-[0_0_24px_-6px_rgba(31,182,255,0.55)]">
+        {Icon ? (
+          <Icon className="h-5 w-5" />
+        ) : (
+          <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
+            <path d="M13.5 2 5 13.2h5.6L9.4 22 19 9.8h-5.7L13.5 2Z" fill="currentColor" />
+          </svg>
+        )}
+      </div>
+      <div className="max-w-md space-y-1">
+        <p className="font-display text-[15px] font-semibold text-slate-100">{title}</p>
+        {children && <div className="text-sm leading-relaxed text-slate-400">{children}</div>}
+      </div>
+      {action && <div className="pt-1">{action}</div>}
+    </div>
+  );
+}

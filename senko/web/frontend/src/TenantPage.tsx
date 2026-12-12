@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, FileText, LayoutDashboard, Plus, Target as TargetIcon, Trash2 } from "lucide-react";
 import { api, SEVERITIES, type Dashboard, type Target, type Tenant } from "./api";
-import { Legend, SEV_COLOR, SeverityBadge, SeverityBars, SeverityChips, StackedRows, StatTile, Timeline } from "./charts";
-import { Button, Card, ErrorBox, PageHeader, StatusPill, TabBar, cx, inputClass, segGroup, segItem, Skeleton } from "./ui";
+import { Legend, SEV_COLOR, SeverityBadge, SeverityBars, SeverityChips, SeverityHeatmap, StatTile, Timeline, TrendArea } from "./charts";
+import { Button, Card, EmptyState, ErrorBox, PageHeader, StatusPill, TabBar, cx, inputClass, segGroup, segItem, Skeleton } from "./ui";
 
 export type TenantTab = "dashboard" | "targets";
 
@@ -112,10 +112,13 @@ function DashboardTab({
 }) {
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [days, setDays] = useState(30);
+  const [trend, setTrend] = useState<"total" | "daily">("total");
+  const [heat, setHeat] = useState<Target[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api.dashboard(tenantId, days).then(setDash).catch((e) => setError(String(e.message ?? e)));
+    api.targets(tenantId).then(setHeat).catch(() => undefined);
   }, [tenantId, days]);
 
   useEffect(() => {
@@ -140,14 +143,17 @@ function DashboardTab({
   const t = dash.tenant;
   if (t.target_count === 0) {
     return (
-      <Card className="space-y-3 text-center">
-        <p className="text-sm text-slate-400">No targets for this tenant yet.</p>
-        <div>
+      <EmptyState
+        icon={TargetIcon}
+        title="No targets for this client yet"
+        action={
           <Button onClick={onNewTarget}>
             <Plus className="h-4 w-4" /> Add the first target
           </Button>
-        </div>
-      </Card>
+        }
+      >
+        Add a website, API or code folder. The dashboard fills in after its first run.
+      </EmptyState>
     );
   }
   const severe = dash.severity.critical + dash.severity.high;
@@ -171,36 +177,69 @@ function DashboardTab({
           <SeverityBars counts={dash.severity} />
         </Card>
         <Card className="lg:col-span-3 3xl:col-span-4">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-white">Riskiest targets</h3>
-            <Legend />
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Severity heatmap</h3>
+              <p className="text-xs text-slate-500">Open findings per target, latest run. Darker = more.</p>
+            </div>
           </div>
-          <StackedRows rows={dash.targets_by_risk} onOpen={onOpenTarget} />
+          <SeverityHeatmap
+            rows={(heat ?? []).map((x) => ({ id: x.id, name: x.name, severity: x.severity, active: x.active }))}
+            onOpen={onOpenTarget}
+          />
         </Card>
 
-      <Card className="lg:col-span-5 3xl:col-span-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-white">Findings reported per day</h3>
-          <div className="flex rounded-lg border border-line p-0.5 text-xs">
-            {[7, 30, 90].map((d) => (
-              <button
-                key={d}
-                onClick={() => setDays(d)}
-                className={cx("rounded-md px-2.5 py-1", days === d ? "bg-bolt/15 text-bolt-bright" : "text-slate-400 hover:text-white")}
-              >
-                {d} days
-              </button>
-            ))}
+        <Card className="lg:col-span-5 3xl:col-span-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Vulnerability trend</h3>
+              <p className="text-xs text-slate-500">
+                {trend === "total" ? "Running total of findings reported, by severity" : "Findings reported per day"}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <div className="flex rounded-lg border border-line p-0.5 text-xs" role="group" aria-label="Trend view">
+                {(
+                  [
+                    ["total", "Running total"],
+                    ["daily", "Per day"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    onClick={() => setTrend(k)}
+                    aria-pressed={trend === k}
+                    className={cx("rounded-md px-2.5 py-1", trend === k ? "bg-bolt/15 text-bolt-bright" : "text-slate-400 hover:text-white")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex rounded-lg border border-line p-0.5 text-xs" role="group" aria-label="Time range">
+                {[7, 30, 90].map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setDays(d)}
+                    aria-pressed={days === d}
+                    className={cx("rounded-md px-2.5 py-1", days === d ? "bg-bolt/15 text-bolt-bright" : "text-slate-400 hover:text-white")}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
-        <Timeline days={dash.timeline} />
-      </Card>
+          {trend === "total" ? <TrendArea days={dash.timeline} height={220} /> : <Timeline days={dash.timeline} />}
+          <div className="mt-3">
+            <Legend />
+          </div>
+        </Card>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <h3 className="mb-3 text-sm font-semibold text-white">Latest findings</h3>
-          {!dash.recent_findings.length && <p className="text-sm text-slate-500">Nothing reported yet.</p>}
+          {!dash.recent_findings.length && <EmptyState compact title="Nothing reported yet">Findings show up here as agents report them.</EmptyState>}
           <ul className="divide-y divide-line">
             {dash.recent_findings.map((f) => (
               <li key={`${f.run_id}-${f.id}`}>
@@ -215,7 +254,7 @@ function DashboardTab({
         </Card>
         <Card>
           <h3 className="mb-3 text-sm font-semibold text-white">Recent runs</h3>
-          {!dash.recent_runs.length && <p className="text-sm text-slate-500">No runs yet.</p>}
+          {!dash.recent_runs.length && <EmptyState compact title="No runs yet">Start a run from any target.</EmptyState>}
           <ul className="divide-y divide-line">
             {dash.recent_runs.map((r) => (
               <li key={r.id}>
@@ -265,7 +304,7 @@ function TargetsTab({ tenantId, onOpenTarget }: { tenantId: string; onOpenTarget
           {shown.length} of {targets?.length ?? 0} targets
         </span>
       </div>
-      {targets && targets.length === 0 && <Card className="text-center text-sm text-slate-400">No targets yet.</Card>}
+      {targets && targets.length === 0 && <EmptyState icon={TargetIcon} title="No targets yet">Use New target to add the first one.</EmptyState>}
       <div className="overflow-hidden rounded-xl border border-line">
         {shown.map((t) => (
           <button

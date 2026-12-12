@@ -113,6 +113,8 @@ body {
 @keyframes senko-drawer { from { transform: translateX(32px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes senko-pop { from { transform: scale(0.96) translateY(4px); opacity: 0; } to { transform: none; opacity: 1; } }
 
+@keyframes senko-toast { from { opacity: 0; transform: translateX(24px) scale(0.98); } to { opacity: 1; transform: none; } }
+.senko-toast { animation: senko-toast 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .senko-page { animation: senko-enter 260ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .senko-tab { animation: senko-enter 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .senko-overlay { animation: senko-fade 160ms ease-out both; }
@@ -145,7 +147,7 @@ button:not(:disabled):active, a:active, summary:active { transform: scale(0.97);
 
 @media (prefers-reduced-motion: reduce) {
   .senko-rail, .senko-live::after, .senko-skeleton { animation: none !important; }
-  .senko-page, .senko-tab, .senko-overlay, .senko-overlay > *, .senko-stagger > * { animation: none !important; }
+  .senko-page, .senko-tab, .senko-toast, .senko-overlay, .senko-overlay > *, .senko-stagger > * { animation: none !important; }
   .senko-tab-indicator { transition: none; }
   button:active, a:active, summary:active, [role="button"]:active { transform: none; }
 }
@@ -154,4 +156,21 @@ button:not(:disabled):active, a:active, summary:active { transform: scale(0.97);
 @layer base {
   .grid > * { min-width: 0; }
   select { max-width: 100%; text-overflow: ellipsis; }
+}
+
+/* Empty states: a faint scan grid behind the bolt mark */
+.senko-empty::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: radial-gradient(circle at 50% 0%, rgba(31, 182, 255, 0.08), transparent 60%),
+    linear-gradient(rgba(125, 249, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(125, 249, 255, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px, 22px 22px;
+  mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 75%);
+}
+.senko-empty > * {
+  position: relative;
 }

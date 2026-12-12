@@ -795,6 +795,8 @@ export const api = {
   createTarget: (tenantId: string, body: TargetDraft) =>
     call<Target>("POST", `/api/tenants/${tenantId}/targets`, body),
   target: (id: string) => call<Target>("GET", `/api/targets/${id}`),
+  /** Every run of every target, with its cached findings (for in-app alerts). */
+  allRuns: () => call<(Run & { findings?: Finding[] })[]>("GET", "/api/runs"),
   deleteTarget: (id: string) => call<void>("DELETE", `/api/targets/${id}`),
   targetAssets: (id: string) => call<AssetMap>("GET", `/api/targets/${id}/assets`),
   runCoverage: (runId: string) => call<Coverage>("GET", `/api/runs/${runId}/coverage`),

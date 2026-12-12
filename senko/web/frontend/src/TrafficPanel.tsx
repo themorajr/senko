@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Globe, Search, ShieldAlert, X } from "lucide-react";
 import { api, type Run, type TrafficPage, type TrafficRequest } from "./api";
-import { Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
+import { Card, EmptyState, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 import { AttachToFinding } from "./Evidence";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
@@ -64,7 +64,7 @@ export default function TrafficPanel({
     return () => clearInterval(timer);
   }, [load, live]);
 
-  if (!shown) return <Card className="text-sm text-slate-500">No runs yet. Start a run: the HTTP requests its agents send show up here.</Card>;
+  if (!shown) return <EmptyState icon={Globe} title="No traffic yet">Start a run: the HTTP requests its agents send show up here.</EmptyState>;
   const s = page?.summary;
 
   return (

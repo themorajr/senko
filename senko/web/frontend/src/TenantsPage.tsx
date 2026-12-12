@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Building2, Plus } from "lucide-react";
 import { api, ApiError, type Problem, type Tenant } from "./api";
 import { SeverityChips, SeverityStrip } from "./charts";
-import { Button, Card, ErrorBox, Field, PageHeader, Skeleton, inputClass } from "./ui";
+import { Button, Card, EmptyState, ErrorBox, Field, PageHeader, Skeleton, inputClass } from "./ui";
 
 export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }) {
   const [tenants, setTenants] = useState<Tenant[] | null>(null);
@@ -66,7 +66,17 @@ export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }
 
       <ErrorBox message={error} />
       {tenants && tenants.length === 0 && !adding && (
-        <Card className="text-center text-sm text-slate-400">No tenants yet. Add your first client.</Card>
+        <EmptyState
+          icon={Building2}
+          title="No tenants yet"
+          action={
+            <Button onClick={() => setAdding(true)}>
+              <Plus className="h-4 w-4" /> Add your first client
+            </Button>
+          }
+        >
+          A tenant is one client. Its targets, runs and findings live inside it.
+        </EmptyState>
       )}
 
       {!tenants && !error && (
