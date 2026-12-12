@@ -37,6 +37,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.core.hooks import ON_LLM_TURN_KEY, ON_TOOL_RESULT_KEY
 from strix.tools.blackboard.client import post, worker_env
+from strix.tools.blackboard.evidence import MISSING_PROOF, TrafficRef
 from strix.tools.blackboard.pool import (
     POOL_PLANNER_RULES,
     POOL_TOOL_NAMES,
@@ -194,6 +195,11 @@ The Planner gave you one focused task. Do it hands-on with your tools.
 - Record facts for the team with record_facts as soon as you confirm them, and
   suspected issues you will not prove with record_lead. File proved issues with the
   vulnerability report tool (Safe PoC only).
+- EVIDENCE: before you file, try to prove yourself wrong: compare a normal request
+  (baseline) with your proof request, rule out caching, a shared error page or your own
+  session doing the work, and write what you found in counterevidence. Pass the proxy
+  request ids of the proof in http_exchange_ids, then attach_evidence with the baseline
+  request (role baseline). Senko keeps snapshots of them for the report.
 - COVERAGE is required: for every surface you test (endpoint, parameter, form,
   cookie, header) call record_coverage with the surface, the risk you tested for and
   the outcome, also when it came back clean (no_issue_found, ruled_out,
@@ -234,9 +240,11 @@ do not trust it. Reproduce it yourself, independently, hands-on with your tools:
   vulnerability report tool (your Safe PoC). Never file a finding that was filed.
 - Call verify_finding exactly once with the report id and/or the Grid finding id
   (fnd_...) you were given, your verdict and the evidence (requests and responses,
-  trimmed). If the finding's surface has a coverage row, move
-  it with update_coverage when your verdict changes its outcome (false_positive ->
-  no_issue_found). Then agent_finish with a one-line summary.
+  trimmed). For a verified verdict also pass traffic_refs: the proxy request id of
+  your reproduction (role verification) and of a normal request to compare
+  (role baseline); Senko keeps them as the finding's proof. If the finding's surface
+  has a coverage row, move it with update_coverage when your verdict changes its
+  outcome (false_positive -> no_issue_found). Then agent_finish with a one-line summary.
 - A library tool (list_tools) may help you reproduce, but read it first (view_tool):
   your check must stay independent and safe.
 - You cannot spawn agents. Stay on this one finding.
@@ -543,6 +551,7 @@ async def verify_finding(
     evidence: str,
     report_id: str = "",
     finding_id: str = "",
+    traffic_refs: list[TrafficRef] | None = None,
 ) -> str:
     """Verifier only: record your verdict on ONE finding.
 
@@ -553,12 +562,17 @@ async def verify_finding(
         report_id: The filed report's id (e.g. "vuln-0001"), also the one you filed
             for a suspected finding you verified.
         finding_id: The Grid finding id (e.g. "fnd_1a2b3c") when Main gave you one.
+        traffic_refs: The proxy request ids of your reproduction (role verification)
+            and a baseline (role baseline). Required for a verified verdict; Senko keeps
+            snapshots of them as the finding's evidence.
     """
     del ctx
     if not (report_id.strip() or finding_id.strip()) or not evidence.strip():
         return json.dumps(
             {"success": False, "error": "give the report id or Grid finding id, and the evidence"}
         )
+    if verdict == "verified" and not traffic_refs:
+        return json.dumps({"success": False, "error": MISSING_PROOF})
     if worker_env() is None:
         return json.dumps({"success": False, "error": "no Blackboard in this run"})
     payload = {

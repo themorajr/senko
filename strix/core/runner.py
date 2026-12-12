@@ -743,6 +743,10 @@ async def run_strix_scan(
             if callable(attach):
                 # Senko Striker pool: the dispatcher spawns from the root's context.
                 attach(context)
+        from strix.tools.blackboard.evidence import install as install_evidence
+
+        # Senko v0.9.0e: snapshot the requests named as a finding's evidence.
+        install_evidence(context)
         from strix.tools.blackboard.handoff import on_context_fill, small_model_enabled
 
         if small_model_enabled():

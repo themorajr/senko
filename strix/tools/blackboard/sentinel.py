@@ -21,6 +21,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.report.state import get_global_report_state
 from strix.tools.blackboard.client import post, read_task_brief, worker_env
+from strix.tools.blackboard.evidence import MISSING_PROOF, TrafficRef
 
 
 if TYPE_CHECKING:
@@ -72,8 +73,10 @@ sub-agents: you work alone, there are no sub-agents.
   verified (reproduced, impact seen), false_positive (it does not reproduce and you
   understand why the claim was wrong) or unverified (you could not decide: login
   needed, WAF, rate limit, out of turns). Give the evidence: requests and responses,
-  trimmed. When the turn-budget warning comes, stop and give your verdict
-  (unverified if you could not finish).
+  trimmed. A verified verdict must name traffic_refs: the proxy request id of your
+  reproduction (role verification) and of a normal request for comparison (role
+  baseline); Senko snapshots them as the finding's proof. When the turn-budget
+  warning comes, stop and give your verdict (unverified if you could not finish).
 """
 
 
@@ -92,6 +95,7 @@ async def sentinel_verdict(
     verdict: Literal["verified", "unverified", "false_positive"],
     evidence: str,
     summary: str,
+    traffic_refs: list[TrafficRef] | None = None,
 ) -> str:
     """Give your verdict on the finding and stop. Your ONLY way to finish.
 
@@ -101,10 +105,15 @@ async def sentinel_verdict(
             decide: blocked, login needed, WAF, out of turns).
         evidence: The Safe PoC requests and responses (trimmed), or what blocked you.
         summary: One or two sentences for the operator: what you did and concluded.
+        traffic_refs: The proxy request ids of your reproduction (role verification)
+            and a baseline (role baseline). Required for verified; Senko keeps
+            snapshots of them as the finding's evidence.
     """
     del ctx
     if not evidence.strip() or not summary.strip():
         return json.dumps({"success": False, "error": "give the evidence and a summary"})
+    if verdict == "verified" and not traffic_refs:
+        return json.dumps({"success": False, "error": MISSING_PROOF})
     payload = {
         "verdict": verdict,
         "evidence": evidence[:8000],

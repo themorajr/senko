@@ -297,6 +297,35 @@ export interface Finding {
   retest_result?: "reproduced" | "not_reproduced";
   /** Mission/Blackboard runs: the Grid finding behind it, for the Sentinel Verify button. */
   sentinel?: SentinelLink;
+  /** v0.9.0e: live = shown with recorded traffic, static = source code only. */
+  proof_basis?: "live" | "static" | "";
+  cwe?: string | null;
+  parameter?: string | null;
+  /** v0.9.0e: evidence links (recorded requests) bound to this finding. */
+  evidence?: { count: number; roles?: EvidenceRole[]; latest?: string };
+}
+
+export type EvidenceRole = "baseline" | "proof" | "verification" | "supporting";
+
+export interface EvidenceItem {
+  id: string;
+  run_id: string;
+  owner_run_id: string;
+  finding_id: string;
+  fkey: string;
+  role: EvidenceRole;
+  request_id: string;
+  method: string;
+  url: string;
+  status: number | null;
+  sha256: string;
+  note: string;
+  agent: string;
+  source: "agent" | "sentinel" | "operator";
+  created_at: string;
+  request?: string;
+  response?: string;
+  missing?: boolean;
 }
 
 export interface SentinelLink {
@@ -686,6 +715,11 @@ export const api = {
   },
   trafficRequest: (runId: string, requestId: string) =>
     call<TrafficRequest>("GET", `/api/runs/${runId}/traffic/${encodeURIComponent(requestId)}`),
+  findingEvidence: (targetId: string, fkey: string) =>
+    call<{ fkey: string; evidence: EvidenceItem[] }>("GET", `/api/targets/${targetId}/findings/${fkey}/evidence`),
+  attachTraffic: (runId: string, requestId: string, body: { fkey: string; role: EvidenceRole; note: string }) =>
+    call<{ attached: boolean; fkey: string }>("POST", `/api/runs/${runId}/traffic/${encodeURIComponent(requestId)}/attach`, body),
+  removeEvidence: (id: string) => call<{ removed: string }>("DELETE", `/api/evidence/${id}`),
   sources: (path: string) => call<SourceListing>("GET", `/api/sources?path=${encodeURIComponent(path)}`),
   sourceDownloadUrl: (path: string) => `/api/sources/download?path=${encodeURIComponent(path)}`,
   notifications: () => call<NotifySettings>("GET", "/api/notifications"),

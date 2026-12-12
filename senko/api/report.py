@@ -40,8 +40,12 @@ _SECTIONS = (
     ("technical_analysis", "Technical analysis"),
     ("poc_description", "Proof of concept"),
     ("poc_script_code", "PoC script"),
+    ("evidence", "Observed evidence"),
+    ("counterevidence", "Counterevidence considered"),
+    ("confidence_rationale", "Why this confidence"),
     ("remediation_steps", "Remediation"),
 )
+_BASIS = {"live": "Live (recorded traffic)", "static": "Static (source code)"}
 _VERIFY = {"verified": "Verified by Sentinel", "false_positive": "False positive (Sentinel)"}
 _MODES = {"mission": "Mission (team)", "strix": "Classic", "blackboard": "Blackboard (retired)"}
 
@@ -57,6 +61,8 @@ class TargetReport:
     details: dict[str, dict[str, Any]] = field(default_factory=dict)  # fkey -> full finding
     summary: str = ""  # the latest finished run's engine report (Markdown)
     summary_run: str | None = None
+    # v0.9.0e: fkey -> evidence rows with ``request`` / ``response`` (reading order).
+    evidence: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 def _now() -> str:
@@ -147,7 +153,97 @@ def _team(runs: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def _finding_detail(f: dict[str, Any], full: dict[str, Any], level: int) -> list[str]:
+EVIDENCE_TRIM = 3000
+_ROLE_LABELS = {
+    "baseline": "Baseline (normal answer)",
+    "proof": "Proof",
+    "verification": "Sentinel reproduction",
+    "supporting": "Supporting",
+}
+
+
+def _trim(text: Any) -> str:
+    body = str(text or "").strip()
+    return body if len(body) <= EVIDENCE_TRIM else body[:EVIDENCE_TRIM] + "\n…[trimmed]"
+
+
+def _written_at(full: dict[str, Any]) -> str:
+    """When the write-up was last changed, as an ISO-like sortable string."""
+    stamp = str(full.get("updated_at") or full.get("timestamp") or "")
+    return stamp.replace(" UTC", "").replace(" ", "T")
+
+
+def evidence_gaps(f: dict[str, Any], full: dict[str, Any], rows: list[dict[str, Any]]) -> list[str]:
+    """What the evidence of one finding is missing, in plain words."""
+    roles = {str(r.get("role")) for r in rows}
+    static = bool(full.get("code_locations")) and not full.get("http_exchange_ids")
+    gaps = []
+    if not rows:
+        gaps.append(
+            "No recorded request: the finding rests on source code only."
+            if static
+            else "No recorded request or response is attached."
+        )
+    else:
+        if not roles & {"proof", "verification"}:
+            gaps.append("No request that shows the issue (proof).")
+        if "baseline" not in roles:
+            gaps.append("No baseline request to compare with.")
+    if f.get("verification") != "verified" and not static:
+        gaps.append("Not reproduced by a Sentinel.")
+    if not str(full.get("counterevidence") or "").strip() and full:
+        gaps.append("No counterevidence was considered in the write-up.")
+    return gaps
+
+
+def _evidence_lines(
+    f: dict[str, Any], full: dict[str, Any], rows: list[dict[str, Any]], level: int
+) -> list[str]:
+    h = "#" * level
+    lines = [f"{h}# Evidence", ""]
+    written = _written_at(full)
+    if written and any(str(r.get("created_at") or "") > written for r in rows):
+        lines += [
+            "> **Note:** evidence was added after this write-up was last changed; "
+            "check that the text above still matches it.",
+            "",
+        ]
+    for i, row in enumerate(rows, 1):
+        status = f" -> {row['status']}" if row.get("status") is not None else ""
+        lines.append(
+            f"{i}. **{_ROLE_LABELS.get(str(row.get('role')), 'Supporting')}:** "
+            f"{_inline(row.get('method'))} {_inline(row.get('url'))}{status}"
+        )
+        meta = [
+            f"by {_inline(row.get('agent'))}" if row.get("agent") else "",
+            f"at {_inline(row.get('created_at'))}",
+            f"SHA-256 {str(row.get('sha256') or '')[:16]}",
+        ]
+        lines.append(f"   - {', '.join(m for m in meta if m)}")
+        if row.get("note"):
+            lines.append(f"   - {_inline(row.get('note'))}")
+        lines.append("")
+        if row.get("missing"):
+            lines += ["_The snapshot of this request is missing from the evidence store._", ""]
+            continue
+        if row.get("request"):
+            lines += ["Request:", "", _fence(_trim(row["request"]), "http"), ""]
+        if row.get("response"):
+            lines += ["Response:", "", _fence(_trim(row["response"]), "http"), ""]
+    gaps = evidence_gaps(f, full, rows)
+    if gaps:
+        lines += ["**Evidence gaps:**", ""]
+        lines += [f"- {g}" for g in gaps]
+        lines.append("")
+    return lines
+
+
+def _finding_detail(
+    f: dict[str, Any],
+    full: dict[str, Any],
+    level: int,
+    evidence: list[dict[str, Any]] | None = None,
+) -> list[str]:
     h = "#" * level
     sev = str(f.get("severity") or "info")
     lines = [f"{h} {_inline(f.get('title')) or 'Untitled finding'}", ""]
@@ -162,6 +258,8 @@ def _finding_detail(f: dict[str, Any], full: dict[str, Any], level: int) -> list
             " ".join(x for x in (f.get("method"), f.get("endpoint")) if x) or None,
         ),
         ("CWE", full.get("cwe")),
+        ("Proof basis", _BASIS.get(str(f.get("proof_basis") or ""))),
+        ("Confidence", full.get("confidence")),
         ("CVE", full.get("cve")),
         ("First seen", f.get("first_seen")),
         ("Last seen", f.get("last_seen")),
@@ -179,6 +277,7 @@ def _finding_detail(f: dict[str, Any], full: dict[str, Any], level: int) -> list
         lines += [_fence(body, "text") if key == "poc_script_code" else body, ""]
     if not full:
         lines += ["_The full write-up of this finding is no longer on disk._", ""]
+    lines += _evidence_lines(f, full, evidence or [], level)
     return lines
 
 
@@ -237,7 +336,10 @@ def target_sections(rep: TargetReport, level: int = 2) -> list[str]:
     if open_findings:
         lines += [f"{h} Finding details", ""]
         for f in open_findings:
-            lines += _finding_detail(f, rep.details.get(str(f.get("fkey")), {}), level + 1)
+            key = str(f.get("fkey"))
+            lines += _finding_detail(
+                f, rep.details.get(key, {}), level + 1, rep.evidence.get(key, [])
+            )
 
     if closed:
         lines += [f"{h} Closed findings", ""]

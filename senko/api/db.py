@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -263,6 +263,38 @@ CREATE TABLE IF NOT EXISTS agent_tool_versions (
 )
 """
 
+# Finding evidence (v16, v0.9.0e): requests and responses that prove a finding,
+# snapshotted by the engine (or attached by the operator) and copied into
+# <data>/evidence/<sha[:2]>/<sha256>.json. Rows keep no foreign key to the run, so a
+# run delete keeps them; ``removed_at`` hides a row (its blob is kept, immutable).
+# ``owner_run_id`` + ``run_finding`` name the finding in a run's findings list (a
+# verify run's evidence belongs to its parent run); ``fkey`` is its fingerprint.
+_EVIDENCE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS finding_evidence (
+    id           TEXT PRIMARY KEY,
+    target_id    TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    run_id       TEXT NOT NULL,
+    owner_run_id TEXT NOT NULL,
+    run_finding  TEXT NOT NULL DEFAULT '',
+    finding_id   TEXT NOT NULL DEFAULT '',
+    fkey         TEXT NOT NULL DEFAULT '',
+    role         TEXT NOT NULL,
+    request_id   TEXT NOT NULL,
+    method       TEXT NOT NULL DEFAULT '',
+    url          TEXT NOT NULL DEFAULT '',
+    status       INTEGER,
+    sha256       TEXT NOT NULL,
+    note         TEXT NOT NULL DEFAULT '',
+    agent        TEXT NOT NULL DEFAULT '',
+    source       TEXT NOT NULL DEFAULT '',
+    dedup        TEXT NOT NULL UNIQUE,
+    created_at   TEXT NOT NULL,
+    removed_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS finding_evidence_key ON finding_evidence(target_id, fkey);
+CREATE INDEX IF NOT EXISTS finding_evidence_run ON finding_evidence(owner_run_id)
+"""
+
 # Full-text search over the indexed worker logs. URL and path punctuation is split
 # into words first, so "/bank/login" is found by "bank login" (see Board.search).
 _PG_FTS = """
@@ -342,6 +374,7 @@ MIGRATED_TABLES = (
     "bb_decisions",
     "agent_tools",
     "agent_tool_versions",
+    "finding_evidence",
 )
 
 
@@ -352,7 +385,28 @@ def _pg(ddl: str) -> str:
 
 _TARGET_JSON = ("scope", "exclude_list", "test_window")
 DEFAULT_MAX_WORKERS = 3
-FINDING_FIELDS = ("id", "title", "severity", "cvss", "target", "endpoint", "method", "timestamp")
+FINDING_FIELDS = (
+    "id",
+    "title",
+    "severity",
+    "cvss",
+    "target",
+    "endpoint",
+    "method",
+    "timestamp",
+    "cwe",  # v0.9.0e: part of the finding fingerprint
+    "parameter",
+    "confidence",
+)
+
+
+def proof_basis(vuln: dict[str, Any]) -> str:
+    """live = shown with recorded traffic, static = from source code only, else ''."""
+    if vuln.get("http_exchange_ids"):
+        return "live"
+    if vuln.get("code_locations"):
+        return "static"
+    return ""
 
 
 def now() -> str:
@@ -370,6 +424,11 @@ def compact_findings(vulns: list[Any]) -> list[dict[str, Any]]:
         if isinstance(vuln, dict):
             item = {k: vuln.get(k) for k in FINDING_FIELDS}
             item["severity"] = str(item["severity"] or "info").lower().strip()
+            item["proof_basis"] = proof_basis(vuln)
+            if vuln.get("code_locations") and isinstance(vuln["code_locations"], list):
+                first = vuln["code_locations"][0]
+                if isinstance(first, dict):
+                    item["code_locations"] = [{"file": str(first.get("file") or "")[:300]}]
             out.append(item)
     return out
 
@@ -440,6 +499,7 @@ class Store:
                 db.script(_pg(_SCHEMA))
                 db.script(_pg(_BOARD_SCHEMA))
                 db.script(_pg(_TOOLS_SCHEMA))
+                db.script(_pg(_EVIDENCE_SCHEMA))
                 for table, column, decl in _ADDED_COLUMNS:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {_pg(decl)}")
                 db.script(_PG_FTS)
@@ -455,6 +515,7 @@ class Store:
             self._migrate_projects()
         db.script(_BOARD_SCHEMA)
         db.script(_TOOLS_SCHEMA)
+        db.script(_EVIDENCE_SCHEMA)
         for table, column, decl in _ADDED_COLUMNS:
             if column not in db.columns(table):
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
@@ -790,6 +851,58 @@ class Store:
             args = (tenant_id,)
         rows = self._all(sql + " ORDER BY runs.created_at DESC", args)
         return [self._run(r) for r in rows]
+
+    # -- finding evidence (v0.9.0e) -------------------------------------------
+
+    def add_evidence(self, row: dict[str, Any]) -> bool:
+        """Insert one evidence link; False when the same link is already stored."""
+        fields = {"id": new_id("ev"), "created_at": now(), **row}
+        cols = ", ".join(fields)
+        marks = ", ".join("?" for _ in fields)
+        with self.db.transaction():
+            sql = f"INSERT INTO finding_evidence({cols}) VALUES({marks}) ON CONFLICT(dedup) DO NOTHING"  # noqa: E501  # nosec B608
+            added = self.db.execute(sql, tuple(fields.values()))
+        return added > 0
+
+    def evidence_for(self, target_id: str, fkey: str) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM finding_evidence WHERE target_id = ? AND fkey = ?"
+            " AND removed_at IS NULL ORDER BY created_at, id",
+            (target_id, fkey),
+        )
+
+    def evidence_of_targets(self, target_ids: list[str]) -> list[dict[str, Any]]:
+        """Live, resolved evidence rows of these targets (no blobs)."""
+        if not target_ids:
+            return []
+        marks = ", ".join("?" for _ in target_ids)
+        cols = "target_id, fkey, role, created_at"
+        live = "removed_at IS NULL AND fkey <> ''"
+        sql = f"SELECT {cols} FROM finding_evidence WHERE {live} AND target_id IN ({marks})"  # noqa: S608  # nosec B608
+        return self._all(sql, tuple(target_ids))
+
+    def evidence_unresolved(self, owner_run_id: str) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM finding_evidence WHERE owner_run_id = ? AND fkey = ''",
+            (owner_run_id,),
+        )
+
+    def get_evidence(self, evidence_id: str) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM finding_evidence WHERE id = ?", (evidence_id,))
+
+    def resolve_evidence(self, evidence_id: str, run_finding: str, fkey: str) -> None:
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE finding_evidence SET run_finding = ?, fkey = ? WHERE id = ?",
+                (run_finding, fkey, evidence_id),
+            )
+
+    def remove_evidence(self, evidence_id: str) -> None:
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE finding_evidence SET removed_at = ? WHERE id = ? AND removed_at IS NULL",
+                (now(), evidence_id),
+            )
 
     # -- finding status (STEP 8) ----------------------------------------------
 

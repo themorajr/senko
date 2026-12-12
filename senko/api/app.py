@@ -75,7 +75,15 @@ from senko.api.channel import pending_requests, queue_item, read_chat, read_requ
 from senko.api.coverage import compare_row, read_coverage
 from senko.api.database import database_url
 from senko.api.db import compact_findings, new_id, now, open_store
-from senko.api.findings import STATUS_LABELS, STATUSES, annotate_runs, register, to_csv
+from senko.api.evidence import EvidenceStore
+from senko.api.findings import (
+    STATUS_LABELS,
+    STATUSES,
+    annotate_runs,
+    is_closed,
+    register,
+    to_csv,
+)
 from senko.api.flow import FlowCache, agent_events, read_steering, run_log
 from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
 from senko.api.instruction import parse_instruction, validate_target
@@ -418,6 +426,12 @@ class PasswordIn(BaseModel):
     setup_token: str = Field(default="", max_length=200)
 
 
+class EvidenceAttachIn(BaseModel):
+    fkey: str = Field(min_length=1, max_length=64)
+    role: Literal["baseline", "proof", "verification", "supporting"] = "proof"
+    note: str = Field(default="", max_length=500)
+
+
 class FindingStatusIn(BaseModel):
     status: Literal["open", "retest", "fixed", "accepted_risk", "false_positive"]
     note: str = Field(default="", max_length=2000)
@@ -574,6 +588,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     store = open_store(data, database_url())
     board = Board(store)
     pool = Pool(board)
+    evidence = EvidenceStore(store, board, data)
     tools = ToolLibrary(store)
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
@@ -808,6 +823,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                     logger.exception("verify run sync failed for %s", run["id"])
             store.update_run(run["id"], **updates)
             notifier.run_changed(run, updates)
+            try:
+                evidence.ingest(store.get_run(run["id"]) or run, run_dir)
+            except Exception:
+                logger.exception("evidence sync failed for %s", run["id"])
 
     def _unchecked(run: dict[str, Any], filed: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Filed reports that still need a Verifier: not one a Sentinel filed itself."""
@@ -1854,16 +1873,77 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         ``view=all``: every distinct finding over all runs (the finding register)."""
         _target_or_404(target_id)
         runs = runs_of(target_id=target_id)
+        proofs = evidence.summary([target_id])
         if view == "all":
             rows = register(runs, _ACTIVE)
             _sentinel_links(rows, runs)
+            _evidence_counts(rows, target_id, proofs)
             return {"run_id": None, "view": "all", "findings": rows}
         run = next((r for r in runs if r["id"] == run_id), None) if run_id else current_run(runs)
         if run is None:
             return {"run_id": None, "findings": []}
         rows = [{**f, "run_id": run["id"]} for f in run["findings"]]
         _sentinel_links(rows, runs)
+        _evidence_counts(rows, target_id, proofs)
         return {"run_id": run["id"], "run_status": run["status"], "findings": rows}
+
+    def _evidence_counts(
+        rows: list[dict[str, Any]],
+        target_id: str,
+        proofs: dict[tuple[str, str], dict[str, Any]],
+    ) -> None:
+        """Findings tab: how many evidence links each finding has, and their roles."""
+        for row in rows:
+            row["evidence"] = proofs.get((target_id, str(row.get("fkey"))), {"count": 0})
+
+    @app.get("/api/targets/{target_id}/findings/{fkey}/evidence")
+    def finding_evidence(target_id: str, fkey: str) -> dict[str, Any]:
+        """The requests and responses that prove one finding (v0.9.0e), masked."""
+        _target_or_404(target_id)
+        rows = evidence.rows(target_id, fkey, with_blobs=True)
+        secrets_seen = _target_secrets(target_id, rows[0]["run_id"]) if rows else []
+        # Runs may be deleted (evidence outlives them): mask the target's secrets too.
+        secrets_seen += secret_values(store.get_target_auth(target_id))
+        return {"fkey": fkey, "evidence": redact(rows, secrets_seen)}
+
+    @app.post("/api/runs/{run_id}/traffic/{request_id}/attach")
+    def attach_traffic(run_id: str, request_id: str, body: EvidenceAttachIn) -> dict[str, Any]:
+        """Bind a recorded request to a finding of the same target as evidence."""
+        run = _run_or_404(run_id)
+        target = _target_or_404(run["target_id"])
+        try:
+            traffic = traffic_request(_run_dir_of(run_id), target, request_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="request not found") from exc
+        if not traffic.get("raw"):
+            raise HTTPException(
+                status_code=409,
+                detail="only the method and URL of this request were recorded, not its "
+                "request and response, so it cannot be evidence",
+            )
+        finding = next(
+            (
+                {**f, "run_id": r["id"]}
+                for r in runs_of(target_id=run["target_id"])
+                for f in r["findings"]
+                if f["fkey"] == body.fkey
+            ),
+            None,
+        )
+        if finding is None:
+            raise HTTPException(status_code=404, detail="finding not found")
+        added = evidence.attach(
+            run=run, finding=finding, traffic=traffic, role=body.role, note=body.note.strip()
+        )
+        return {"attached": added, "fkey": body.fkey}
+
+    @app.delete("/api/evidence/{evidence_id}")
+    def remove_evidence(evidence_id: str) -> dict[str, Any]:
+        """Unbind one evidence link; its snapshot stays in the evidence store."""
+        if store.get_evidence(evidence_id) is None:
+            raise HTTPException(status_code=404, detail="evidence not found")
+        store.remove_evidence(evidence_id)
+        return {"removed": evidence_id}
 
     def _sentinel_links(rows: list[dict[str, Any]], runs: list[dict[str, Any]]) -> None:
         """Findings tab: link each filed finding to its Grid finding (Verify button).
@@ -1979,6 +2059,15 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             if text.strip():
                 summary, summary_run = str(masked(run["id"], text)), run["id"]
                 break
+        secrets_seen = _target_secrets(target["id"], runs[0]["id"] if runs else "")
+        secrets_seen += secret_values(store.get_target_auth(target["id"]))
+        proofs = {
+            str(f["fkey"]): redact(
+                evidence.rows(target["id"], str(f["fkey"]), with_blobs=True), secrets_seen
+            )
+            for f in rows
+            if not is_closed(f)
+        }
         return TargetReport(
             target=target,
             tenant=tenant,
@@ -1987,6 +2076,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             details=details,
             summary=summary,
             summary_run=summary_run,
+            evidence=proofs,
         )
 
     def _report(markdown: str, name: str, fmt: str, download: bool) -> Response:
