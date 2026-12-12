@@ -33,6 +33,9 @@ export function useCountdown(request: InputRequest | null): number {
   return Math.max(0, Math.ceil((deadline - now) / 1000));
 }
 
+const validAmount = (v: string) => /^\d{1,5}(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0;
+const amountAnswer = (v: string) => `Continue: add $${Number(v).toFixed(2)}`;
+
 export function AnswerForm({
   runId,
   request,
@@ -80,6 +83,24 @@ export function AnswerForm({
               {option}
             </Button>
           ))}
+          {request.custom_amount && (
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-sm text-slate-400">Add $</span>
+              <input
+                className={inputClass + " w-28 font-mono"}
+                value={value}
+                onChange={(e) => setValue(e.target.value.replace(/[^0-9.]/g, ""))}
+                onKeyDown={(e) => e.key === "Enter" && validAmount(value) && void submit(amountAnswer(value))}
+                inputMode="decimal"
+                placeholder="5.00"
+                disabled={busy || left === 0}
+                aria-label="Amount to add in USD"
+              />
+              <Button onClick={() => void submit(amountAnswer(value))} disabled={busy || !validAmount(value) || left === 0}>
+                <span className="whitespace-nowrap">Add and continue</span>
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
       <div className="flex items-center gap-2">
@@ -110,8 +131,8 @@ export function AnswerForm({
         <Timer className="h-3.5 w-3.5" />
         {request.kind === "decision"
           ? left > 0
-            ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. With no answer, ${roleStyle("main").label} goes with: ${request.default_option}`
-            : `Time is up. ${roleStyle("main").label} went with: ${request.default_option}`
+            ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. With no answer, ${request.agent_name ?? roleStyle("main").label} goes with: ${request.default_option}`
+            : `Time is up. ${request.agent_name ?? roleStyle("main").label} went with: ${request.default_option}`
           : left > 0
             ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left. Only this agent is paused; the others keep working.`
             : "Time is up. The agent carries on without logging in."}

@@ -31,6 +31,17 @@ contribute to this repository.
   false_positive) through a `verify` task on the parent run's Grid; reports it files join the parent run's
   findings as `<verify run id>:<report id>`. The Findings tab gets the same Verify button (`finding.sentinel`
   link from `GET /api/targets/{id}/findings`, v0.9.0b).
+- Web search, budget prompt, small models, guard templates (v0.9.1): `senko/api/websearch.py`
+  (setting `web_search`: searxng (default, compose service `searxng`, `SENKO_SEARXNG_URL`,
+  `containers/searxng/settings.yml`) / auto = the run's OpenRouter key / openrouter / exa / perplexity /
+  off -> engine env; engine `strix/tools/web_search/searxng.py` and `openrouter.py`).
+  Classic + mission runs with a budget get `SENKO_BUDGET_ASK=1` (engine warns only from 95%,
+  sub-agent reserve 97%); the API pauses the run at 90% (`pause_reason` budget) and asks the
+  operator (decision kind `budget`, preset or typed amount, or wrap up = resume with a note).
+  LLM profile `small_model` -> `SENKO_SMALL_MODEL=1`: `strix/tools/blackboard/handoff.py` nudges a
+  nearly full sub-agent (execution.py `on_context_fill` hook) to `hand_off_task`: renamed
+  "<name> #1", its parent spawns "<name> #2" from the notes. `senko/api/guards.py`: saved guard
+  templates (setting `guard_templates`) copied into the target form.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

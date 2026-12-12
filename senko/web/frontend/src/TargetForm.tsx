@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { Code2, FolderOpen, KeyRound, TriangleAlert } from "lucide-react";
-import type { AuthPublic, AuthSecret, LlmProfiles, LlmSettings, Meta, OtpMode, Problem, TargetDraft } from "./api";
+import { useEffect, useState } from "react";
+import { Code2, FolderOpen, KeyRound, Target, TriangleAlert } from "lucide-react";
+import { api, type AuthPublic, type AuthSecret, type GuardTemplate, type LlmProfiles, type LlmSettings, type Meta, type OtpMode, type Problem, type TargetDraft } from "./api";
 import { SourcePicker } from "./SourcePicker";
 import { TERMS, roleStyle } from "./roles";
 import { Button, Combobox, Field, cx, inputClass, toLines } from "./ui";
@@ -213,6 +213,23 @@ export function TargetFields({
   const guardInfo = meta?.guard_templates.find((g) => g.id === form.guard);
   const profile = profileOf(profiles, form.profileId);
   const defaultName = profileOf(profiles, "")?.name;
+  const [guardTemplates, setGuardTemplates] = useState<GuardTemplate[]>([]);
+  const [applied, setApplied] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.guardTemplates().then(setGuardTemplates).catch(() => undefined);
+  }, []);
+
+  // A saved guard template: set the mode, add its exclusions and rules (copied).
+  const applyGuard = (id: string) => {
+    const t = guardTemplates.find((g) => g.id === id);
+    if (!t) return;
+    const exclude = [...toLines(form.exclude)];
+    for (const item of t.exclude) if (!exclude.includes(item)) exclude.push(item);
+    const notes = t.notes && !form.notes.includes(t.notes) ? [form.notes.trim(), t.notes].filter(Boolean).join("\n\n") : form.notes;
+    set({ guard: t.mode, exclude: exclude.join("\n"), notes });
+    setApplied(t.name);
+  };
 
   return (
     <div className="space-y-5">
@@ -289,13 +306,34 @@ export function TargetFields({
       </Field>
 
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_170px_150px]">
-        <Field label="Guard template" hint={guardInfo?.description} problems={problems} name="guard_template">
-          <select className={inputClass} value={form.guard} onChange={(e) => set({ guard: e.target.value })}>
-            {meta?.guard_templates.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.label}
-              </option>
-            ))}
+        <Field label="Guard template" hint={applied ? `Applied "${applied}". ${guardInfo?.description ?? ""}` : guardInfo?.description} problems={problems} name="guard_template">
+          <select
+            className={inputClass}
+            value={form.guard}
+            onChange={(e) => {
+              if (e.target.value.startsWith("saved:")) applyGuard(e.target.value.slice(6));
+              else {
+                set({ guard: e.target.value });
+                setApplied(null);
+              }
+            }}
+          >
+            <optgroup label="Guard mode">
+              {meta?.guard_templates.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.label}
+                </option>
+              ))}
+            </optgroup>
+            {guardTemplates.length > 0 && (
+              <optgroup label="Saved templates (apply)">
+                {guardTemplates.map((t) => (
+                  <option key={t.id} value={`saved:${t.id}`}>
+                    {t.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </Field>
         <Field
@@ -314,14 +352,14 @@ export function TargetFields({
             {meta?.run_levels.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.label}
-                {l.needs_goal ? "" : ` · ${l.max_turns} runs`}
+                {l.needs_goal ? "" : ` · ${l.max_turns} turns`}
               </option>
             ))}
           </select>
         </Field>
         <Field
           label="Budget (USD)"
-          hint={parseBudget(form.budget) ? "The run winds down and stops at this LLM spend." : "Empty or 0 = unlimited."}
+          hint={parseBudget(form.budget) ? "At 90% the run pauses and asks you whether to add budget." : "Empty or 0 = unlimited."}
           problems={problems}
           name="budget_usd"
         >
@@ -354,9 +392,32 @@ export function TargetFields({
       </div>
 
       {levelInfo?.needs_goal && (
-        <Field label="Goal" hint="What counts as done, e.g. 'Gain admin access to the portal'." problems={problems} name="goal">
-          <input className={inputClass} value={form.goal} onChange={(e) => set({ goal: e.target.value })} />
-        </Field>
+        <div
+          className={cx(
+            "rounded-xl border p-4 shadow-[0_0_24px_rgba(31,182,255,0.12)]",
+            form.goal.trim() ? "border-bolt/50 bg-bolt/5" : "border-amber-400/60 bg-amber-400/5"
+          )}
+        >
+          <Field
+            label={
+              <span className="inline-flex items-center gap-2">
+                <Target className="h-4 w-4 text-bolt" /> Goal <span className="text-amber-300">* required for X-High</span>
+              </span>
+            }
+            hint="The run keeps going until this is reached (or the budget ends / you press Stop). Be concrete, e.g. 'Gain admin access to the portal'."
+            problems={problems}
+            name="goal"
+          >
+            <input
+              required
+              aria-required="true"
+              className={inputClass + " text-base"}
+              value={form.goal}
+              onChange={(e) => set({ goal: e.target.value })}
+              placeholder="Gain admin access to the portal"
+            />
+          </Field>
+        </div>
       )}
 
       <div className="grid gap-5 md:grid-cols-[240px_1fr]">
@@ -365,9 +426,11 @@ export function TargetFields({
             className={inputClass}
             value={form.profileId}
             onChange={(e) => {
+              // Always follow the picked profile: its default model, else keep the current
+              // model only when that profile serves it too.
               const next = profileOf(profiles, e.target.value);
-              const keep = next?.models.includes(form.model);
-              set({ profileId: e.target.value, model: keep ? form.model : next?.default_model ?? "" });
+              const keep = next?.models.includes(form.model) ? form.model : "";
+              set({ profileId: e.target.value, model: next?.default_model || keep });
             }}
           >
             <option value="">Default{defaultName ? ` (${defaultName})` : ""}</option>

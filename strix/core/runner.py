@@ -739,6 +739,11 @@ async def run_strix_scan(
         }
         if agent_policy is not None:
             context["on_compacted"] = agent_policy.on_compacted
+        from strix.tools.blackboard.handoff import on_context_fill, small_model_enabled
+
+        if small_model_enabled():
+            # Senko small-model mode: sub-agents hand over to "<name> #2" before overflow.
+            context["on_context_fill"] = on_context_fill
 
         root_session = open_agent_session(root_id, agents_db)
         sessions_to_close.append(root_session)

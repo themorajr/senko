@@ -202,7 +202,7 @@ def test_create_target_and_run_builds_engine_command(
     assert r.status_code == 201, r.text
     run = r.json()
     assert run["status"] == "running"
-    assert run["max_turns"] == 150
+    assert run["max_turns"] == 300
     # One run at a time per target.
     assert c.post(f"/api/targets/{target['id']}/runs").status_code == 409
 

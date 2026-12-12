@@ -1,0 +1,28 @@
+# Senko: private SearXNG for the agents' web_search tool (docker-compose service
+# "searxng"). Only Senko's run workers reach it (network senko-control), so the
+# public-instance bot limiter is off and the JSON API is on.
+use_default_settings: true
+
+general:
+  instance_name: "Senko search"
+
+server:
+  # Overridden by SEARXNG_SECRET from docker-compose.yml (.env SENKO_SEARXNG_SECRET).
+  secret_key: "change-me-senko-searxng"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json
+
+# More web engines than the defaults (one blocking us still leaves others).
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false

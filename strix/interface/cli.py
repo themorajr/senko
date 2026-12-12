@@ -32,6 +32,7 @@ from strix.tools.blackboard import (
     worker_scan_kwargs,
     worker_tools,
 )
+from strix.tools.blackboard.handoff import handoff_tools
 from strix.tools.operator import operator_tools
 
 from .utils import (
@@ -280,6 +281,8 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             # Lets the Senko API steer this headless run's agents through files,
             # and the agents answer back (Thunderline, operator input, TOTP).
             register_agent_tools(*operator_tools())
+            # Senko small-model mode: a full sub-agent hands over to "<name> #2".
+            register_agent_tools(*handoff_tools())
             # Senko mission mode: one session, Main -> one Planner -> a few workers.
             # Senko blackboard mode: this run is one worker doing one task.
             # Senko on-demand Sentinel: one agent verifies one Grid finding.

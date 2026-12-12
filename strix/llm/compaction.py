@@ -339,6 +339,20 @@ async def _summarize(
     return content
 
 
+async def context_fill(
+    session: Session, *, model: str, instructions: str = "", tools_text: str = ""
+) -> float:
+    """Senko: how full the session is, as a share of the size that triggers compaction."""
+    context = load_settings().context
+    async with session_write_lock(session):
+        items = list(await session.get_items())
+    window = context_window(model)
+    reserve = max(context.compact_buffer_tokens, output_limit(model))
+    budget = max(context.keep_tokens, window - reserve)
+    used = count_tokens(model, "\n".join((instructions, tools_text, _serialize_items(items))))
+    return used / budget if budget > 0 else 0.0
+
+
 async def maybe_compact(
     session: Session,
     *,

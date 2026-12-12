@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Bell, BookOpen, Building2, LogOut, Settings, Shield, ShieldAlert, Zap } from "lucide-react";
+import { Bell, BookOpen, Building2, LogOut, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
 import { api, LOGIN_EVENT, type AuthStatus, type Meta } from "./api";
 import SecurityPage, { LoginPage } from "./SecurityPage";
+import GuardTemplatesPage from "./GuardTemplatesPage";
 import LlmSettingsPage from "./LlmSettingsPage";
 import NewTargetPage from "./NewTargetPage";
 import NotificationsPage from "./NotificationsPage";
@@ -20,6 +21,7 @@ type Route =
   | { page: "settings" }
   | { page: "notifications" }
   | { page: "security" }
+  | { page: "guards" }
   | { page: "skills" };
 
 // Tabs a link can open (Discord alerts link to findings / runs).
@@ -29,6 +31,7 @@ function parseHash(): Route {
   const [page, id, sub] = window.location.hash.replace(/^#\/?/, "").split("/");
   if (page === "settings") return { page: "settings" };
   if (page === "skills") return { page: "skills" };
+  if (page === "guard-templates") return { page: "guards" };
   if (page === "notifications") return { page: "notifications" };
   if (page === "security") return { page: "security" };
   if (page === "tenant" && id) {
@@ -47,6 +50,8 @@ function toHash(route: Route): string {
       return `#/tenant/${route.tenantId}/new-target`;
     case "target":
       return `#/target/${route.id}${route.tab ? `/${route.tab}` : ""}`;
+    case "guards":
+      return "#/guard-templates";
     default:
       return `#/${route.page}`;
   }
@@ -95,9 +100,10 @@ export default function App() {
       id: "tenants",
       label: "Tenants",
       icon: Building2,
-      active: !["settings", "skills", "notifications", "security"].includes(route.page),
+      active: !["settings", "skills", "notifications", "security", "guards"].includes(route.page),
     },
     { id: "skills", label: "Skills", icon: BookOpen, active: route.page === "skills" },
+    { id: "guards", label: "Guard templates", icon: ShieldCheck, active: route.page === "guards" },
     { id: "notifications", label: "Notifications", icon: Bell, active: route.page === "notifications" },
     { id: "settings", label: "LLM Settings", icon: Settings, active: route.page === "settings" },
     { id: "security", label: "Security", icon: Shield, active: route.page === "security" },
@@ -201,6 +207,7 @@ export default function App() {
           )}
           {route.page === "settings" && <LlmSettingsPage meta={meta} />}
           {route.page === "skills" && <SkillsPage />}
+          {route.page === "guards" && <GuardTemplatesPage meta={meta} />}
           {route.page === "notifications" && <NotificationsPage />}
           {route.page === "security" && <SecurityPage status={auth} onChange={setAuth} />}
         </div>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -64,6 +65,13 @@ _TURN_WARN_BANDS: tuple[float, ...] = (0.70, 0.85, 0.95)
 _ROOT_BUDGET_WARN_BANDS: tuple[float, ...] = (0.70, 0.85, 0.95)
 _SUBAGENT_BUDGET_WARN_BANDS: tuple[float, ...] = (0.75, 0.80, 0.85)
 _SUBAGENT_BUDGET_RESERVE = 0.90
+# Senko (SENKO_BUDGET_ASK=1): the API pauses the run at 90% and asks the operator
+# whether to add budget, so the agents hear nothing about the budget before that and
+# sub-agents keep working until 97%.
+if os.environ.get("SENKO_BUDGET_ASK", "").strip() in ("1", "true", "yes"):
+    _ROOT_BUDGET_WARN_BANDS = (0.95, 0.97, 0.99)
+    _SUBAGENT_BUDGET_WARN_BANDS = (0.93, 0.95, 0.96)
+    _SUBAGENT_BUDGET_RESERVE = 0.97
 
 
 class BudgetExceededError(RuntimeError):
