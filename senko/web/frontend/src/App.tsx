@@ -8,6 +8,7 @@ import NewTargetPage from "./NewTargetPage";
 import NotificationsPage from "./NotificationsPage";
 import OperatorRequests from "./OperatorRequests";
 import CommandPalette, { type Jump } from "./CommandPalette";
+import TenantSidebar from "./TenantSidebar";
 import SkillsPage from "./SkillsPage";
 import TargetPage, { type Tab as TargetTab } from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
@@ -71,6 +72,19 @@ export default function App() {
     localStorage.setItem(RAIL_KEY, on ? "1" : "0");
   };
   const [palette, setPalette] = useState(false);
+  // Inside a client (its dashboard, a new target or one of its targets) the side menu
+  // turns into that client's folder. A target page only knows its id, so look up its tenant.
+  const [targetTenant, setTargetTenant] = useState<Record<string, string>>({});
+  const routeTargetId = route.page === "target" ? route.id : null;
+  useEffect(() => {
+    if (!routeTargetId || targetTenant[routeTargetId]) return;
+    api
+      .target(routeTargetId)
+      .then((t) => setTargetTenant((m) => ({ ...m, [routeTargetId]: t.tenant_id })))
+      .catch(() => undefined);
+  }, [routeTargetId, targetTenant]);
+  const folderTenant =
+    route.page === "tenant" ? route.id : route.page === "new-target" ? route.tenantId : routeTargetId ? targetTenant[routeTargetId] ?? null : null;
   // Ctrl/⌘ + K opens the jump palette from anywhere.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -185,7 +199,20 @@ export default function App() {
             </>
           )}
         </button>
-        <nav className="flex-1 space-y-5 overflow-y-auto" aria-label="Main">
+        {folderTenant ? (
+          <TenantSidebar
+            key={folderTenant}
+            tenantId={folderTenant}
+            rail={rail}
+            activeTargetId={routeTargetId}
+            activeView={route.page === "tenant" ? route.tab : route.page === "new-target" ? "new-target" : "target"}
+            onBack={() => go({ page: "tenants" })}
+            onDashboard={(tab) => go({ page: "tenant", id: folderTenant, tab })}
+            onOpenTarget={(id) => go({ page: "target", id })}
+            onNewTarget={() => go({ page: "new-target", tenantId: folderTenant })}
+          />
+        ) : (
+          <nav className="flex-1 space-y-5 overflow-y-auto" aria-label="Main">
           {nav.map((group, gi) => (
             <div key={gi} className="space-y-0.5">
               {rail ? (
@@ -214,6 +241,22 @@ export default function App() {
             </div>
           ))}
         </nav>
+        )}
+        {folderTenant && (
+          <div className={cx("mt-3 flex border-t border-line pt-3", rail ? "flex-col items-center gap-1" : "items-center justify-between px-1")} aria-label="Settings">
+            {nav.slice(1).flat().map((item) => (
+              <button
+                key={item.id}
+                onClick={() => go({ page: item.id })}
+                title={item.label}
+                aria-label={item.label}
+                className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-white/[0.05] hover:text-white"
+              >
+                <item.icon className="h-4 w-4" />
+              </button>
+            ))}
+          </div>
+        )}
         <div className="space-y-1 border-t border-line pt-3">
           {auth.enabled && (
             <button
