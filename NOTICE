@@ -30,3 +30,11 @@ License, Version 2.0:
 
 You may add your own attribution notices alongside this text, but you may
 not remove the notices above.
+
+-------------------------------------------------------------------------
+Third-party data
+-------------------------------------------------------------------------
+
+senko/api/data/wstg.json holds test IDs, names and links from the OWASP Web
+Security Testing Guide (https://github.com/OWASP/wstg), (c) The OWASP
+Foundation, licensed CC BY-SA 4.0. See senko/api/data/WSTG-NOTICE.md.

@@ -147,6 +147,14 @@ export type WebSearchIn = Omit<WebSearchSettings, "api_key_set" | "api_key_hint"
   api_key_clear?: boolean;
 };
 
+export type NoiseLevel = "quiet" | "balanced" | "aggressive";
+
+export const NOISE_LEVELS: { id: NoiseLevel; label: string; hint: string }[] = [
+  { id: "quiet", label: "Quiet", hint: "Production or fragile systems: ~2 requests/s, no brute force; masscan, hydra and fast nmap are blocked." },
+  { id: "balanced", label: "Balanced", hint: "The default: ~10 requests/s and rate-limited scanners." },
+  { id: "aggressive", label: "Aggressive", hint: "Test or staging systems: tool defaults, full scans allowed (still no DoS)." },
+];
+
 export interface GuardTemplate {
   id: string;
   name: string;
@@ -154,6 +162,8 @@ export interface GuardTemplate {
   mode: string;
   exclude: string[];
   notes: string;
+  /** v0.9.0f: "" = leave the target's noise profile as it is. */
+  noise?: NoiseLevel | "";
   created_at?: string;
   updated_at?: string;
 }
@@ -181,6 +191,14 @@ export interface TargetDraft {
   source_read_only?: boolean;
   /** Mission runs: workers the Planner may run at once (1-8, default 3). */
   max_workers?: number;
+  /** v0.9.0d: "pool" = Cortex queues tasks and Senko starts Strikers; "cortex" = Cortex spawns. */
+  spawn_mode?: "pool" | "cortex";
+  striker_turns?: number;
+  striker_minutes?: number;
+  /** v0.9.0f: how loud the agents may be (prompt rules; Quiet blocks the loudest tools). */
+  noise?: NoiseLevel;
+  /** v0.9.0h: backup LLM profile ids, tried in order when the main one is out of credit or down. */
+  llm_fallbacks?: string[];
   /** Only test between these times of day; empty = any time. */
   test_window?: TestWindow | null;
   /** Sent on save. Secrets: omit (undefined) to keep the stored value. */
@@ -293,6 +311,35 @@ export interface Finding {
   retest_result?: "reproduced" | "not_reproduced";
   /** Mission/Blackboard runs: the Grid finding behind it, for the Sentinel Verify button. */
   sentinel?: SentinelLink;
+  /** v0.9.0e: live = shown with recorded traffic, static = source code only. */
+  proof_basis?: "live" | "static" | "";
+  cwe?: string | null;
+  parameter?: string | null;
+  /** v0.9.0e: evidence links (recorded requests) bound to this finding. */
+  evidence?: { count: number; roles?: EvidenceRole[]; latest?: string };
+}
+
+export type EvidenceRole = "baseline" | "proof" | "verification" | "supporting";
+
+export interface EvidenceItem {
+  id: string;
+  run_id: string;
+  owner_run_id: string;
+  finding_id: string;
+  fkey: string;
+  role: EvidenceRole;
+  request_id: string;
+  method: string;
+  url: string;
+  status: number | null;
+  sha256: string;
+  note: string;
+  agent: string;
+  source: "agent" | "sentinel" | "operator";
+  created_at: string;
+  request?: string;
+  response?: string;
+  missing?: boolean;
 }
 
 export interface SentinelLink {
@@ -356,6 +403,21 @@ export interface Coverage {
   risk_areas: number;
 }
 
+/** v0.9.0i: OWASP WSTG tests a run touched, and the CWE ids of its findings. */
+export type WstgState = "finding" | "reviewed" | "not_seen";
+export interface WstgCoverage {
+  run_id: string;
+  source: { source: string; url: string; commit: string; license: string; retrieved?: string };
+  totals: Record<WstgState, number>;
+  categories: {
+    id: string;
+    name: string;
+    touched: number;
+    tests: { id: string; name: string; reference: string; state: WstgState; findings: string[] }[];
+  }[];
+  cwe: { id: string; count: number; url: string }[];
+}
+
 export interface CompareRow {
   id: string;
   mode: RunMode;
@@ -375,6 +437,14 @@ export interface CompareRow {
   still_open: number | null;
   risk_areas: number;
   endpoints: number;
+  /** v0.9.0i outcome numbers. */
+  with_evidence?: number;
+  cost_per_finding?: number | null;
+  agents?: number;
+  tool_calls?: number;
+  tool_errors?: number;
+  loops_stopped?: number;
+  outcome?: { by_status: Record<string, number>; strikers: number };
 }
 
 export interface Run {
@@ -682,6 +752,11 @@ export const api = {
   },
   trafficRequest: (runId: string, requestId: string) =>
     call<TrafficRequest>("GET", `/api/runs/${runId}/traffic/${encodeURIComponent(requestId)}`),
+  findingEvidence: (targetId: string, fkey: string) =>
+    call<{ fkey: string; evidence: EvidenceItem[] }>("GET", `/api/targets/${targetId}/findings/${fkey}/evidence`),
+  attachTraffic: (runId: string, requestId: string, body: { fkey: string; role: EvidenceRole; note: string }) =>
+    call<{ attached: boolean; fkey: string }>("POST", `/api/runs/${runId}/traffic/${encodeURIComponent(requestId)}/attach`, body),
+  removeEvidence: (id: string) => call<{ removed: string }>("DELETE", `/api/evidence/${id}`),
   sources: (path: string) => call<SourceListing>("GET", `/api/sources?path=${encodeURIComponent(path)}`),
   sourceDownloadUrl: (path: string) => `/api/sources/download?path=${encodeURIComponent(path)}`,
   notifications: () => call<NotifySettings>("GET", "/api/notifications"),
@@ -723,6 +798,7 @@ export const api = {
   deleteTarget: (id: string) => call<void>("DELETE", `/api/targets/${id}`),
   targetAssets: (id: string) => call<AssetMap>("GET", `/api/targets/${id}/assets`),
   runCoverage: (runId: string) => call<Coverage>("GET", `/api/runs/${runId}/coverage`),
+  runWstg: (runId: string) => call<WstgCoverage>("GET", `/api/runs/${runId}/wstg`),
   compareRuns: (id: string) => call<{ target_id: string; runs: CompareRow[] }>("GET", `/api/targets/${id}/compare`),
   targetFindings: (id: string, runId?: string) =>
     call<{ run_id: string | null; run_status?: string; findings: Finding[] }>(
@@ -734,11 +810,18 @@ export const api = {
   startRun: (targetId: string, budgetUsd?: number, mode: RunMode = "strix") =>
     call<Run>("POST", `/api/targets/${targetId}/runs`, { mode, ...(budgetUsd === undefined ? {} : { budget_usd: budgetUsd }) }),
   board: (runId: string) => call<Board>("GET", `/api/runs/${runId}/board`),
+  /** v0.9.0h: a Sentinel retests one finding after a fix; its result sets the status. */
+  retestFinding: (targetId: string, fkey: string) =>
+    call<Run>("POST", `/api/targets/${targetId}/findings/${encodeURIComponent(fkey)}/retest`, {}),
   verifyFinding: (runId: string, findingId: string, budgetUsd?: number) =>
     call<Run>("POST", `/api/runs/${runId}/board/findings/${findingId}/verify`, budgetUsd === undefined ? {} : { budget_usd: budgetUsd }),
   runReport: (runId: string) => call<{ markdown?: string; ready?: boolean }>("GET", `/api/runs/${runId}/data/report`),
   addBoardTask: (runId: string, body: BoardTaskIn) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks`, body),
   cancelBoardTask: (runId: string, taskId: string) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks/${taskId}/cancel`),
+  queueTask: (runId: string, body: QueueTaskIn) => call<{ id: string }>("POST", `/api/runs/${runId}/queue`, body),
+  cancelQueueTask: (runId: string, taskId: string) => call<BoardTask>("POST", `/api/runs/${runId}/queue/${taskId}/cancel`),
+  queuePriority: (runId: string, taskId: string, priority: number) =>
+    call<BoardTask>("PUT", `/api/runs/${runId}/queue/${taskId}/priority`, { priority }),
   searchBoard: (runId: string, q: string) =>
     call<BoardSearch>("GET", `/api/runs/${runId}/board/search?q=${encodeURIComponent(q)}`),
   boardArtifact: (runId: string, artifactId: string) =>
@@ -907,6 +990,82 @@ export interface Board {
   artifacts: BoardArtifact[];
   events: BoardEvent[];
   decisions: BoardDecision[];
+  /** v0.9.0d: "pool" when Cortex queues tasks and Senko starts Strikers. */
+  spawn_mode?: string;
+  queue?: StrikerQueue;
+  /** v0.9.0g: Cortex's hypothesis ledger. */
+  hypotheses?: Hypothesis[];
+}
+
+/** One line of Cortex's hypothesis ledger (v0.9.0g). */
+export interface Hypothesis {
+  id: string;
+  title: string;
+  rationale: string | null;
+  status: "open" | "confirmed" | "refuted" | "abandoned";
+  reason: string | null;
+  task_ids: string[];
+  reopened: number;
+  created_by: string;
+  created_at: string;
+  closed_at: string | null;
+}
+
+export interface ScanImport {
+  kind: string;
+  facts: number;
+  leads: number;
+}
+
+/** Operator: put an nmap / nuclei / httpx / ffuf output file on a run's Grid (v0.9.0g). */
+export async function importScan(runId: string, file: File, kind = "auto"): Promise<ScanImport> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("kind", kind);
+  const res = await fetch(`/api/runs/${runId}/board/import`, { method: "POST", body: form, cache: "no-store" });
+  const data = (await res.json().catch(() => ({}))) as { detail?: unknown } & Partial<ScanImport>;
+  if (!res.ok) throw new ApiError(typeof data.detail === "string" ? data.detail : `Import failed (${res.status})`);
+  return data as ScanImport;
+}
+
+/** The Striker pool's task queue of a mission run (v0.9.0d). */
+export interface StrikerQueue {
+  counts: Record<string, number>;
+  running: number;
+  slots: number;
+  tasks: QueueTask[];
+}
+
+export interface QueueTask {
+  id: string;
+  title: string;
+  role: string;
+  status: TaskStatus;
+  ready: boolean;
+  priority: number;
+  prerequisites: string[];
+  mutating: boolean;
+  host: string;
+  turn_budget: number;
+  turns_used: number;
+  attempts: number;
+  agent_id: string;
+  created_by: string;
+  created_at: string;
+  claimed_at: string | null;
+  heartbeat_at: string | null;
+  ended_at: string | null;
+  note: string | null;
+  relay: { status: string; summary: string } | null;
+}
+
+export interface QueueTaskIn {
+  title: string;
+  objective: string;
+  role?: string;
+  priority?: number;
+  mutating?: boolean;
+  host?: string;
 }
 
 export interface BoardEvent {

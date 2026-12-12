@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Scale } from "lucide-react";
-import { api, type CompareRow, type Coverage, type CoverageOutcome, type Run, type RunMode } from "./api";
+import { api, type CompareRow, type Coverage, type CoverageOutcome, type Run, type RunMode, type WstgCoverage, type WstgState } from "./api";
 import { SeverityChips } from "./charts";
 import { formatUsd } from "./TargetForm";
 import { roleStyle } from "./roles";
@@ -129,6 +129,8 @@ export default function CoveragePanel({ runs, runId, onPickRun }: { runs: Run[];
         )}
       </Card>
 
+      <WstgPanel runId={shown} refresh={cov?.total ?? 0} />
+
       {cov && !cov.total && (
         <Card className="text-sm text-slate-500">
           {live
@@ -194,6 +196,11 @@ const COLS: Col[] = [
   { key: "verified", label: "Verified", better: "high", show: (r) => String(r.verified), hint: `findings ${roleStyle("verifier").label} reproduced (Mission only)` },
   { key: "surfaces", label: "Surfaces", better: "high", show: (r) => String(r.surfaces), hint: "surfaces in the coverage ledger" },
   { key: "endpoints", label: "Endpoints", better: "high", show: (r) => String(r.endpoints), hint: "distinct in-scope endpoint paths the run found: coverage rows, findings and (Mission) endpoints mapped on the Grid" },
+  { key: "with_evidence", label: "With proof", better: "high", show: (r) => String(r.with_evidence ?? 0), hint: "findings with saved request/response evidence" },
+  { key: "cost_per_finding", label: "$/finding", better: "low", show: (r) => (r.cost_per_finding == null ? "-" : formatUsd(r.cost_per_finding)), hint: "LLM spend per real finding (not false positives)" },
+  { key: "agents", label: "Agents", better: "low", show: (r) => String(r.agents ?? 0), hint: "agents the run started (Nexus, Cortex, Strikers, Sentinels)" },
+  { key: "tool_calls", label: "Tool calls", better: "low", show: (r) => `${r.tool_calls ?? 0}${r.tool_errors ? ` (${r.tool_errors} failed)` : ""}`, hint: "tool calls, and how many returned an error" },
+  { key: "loops_stopped", label: "Loops", better: "low", show: (r) => String(r.loops_stopped ?? 0), hint: "Strikers the loop guard stopped (Mission pool)" },
   { key: "still_open", label: "Still open", better: "low", show: (r) => (r.still_open == null ? "-" : String(r.still_open)), hint: "coverage rows left for follow-up (- = no coverage recorded)" },
 ];
 
@@ -290,7 +297,7 @@ export function ComparePanel({ targetId, refreshKey }: { targetId: string; refre
                       {COLS.map((c) => {
                         const v = average(group, c.key);
                         const text =
-                          v == null ? "-" : c.key === "duration_s" ? duration(v) : c.key === "cost_usd" ? formatUsd(v) : v.toFixed(1);
+                          v == null ? "-" : c.key === "duration_s" ? duration(v) : c.key === "cost_usd" || c.key === "cost_per_finding" ? formatUsd(v) : v.toFixed(1);
                         return (
                           <td key={c.key} className="px-2 py-1.5 text-right font-mono">
                             {text}
@@ -305,6 +312,88 @@ export function ComparePanel({ targetId, refreshKey }: { targetId: string; refre
           </table>
         </div>
       )}
+    </Card>
+  );
+}
+
+const WSTG_STYLE: Record<WstgState, string> = {
+  finding: "border-rose-400/60 bg-rose-500/15 text-rose-200",
+  reviewed: "border-emerald-400/50 bg-emerald-500/10 text-emerald-200",
+  not_seen: "border-line text-slate-500",
+};
+
+/** v0.9.0i: the run's work placed on the OWASP WSTG checklist, plus its findings' CWEs. */
+function WstgPanel({ runId, refresh }: { runId: string; refresh: number }) {
+  const [data, setData] = useState<WstgCoverage | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .runWstg(runId)
+      .then(setData)
+      .catch(() => setData(null));
+  }, [runId, refresh]);
+  if (!data) return null;
+  const t = data.totals;
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-bolt">OWASP WSTG</p>
+        <span className="text-sm text-slate-300">
+          <b className="text-white">{t.finding + t.reviewed}</b> of {t.finding + t.reviewed + t.not_seen} tests touched
+        </span>
+        <span className="text-xs text-rose-200">{t.finding} with findings</span>
+        <span className="text-xs text-emerald-200">{t.reviewed} reviewed</span>
+        <span className="text-xs text-slate-500">Matched from the coverage ledger and findings by keywords: a guide to gaps, not a certification.</span>
+      </div>
+      <div className="grid gap-2 md:grid-cols-2">
+        {data.categories.map((c) => (
+          <div key={c.id} className="rounded-lg border border-line bg-black/20">
+            <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm" onClick={() => setOpen(open === c.id ? null : c.id)}>
+              <span className="min-w-0 flex-1 truncate text-slate-200">{c.name}</span>
+              <span className="font-mono text-xs text-slate-400">
+                {c.touched}/{c.tests.length}
+              </span>
+              <span className="h-1.5 w-20 overflow-hidden rounded-full bg-white/5">
+                <span className="block h-full bg-bolt" style={{ width: `${(c.touched / Math.max(1, c.tests.length)) * 100}%` }} />
+              </span>
+            </button>
+            {open === c.id && (
+              <div className="flex flex-wrap gap-1.5 border-t border-line px-3 py-2">
+                {c.tests.map((test) => (
+                  <a
+                    key={test.id}
+                    href={test.reference}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={`${test.name}${test.findings.length ? `\nFindings: ${test.findings.join("; ")}` : ""}`}
+                    className={cx("rounded border px-1.5 py-0.5 font-mono text-[11px]", WSTG_STYLE[test.state])}
+                  >
+                    {test.id.replace("WSTG-", "")}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {data.cwe.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-slate-500">CWE of findings:</span>
+          {data.cwe.map((c) => (
+            <a key={c.id} href={c.url} target="_blank" rel="noreferrer noopener" className="rounded border border-line px-1.5 py-0.5 font-mono text-slate-300 hover:text-white">
+              {c.id}
+              {c.count > 1 ? ` ×${c.count}` : ""}
+            </a>
+          ))}
+        </div>
+      )}
+      <p className="text-[11px] text-slate-600">
+        Test list from the{" "}
+        <a className="underline" href={data.source.url} target="_blank" rel="noreferrer noopener">
+          OWASP Web Security Testing Guide
+        </a>{" "}
+        (© OWASP Foundation, {data.source.license}). CWE is a trademark of The MITRE Corporation.
+      </p>
     </Card>
   );
 }

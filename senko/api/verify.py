@@ -285,6 +285,63 @@ def build_brief(  # noqa: PLR0912 - one section per kind of evidence
     return "\n".join(lines) + "\n"
 
 
+RETEST_PREFIX = "retest:"  # runs.verify_finding_id of a retest run = "retest:<finding key>"
+RETEST_OUTCOMES = {"still_present": "open", "fixed": "fixed", "inconclusive": "retest"}
+
+
+def retest_key(run: dict[str, Any]) -> str | None:
+    """The finding key a retest run checks (v0.9.0h), or None for other runs."""
+    value = str(run.get("verify_finding_id") or "")
+    return value[len(RETEST_PREFIX) :] or None if value.startswith(RETEST_PREFIX) else None
+
+
+def retest_brief(finding: dict[str, Any], evidence: list[dict[str, Any]]) -> str:
+    """The retest Sentinel's brief: the finding as reported, and its saved proof."""
+    where = " ".join(x for x in (finding.get("method"), finding.get("endpoint")) if x)
+    lines = [
+        "## The finding to retest",
+        f"- Title: {finding.get('title')}",
+        f"- Severity: {finding.get('severity')} · CWE: {finding.get('cwe') or '?'}",
+        f"- Where: {where or '?'}",
+    ]
+    if finding.get("parameter"):
+        lines.append(f"- Parameter: {finding['parameter']}")
+    lines.append(
+        f"- First seen {finding.get('first_seen') or '?'}, last seen "
+        f"{finding.get('last_seen') or '?'}, in {finding.get('seen_in') or 1} run(s)"
+    )
+    if finding.get("status_note"):
+        lines.append(f"- Operator note: {_clip(finding['status_note'], 500)}")
+    for key in ("description", "impact", "technical_analysis", "poc_description"):
+        if finding.get(key):
+            lines += ["", f"### {key.replace('_', ' ').title()}", _clip(finding[key], 2500)]
+    if finding.get("poc_script_code"):
+        lines += ["", "### PoC", "```", _clip(finding["poc_script_code"], 3000), "```"]
+    shown = [e for e in evidence if not e.get("missing")][:4]
+    if shown:
+        lines += ["", "## The saved proof (requests and responses, trimmed)"]
+        for row in shown:
+            lines += [
+                "",
+                f"### {row.get('role')}: {row.get('method') or ''} {row.get('url') or ''}"
+                f" -> {row.get('status') or '?'} ({row.get('created_at')})",
+                "```http",
+                _clip(row.get("request") or "", 2000),
+                "```",
+                "```http",
+                _clip(row.get("response") or "", 2000),
+                "```",
+            ]
+    else:
+        lines += ["", "## The saved proof", "None saved; work from the report above."]
+    lines += [
+        "",
+        "## Your job",
+        "Retest it with a Safe PoC (and the obvious variants), then call retest_verdict.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def nexus_order(findings: list[dict[str, Any]]) -> str:
     """What Nexus is told when the operator sends Sentinels into its run (v0.9.0c)."""
     rows = [
@@ -315,6 +372,8 @@ __all__ = [
     "NOTE_ENV",
     "NOTE_FILE",
     "QUEUE_REASON",
+    "RETEST_OUTCOMES",
+    "RETEST_PREFIX",
     "VERIFIABLE",
     "VERIFY_MODE",
     "VERIFY_TURNS",
@@ -322,4 +381,6 @@ __all__ = [
     "filed_reports",
     "find_striker",
     "nexus_order",
+    "retest_brief",
+    "retest_key",
 ]

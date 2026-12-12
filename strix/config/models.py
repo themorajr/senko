@@ -45,7 +45,7 @@ from strix.config.loader import load_settings
 from strix.config.tool_call_arguments import repair_input
 from strix.config.tool_call_ids import TurnCallIdRewriter, dedupe_input
 from strix.config.tool_call_limits import TurnToolCallLimiter
-from strix.llm import request_log
+from strix.llm import failover, request_log
 from strix.llm.provider_errors import ProviderFailure, classify_provider_failure
 
 
@@ -686,6 +686,13 @@ class StrixProvider(MultiProvider):
                 # is done, so an idle gap is meaningless here; the request
                 # timeout bounds it instead.
                 idle_timeout = first_event_timeout = total_timeout = None
+            if not (self._override_api_key or self._override_base_url) and (
+                resolved_name == llm.model
+            ):
+                # Senko v0.9.0h: the run's backup LLM profiles behind a circuit breaker.
+                model = failover.wrap_main_model(
+                    model, resolved_name, lambda item: _backup_model(item, llm)
+                )
         return _TurnGuardModel(
             model,
             max_tool_calls_per_turn=llm.max_tool_calls_per_turn,
@@ -693,6 +700,21 @@ class StrixProvider(MultiProvider):
             first_event_timeout=first_event_timeout,
             total_timeout=total_timeout,
         )
+
+
+def _backup_model(item: dict[str, Any], llm: LlmSettings) -> Model:
+    """A Senko failover backup (``SENKO_LLM_FAILOVER`` entry) on the LiteLLM route."""
+    name = str(item["model"])
+    base = item.get("api_base") or None
+    model: Model = request_log.RequestLoggingModel(
+        _CredentialedLitellmProvider(item.get("api_key") or None, base).get_model(name),
+        model_name=name,
+        provider=_litellm_provider(name),
+        base_url=base,
+        route="litellm",
+        abandoned_only=True,
+    )
+    return _NonStreamingModel(model) if llm.disable_streaming else model
 
 
 def _routes_via_litellm(model: Model) -> bool:

@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import json
 import re
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, quote_plus
 
 
 if TYPE_CHECKING:
@@ -210,6 +212,11 @@ def secret_values(auth: dict[str, Any]) -> list[str]:
         _scheme, _, token = value.partition(" ")
         if token:
             values.append(token)
+    username = str(auth.get("username") or "")
+    if username and auth.get("password"):
+        # HTTP Basic credentials: base64("user:password") (v0.9.0f, audit M3).
+        pair = f"{username}:{auth['password']}".encode()
+        values.append(base64.b64encode(pair).decode("ascii"))
     # Also the JSON-escaped form, for secrets inside JSON-encoded tool arguments.
     values += [json.dumps(v, ensure_ascii=False)[1:-1] for v in values]
     return sorted({v for v in values if len(v) >= _MIN_SECRET}, key=len, reverse=True)
@@ -238,19 +245,39 @@ def load_redactions(workdir: Path) -> list[str]:
     return [str(v) for v in data if isinstance(v, str)] if isinstance(data, list) else []
 
 
+@functools.lru_cache(maxsize=512)
+def _variants(value: str) -> tuple[str, ...]:
+    """A secret as it may appear in traffic: plain, URL-encoded, base64 (v0.9.0f, M3)."""
+    raw = value.encode("utf-8")
+    forms = {
+        value,
+        quote(value, safe=""),
+        quote_plus(value, safe=""),
+        base64.b64encode(raw).decode("ascii"),
+        base64.b64encode(raw).decode("ascii").rstrip("="),
+        base64.urlsafe_b64encode(raw).decode("ascii").rstrip("="),
+    }
+    return tuple(sorted((f for f in forms if len(f) >= _MIN_SECRET), key=len, reverse=True))
+
+
 def redact(obj: Any, values: list[str]) -> Any:
-    """Mask every secret value in a JSON-like structure."""
+    """Mask every secret value in a JSON-like structure (also URL-encoded or base64)."""
     if not values:
         return obj
+    expanded = sorted({f for v in values for f in _variants(v)}, key=len, reverse=True)
+    return _redact(obj, expanded)
+
+
+def _redact(obj: Any, values: list[str]) -> Any:
     if isinstance(obj, str):
         for value in values:
             if value in obj:
                 obj = obj.replace(value, MASK)
         return obj
     if isinstance(obj, dict):
-        return {k: redact(v, values) for k, v in obj.items()}
+        return {k: _redact(v, values) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [redact(v, values) for v in obj]
+        return [_redact(v, values) for v in obj]
     return obj
 
 

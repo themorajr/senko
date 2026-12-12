@@ -739,6 +739,14 @@ async def run_strix_scan(
         }
         if agent_policy is not None:
             context["on_compacted"] = agent_policy.on_compacted
+            attach = getattr(agent_policy, "attach", None)
+            if callable(attach):
+                # Senko Striker pool: the dispatcher spawns from the root's context.
+                attach(context)
+        from strix.tools.blackboard.evidence import install as install_evidence
+
+        # Senko v0.9.0e: snapshot the requests named as a finding's evidence.
+        install_evidence(context)
         from strix.tools.blackboard.handoff import on_context_fill, small_model_enabled
 
         if small_model_enabled():
@@ -854,6 +862,9 @@ async def run_strix_scan(
                 await coordinator.set_status(root_id, "failed")
         raise
     finally:
+        close_policy = getattr(agent_policy, "close", None)
+        if callable(close_policy):
+            close_policy()
         coordinator.action_approvals.block_pending()
         configure_spill_writer(None)
         # Settle descendants before closing sessions: on a clean finish a child

@@ -72,6 +72,12 @@ services:
       # Discord alerts link back to the web UI at this address (or set it on the
       # Notifications page), e.g. http://senko.lan:8080
       SENKO_PUBLIC_URL: ${SENKO_PUBLIC_URL:-}
+      # Host names (besides localhost, IPs and the public URL) the web UI may be opened
+      # with, comma-separated, e.g. senko.lan; "*" = any (DNS-rebinding guard off).
+      SENKO_ALLOWED_HOSTS: ${SENKO_ALLOWED_HOSTS:-}
+      # Key that seals stored secrets (base64 of 32 bytes). Empty = <data>/secret.key,
+      # created on first start: back it up with the database.
+      SENKO_SECRET_KEY: ${SENKO_SECRET_KEY:-}
       # Optional caps per run (worker / tool sandbox), e.g. 4g and 2:
       SENKO_WORKER_MEM_LIMIT: ${SENKO_WORKER_MEM_LIMIT:-}
       SENKO_WORKER_CPUS: ${SENKO_WORKER_CPUS:-}

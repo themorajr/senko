@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Globe, Search, ShieldAlert, X } from "lucide-react";
 import { api, type Run, type TrafficPage, type TrafficRequest } from "./api";
 import { Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
+import { AttachToFinding } from "./Evidence";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
 const PAGE = 200;
@@ -22,7 +23,17 @@ function size(n: number | null): string {
 }
 
 /** Traffic tab (STEP 8): every HTTP request a run's agents sent through the sandbox proxy. */
-export default function TrafficPanel({ runs, runId, onPickRun }: { runs: Run[]; runId?: string; onPickRun: (id: string | undefined) => void }) {
+export default function TrafficPanel({
+  targetId,
+  runs,
+  runId,
+  onPickRun,
+}: {
+  targetId: string;
+  runs: Run[];
+  runId?: string;
+  onPickRun: (id: string | undefined) => void;
+}) {
   const shown = runId ?? runs.find((r) => r.started_at)?.id;
   const run = runs.find((r) => r.id === shown);
   const live = !!run && ACTIVE.has(run.status);
@@ -191,12 +202,12 @@ export default function TrafficPanel({ runs, runId, onPickRun }: { runs: Run[]; 
         </Card>
       )}
 
-      {open && <RequestDrawer runId={shown} requestId={open} onClose={() => setOpen(null)} />}
+      {open && <RequestDrawer targetId={targetId} runId={shown} requestId={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function RequestDrawer({ runId, requestId, onClose }: { runId: string; requestId: string; onClose: () => void }) {
+function RequestDrawer({ targetId, runId, requestId, onClose }: { targetId: string; runId: string; requestId: string; onClose: () => void }) {
   const [req, setReq] = useState<TrafficRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -232,6 +243,7 @@ function RequestDrawer({ runId, requestId, onClose }: { runId: string; requestId
             ))}
           </div>
         )}
+        {req?.raw && <AttachToFinding targetId={targetId} runId={runId} requestId={requestId} />}
       </aside>
     </div>
   );

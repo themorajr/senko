@@ -75,6 +75,9 @@ from strix.tools.blackboard.mission import (
 from strix.tools.blackboard.mission import (
     WORKERS_ENV as MISSION_WORKERS_ENV,
 )
+from strix.tools.blackboard.pool import MINUTES_ENV as STRIKER_MINUTES_ENV
+from strix.tools.blackboard.pool import SPAWN_MODE_ENV
+from strix.tools.blackboard.pool import TURNS_ENV as STRIKER_TURNS_ENV
 
 
 if TYPE_CHECKING:
@@ -620,6 +623,12 @@ class Missions:
             for ref in str(f.get("report_ref") or "").split()
         }
         new: list[dict[str, Any]] = []
+        # Striker pool (v0.9.0d): a report belongs to the Grid task its Striker ran.
+        owners = {
+            str(t["agent_id"]): t["id"]
+            for t in self.board.tasks(run["id"])
+            if t.get("agent_id") and t["id"] != task["id"]
+        }
         for vuln in read_vulnerabilities(run_dir):
             if not isinstance(vuln, dict) or vuln.get("id") is None:
                 continue
@@ -629,7 +638,7 @@ class Missions:
             new.append(vuln)
             self.board.add_finding(
                 run["id"],
-                task["id"],
+                owners.get(str(vuln.get("agent_id") or ""), task["id"]),
                 title=str(vuln.get("title") or "Untitled finding"),
                 endpoint=vuln.get("endpoint") or vuln.get("target"),
                 parameter=vuln.get("parameter"),
@@ -673,6 +682,15 @@ class Missions:
         self, run: dict[str, Any], target: dict[str, Any], spec: Any, task_id: str, token: str
     ) -> None:
         spec.files[CHARTER_FILE] = charter_text(target, run)
+        if run.get("spawn_mode") == "pool":
+            # v0.9.0d Striker pool: the engine spawns Strikers from the Grid queue.
+            spec.env.update(
+                {
+                    SPAWN_MODE_ENV: "pool",
+                    STRIKER_TURNS_ENV: str(target.get("striker_turns") or 60),
+                    STRIKER_MINUTES_ENV: str(target.get("striker_minutes") or 20),
+                }
+            )
         spec.env.update(
             {
                 MISSION_ENV: "1",
@@ -684,8 +702,9 @@ class Missions:
         )
 
     def session_task(self, run_id: str) -> dict[str, Any] | None:
+        """The mission's own task (pool tasks are its children, Sentinel tasks are notes)."""
         tasks = self.board.tasks(run_id)
-        return next((t for t in tasks if not verify_finding_of(t)), None)
+        return next((t for t in tasks if not verify_finding_of(t) and not t.get("parent_id")), None)
 
     def sync_session(
         self, run: dict[str, Any], run_dir: Path | None, status: str | None
@@ -1821,8 +1840,11 @@ def _sentinel_verdict(
 # -- auto handoff -----------------------------------------------------------------------
 
 
-def transcript_text(run_dir: Path) -> str:
-    """A worker's whole conversation as plain text (what it said, every tool call)."""
+def transcript_text(run_dir: Path, agent_id: str | None = None) -> str:
+    """A worker's whole conversation as plain text (what it said, every tool call).
+
+    ``agent_id``: only that agent's events (a pool Striker in a mission session).
+    """
     try:
         state = build_run_state(run_dir)
     except Exception:
@@ -1830,6 +1852,8 @@ def transcript_text(run_dir: Path) -> str:
         return ""
     lines: list[str] = []
     for event in state.get("events", []):
+        if agent_id and event.get("agent_id") != agent_id:
+            continue
         data = event.get("data") or {}
         stamp = event.get("timestamp") or ""
         if event.get("type") == "chat":

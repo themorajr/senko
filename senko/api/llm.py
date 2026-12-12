@@ -170,6 +170,36 @@ def max_output_tokens(settings: dict[str, Any], model: str) -> int:
     return min(wanted, limit) if isinstance(limit, int) and limit > 0 else wanted
 
 
+FAILOVER_ENV = "SENKO_LLM_FAILOVER"  # v0.9.0h
+
+
+def failover_entry(settings: dict[str, Any], model: str) -> dict[str, Any] | None:
+    """One backup profile for the engine's failover (v0.9.0h).
+
+    The run's model when the backup profile lists it, else the backup's default model.
+    """
+    models = [str(m) for m in settings.get("models") or []]
+    chosen = model if model in models else str(settings.get("default_model") or "")
+    if not chosen:
+        return None
+    env = engine_env(settings, chosen)
+    extra = json.loads(env["LLM_EXTRA_BODY"]) if env.get("LLM_EXTRA_BODY") else None
+    return {
+        "label": str(settings.get("name") or settings.get("id") or "backup"),
+        "model": env["STRIX_LLM"],
+        "api_key": env.get("LLM_API_KEY"),
+        "api_base": env.get("LLM_API_BASE"),
+        "extra_body": extra,
+        "max_tokens": int(env["STRIX_LLM_MAX_TOKENS"]) if env.get("STRIX_LLM_MAX_TOKENS") else None,
+    }
+
+
+def failover_env(backups: list[dict[str, Any]], model: str) -> dict[str, str]:
+    """``SENKO_LLM_FAILOVER`` for a run: the backup profiles in order (empty = no failover)."""
+    entries = [e for e in (failover_entry(b, model) for b in backups) if e]
+    return {FAILOVER_ENV: json.dumps(entries)} if entries else {}
+
+
 def engine_env(settings: dict[str, Any], model: str) -> dict[str, str]:
     """Engine environment for one run on this profile and model."""
     effort = str(settings.get("thinking_level") or "high")

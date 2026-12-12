@@ -52,6 +52,10 @@ def clean(data: dict[str, Any]) -> dict[str, Any]:
         "mode": mode,
         "exclude": exclude,
         "notes": str(data.get("notes") or "").strip()[:4000],
+        # v0.9.0f: optional noise profile copied into the target ("" = leave as is).
+        "noise": str(data.get("noise") or "")
+        if str(data.get("noise") or "") in ("quiet", "balanced", "aggressive")
+        else "",
     }
 
 

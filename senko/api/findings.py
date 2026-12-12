@@ -1,9 +1,14 @@
 """Finding status and CSV export (STEP 8).
 
 A finding is reported per run. The operator tracks it per *target* across runs:
-the same issue found again by a retest keeps its status. Findings are matched by
-a key built from the normalised title, method and endpoint path (scheme, host and
-query string are ignored, so a retest on another host alias still matches).
+the same issue found again by a retest keeps its status.
+
+Fingerprint (v0.9.0e): findings are matched by *what* is wrong and *where*: the
+weakness class (CWE, else keywords of the title, mapped to one name so "CWE-89" and
+"SQL injection" agree) + host + route (ids folded to ``{id}``, no query string) +
+parameter. Two reports with different titles on the same spot are one finding. The
+STEP 8 key (title + method + path) is kept as ``legacy_key``: a status saved under
+it still applies until the operator changes it (then it is saved under the new key).
 
 Statuses: open (default), retest (fix claimed, waiting for a new run), fixed,
 accepted_risk and false_positive. Fixed, accepted risk and false positive are
@@ -18,6 +23,8 @@ import io
 import re
 from typing import Any
 from urllib.parse import urlsplit
+
+from senko.api.board import norm_endpoint, vuln_class
 
 
 STATUSES = ("open", "retest", "fixed", "accepted_risk", "false_positive")
@@ -43,8 +50,69 @@ def _path(endpoint: Any) -> str:
     return text.rstrip("/").lower() or "/"
 
 
+# CWE numbers folded into the keyword classes of ``board.vuln_class``.
+_CWE_CLASS = {
+    "89": "sqli",
+    "564": "sqli",
+    "79": "xss",
+    "80": "xss",
+    "918": "ssrf",
+    "639": "idor",
+    "352": "csrf",
+    "77": "rce",
+    "78": "rce",
+    "94": "rce",
+    "22": "lfi",
+    "23": "lfi",
+    "98": "lfi",
+    "611": "xxe",
+    "1336": "ssti",
+    "601": "open_redirect",
+    "287": "auth_bypass",
+    "288": "auth_bypass",
+    "200": "info_disclosure",
+}
+_CWE_NUM = re.compile(r"(?:cwe[-_ ]?)?(\d{1,5})", re.IGNORECASE)
+
+
+def weakness_class(finding: dict[str, Any]) -> str:
+    """One name per kind of weakness: mapped CWE, else title keywords, else ``cwe-N``."""
+    match = _CWE_NUM.fullmatch(str(finding.get("cwe") or "").strip())
+    if match and match.group(1) in _CWE_CLASS:
+        return _CWE_CLASS[match.group(1)]
+    by_title = vuln_class(finding.get("title"))
+    if by_title in _CWE_CLASS.values() or not match:
+        return by_title
+    return f"cwe-{match.group(1)}"
+
+
+def _where(finding: dict[str, Any]) -> str:
+    endpoint = str(finding.get("endpoint") or "").strip()
+    route = norm_endpoint(endpoint)
+    if "://" in endpoint or not route:
+        return route
+    # A bare path: take the host from the report's target URL.
+    host = norm_endpoint(finding.get("target")).split("/", 1)[0]
+    path = norm_endpoint("/" + endpoint.lstrip("/")) if endpoint else ""
+    return f"{host}/{path}".strip("/") if host else path
+
+
 def finding_key(finding: dict[str, Any]) -> str:
-    """Stable key of a finding within one target (16 hex chars)."""
+    """Fingerprint of a finding within one target (16 hex chars): class+host+route+param."""
+    where = _where(finding)
+    if not where:
+        locations = finding.get("code_locations") or []
+        first = locations[0] if locations and isinstance(locations[0], dict) else {}
+        where = f"code:{str(first.get('file') or '').lower()}" if first else ""
+    if not where:
+        return legacy_key(finding)
+    param = str(finding.get("parameter") or "").strip().lower()
+    raw = f"{weakness_class(finding)}|{where}|{param}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def legacy_key(finding: dict[str, Any]) -> str:
+    """The STEP 8 key: normalised title + method + endpoint path."""
     title = _WORDS.sub(" ", str(finding.get("title") or "").lower()).strip()
     method = str(finding.get("method") or "").upper().strip()
     raw = f"{title}|{method}|{_path(finding.get('endpoint'))}"
@@ -70,7 +138,9 @@ def annotate_runs(
     for run in runs:
         for finding in run.get("findings") or []:
             key = finding_key(finding)
-            state = states.get((run["target_id"], key))
+            state = states.get((run["target_id"], key)) or states.get(
+                (run["target_id"], legacy_key(finding))
+            )
             finding["fkey"] = key
             finding["status"] = state["status"] if state else "open"
             finding["status_note"] = state["note"] if state else ""
@@ -202,6 +272,8 @@ __all__ = [
     "effective_status",
     "finding_key",
     "is_closed",
+    "legacy_key",
     "register",
     "to_csv",
+    "weakness_class",
 ]

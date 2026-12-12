@@ -97,12 +97,36 @@ export function StatusEditor({ targetId, finding, onSaved }: { targetId: string;
       />
       <p className="text-xs text-slate-500">
         Kept for this target: the same finding in later runs keeps its status. Fixed, Accepted risk and False positive no longer count in the posture.
-        Mark <b className="text-slate-300">Retest</b> and start a run: Senko shows whether the run found it again.
+        Mark <b className="text-slate-300">Retest</b> and start a run: Senko shows whether the run found it again. Or press{" "}
+        <b className="text-slate-300">Retest now</b>: a Sentinel replays the saved proof and its variants, then sets the status itself
+        (still there = Open, gone = Fixed, can't tell = stays Retest) and keeps its requests as new evidence.
       </p>
       <ErrorBox message={error} />
       <div className="flex items-center gap-2">
         <Button onClick={save} disabled={busy || !dirty}>
           {busy ? "Saving…" : "Save status"}
+        </Button>
+        <Button
+          kind="ghost"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              const run = await api.retestFinding(targetId, finding.fkey!);
+              const queued = `Retest run ${run.id} queued by the operator.`;
+              setStatus("retest");
+              setNote(queued);
+              onSaved({ ...finding, status: "retest", status_note: queued, status_at: new Date().toISOString() });
+              setSaved(true);
+            } catch (e) {
+              setError(e instanceof ApiError ? e.message : String(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Retest now
         </Button>
         {saved && !dirty && <span className="text-xs text-bolt-bright">Saved</span>}
       </div>

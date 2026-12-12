@@ -171,6 +171,8 @@ class Board:
     def _task(row: dict[str, Any]) -> dict[str, Any]:
         data = dict(row)
         data["prerequisites"] = _loads(data.get("prerequisites"), [])
+        data["skills"] = _loads(data.get("skills"), [])
+        data["mutating"] = bool(data.get("mutating"))
         data.pop("token", None)
         return data
 
@@ -728,6 +730,96 @@ class Board:
         data["detail"] = _loads(data.get("detail"), {})
         data["handled"] = bool(data.get("handled"))
         return data
+
+    # -- hypotheses (v0.9.0g) ------------------------------------------------------
+
+    HYPOTHESIS_STATES = ("open", "confirmed", "refuted", "abandoned")
+
+    @staticmethod
+    def hypothesis_key(title: Any) -> str:
+        words = re.sub(r"[^a-z0-9]+", " ", str(title or "").lower()).split()
+        return " ".join(words)[:200]
+
+    @staticmethod
+    def _hypothesis(row: dict[str, Any]) -> dict[str, Any]:
+        data = dict(row)
+        data["task_ids"] = _loads(data.get("task_ids"), [])
+        data["reopened"] = int(data.get("reopened") or 0)
+        return data
+
+    def hypotheses(self, run_id: str) -> list[dict[str, Any]]:
+        rows = self.db.all(
+            "SELECT * FROM bb_hypotheses WHERE run_id = ? ORDER BY created_at, id", (run_id,)
+        )
+        return [self._hypothesis(r) for r in rows]
+
+    def get_hypothesis(self, hypothesis_id: str) -> dict[str, Any] | None:
+        row = self.db.one("SELECT * FROM bb_hypotheses WHERE id = ?", (hypothesis_id,))
+        return self._hypothesis(row) if row else None
+
+    def add_hypotheses(
+        self, run_id: str, items: list[dict[str, Any]], *, created_by: str
+    ) -> dict[str, Any]:
+        """Record hypotheses; a title already on the ledger is not added twice."""
+        known = {h["hkey"]: h for h in self.hypotheses(run_id)}
+        added, skipped = [], []
+        for item in items[:MAX_LIST]:
+            title = _clip(item.get("title"), 300)
+            key = self.hypothesis_key(title)
+            if not key:
+                continue
+            twin = known.get(key)
+            if twin is not None:
+                skipped.append({"title": title, "id": twin["id"], "status": twin["status"]})
+                continue
+            row = {
+                "id": new_id("hyp"),
+                "run_id": run_id,
+                "title": title,
+                "hkey": key,
+                "rationale": _clip(item.get("rationale"), 2000),
+                "created_by": created_by,
+                "created_at": now(),
+            }
+            with self.db.transaction():
+                self.db.execute(
+                    "INSERT INTO bb_hypotheses(id, run_id, title, hkey, rationale, created_by,"
+                    " created_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    tuple(row.values()),
+                )
+            known[key] = {**row, "status": "open"}
+            added.append({"id": row["id"], "title": title})
+        return {"added": added, "skipped": skipped}
+
+    def close_hypothesis(self, hypothesis_id: str, status: str, reason: str) -> dict[str, Any]:
+        if status not in ("confirmed", "refuted", "abandoned"):
+            raise ValueError("status must be confirmed, refuted or abandoned")
+        if not reason.strip():
+            raise ValueError("closing a hypothesis needs a reason (what showed it)")
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE bb_hypotheses SET status = ?, reason = ?, closed_at = ? WHERE id = ?",
+                (status, _clip(reason, 2000), now(), hypothesis_id),
+            )
+        return self.get_hypothesis(hypothesis_id) or {}
+
+    def reopen_hypothesis(self, hypothesis_id: str, evidence: str) -> None:
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE bb_hypotheses SET status = 'open', closed_at = NULL,"
+                " reason = ?, reopened = reopened + 1 WHERE id = ?",
+                (_clip(f"reopened with new evidence: {evidence}", 2000), hypothesis_id),
+            )
+
+    def link_hypothesis(self, hypothesis_id: str, task_id: str) -> None:
+        hyp = self.get_hypothesis(hypothesis_id)
+        if hyp is None or task_id in hyp["task_ids"]:
+            return
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE bb_hypotheses SET task_ids = ? WHERE id = ?",
+                (json.dumps([*hyp["task_ids"], task_id][-50:]), hypothesis_id),
+            )
 
     def add_decision(
         self,

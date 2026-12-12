@@ -12,6 +12,7 @@ import { SentinelState } from "./GridFindings";
 import DeleteRunDialog from "./DeleteRunDialog";
 import CoveragePanel, { ComparePanel } from "./CoveragePanel";
 import TrafficPanel from "./TrafficPanel";
+import { EvidenceMark, EvidenceSection } from "./Evidence";
 import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
@@ -356,6 +357,7 @@ export default function TargetPage({
                     {view === "all" && (f.seen_in ?? 0) > 1 && <span className="text-[11px] text-slate-500">{f.seen_in} runs</span>}
                     <StatusBadge finding={f} />
                     <VerifyBadge status={f.verification} />
+                    <EvidenceMark finding={f} />
                     {f.endpoint && <span className="hidden max-w-[30%] truncate font-mono text-xs text-slate-500 md:block">{f.method ? `${f.method} ` : ""}{f.endpoint}</span>}
                     {f.cvss != null && <span className="font-mono text-xs text-slate-400">CVSS {f.cvss}</span>}
                     {f.sentinel && (
@@ -436,7 +438,7 @@ export default function TargetPage({
 
       {tab === "tools" && <ToolsPanel targetId={targetId} live={!!running} />}
 
-      {tab === "traffic" && <TrafficPanel runs={target.runs ?? []} runId={trafficRunId} onPickRun={setTrafficRunId} />}
+      {tab === "traffic" && <TrafficPanel targetId={target.id} runs={target.runs ?? []} runId={trafficRunId} onPickRun={setTrafficRunId} />}
 
       {tab === "coverage" && <CoveragePanel runs={target.runs ?? []} runId={coverageRunId} onPickRun={setCoverageRunId} />}
 
@@ -686,8 +688,10 @@ const SECTIONS: [string, string][] = [
   ["technical_analysis", "Technical analysis"],
   ["poc_description", "Proof of concept"],
   ["poc_script_code", "PoC script"],
+  ["evidence", "Observed evidence (write-up)"],
+  ["counterevidence", "Counterevidence considered"],
+  ["confidence_rationale", "Why this confidence"],
   ["remediation_steps", "Remediation"],
-  ["evidence", "Evidence"],
 ];
 
 const linkButton =
@@ -722,6 +726,7 @@ function FindingDrawer({
     ["CVSS", finding.cvss],
     ["Endpoint", finding.endpoint && `${finding.method ?? ""} ${finding.endpoint}`.trim()],
     ["CWE", text("cwe")],
+    ["Proof basis", finding.proof_basis === "live" ? "Live (recorded traffic)" : finding.proof_basis === "static" ? "Static (source code)" : null],
     ["CVE", text("cve")],
     ["Confidence", text("confidence")],
     ["Fix effort", text("fix_effort")],
@@ -756,6 +761,7 @@ function FindingDrawer({
           ))}
         </dl>
         <ErrorBox message={error} />
+        {targetId && finding.fkey && <EvidenceSection targetId={targetId} finding={finding} />}
         {!full && !error && <p className="mt-6 text-sm text-slate-500">Loading…</p>}
         <div className="mt-6 space-y-5">
           {SECTIONS.map(([key, label]) => {

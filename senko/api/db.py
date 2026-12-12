@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from senko.api.auth import load_auth, public_auth
 from senko.api.database import Database, safe_url
+from senko.api.secretbox import SECRET_SETTINGS, SecretBox, SecretError
 
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 19
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -216,7 +217,22 @@ CREATE TABLE IF NOT EXISTS bb_decisions (
     created_at     TEXT NOT NULL,
     answered_at    TEXT
 );
-CREATE INDEX IF NOT EXISTS bb_decisions_run ON bb_decisions(run_id)
+CREATE INDEX IF NOT EXISTS bb_decisions_run ON bb_decisions(run_id);
+CREATE TABLE IF NOT EXISTS bb_hypotheses (
+    id         TEXT PRIMARY KEY,
+    run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    hkey       TEXT NOT NULL,
+    rationale  TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'open',
+    reason     TEXT NOT NULL DEFAULT '',
+    task_ids   TEXT NOT NULL DEFAULT '[]',
+    reopened   INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    closed_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS bb_hypotheses_run ON bb_hypotheses(run_id)
 """
 
 # Tool library (v13): scripts agents saved to reuse. One library for every target:
@@ -261,6 +277,38 @@ CREATE TABLE IF NOT EXISTS agent_tool_versions (
     created_at  TEXT NOT NULL,
     PRIMARY KEY (tool_id, version)
 )
+"""
+
+# Finding evidence (v16, v0.9.0e): requests and responses that prove a finding,
+# snapshotted by the engine (or attached by the operator) and copied into
+# <data>/evidence/<sha[:2]>/<sha256>.json. Rows keep no foreign key to the run, so a
+# run delete keeps them; ``removed_at`` hides a row (its blob is kept, immutable).
+# ``owner_run_id`` + ``run_finding`` name the finding in a run's findings list (a
+# verify run's evidence belongs to its parent run); ``fkey`` is its fingerprint.
+_EVIDENCE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS finding_evidence (
+    id           TEXT PRIMARY KEY,
+    target_id    TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    run_id       TEXT NOT NULL,
+    owner_run_id TEXT NOT NULL,
+    run_finding  TEXT NOT NULL DEFAULT '',
+    finding_id   TEXT NOT NULL DEFAULT '',
+    fkey         TEXT NOT NULL DEFAULT '',
+    role         TEXT NOT NULL,
+    request_id   TEXT NOT NULL,
+    method       TEXT NOT NULL DEFAULT '',
+    url          TEXT NOT NULL DEFAULT '',
+    status       INTEGER,
+    sha256       TEXT NOT NULL,
+    note         TEXT NOT NULL DEFAULT '',
+    agent        TEXT NOT NULL DEFAULT '',
+    source       TEXT NOT NULL DEFAULT '',
+    dedup        TEXT NOT NULL UNIQUE,
+    created_at   TEXT NOT NULL,
+    removed_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS finding_evidence_key ON finding_evidence(target_id, fkey);
+CREATE INDEX IF NOT EXISTS finding_evidence_run ON finding_evidence(owner_run_id)
 """
 
 # Full-text search over the indexed worker logs. URL and path punctuation is split
@@ -310,6 +358,24 @@ _ADDED_COLUMNS = (
     ("bb_findings", "verdict_note", "TEXT NOT NULL DEFAULT ''"),
     ("bb_findings", "verify_run_id", "TEXT NOT NULL DEFAULT ''"),
     ("bb_findings", "verified_at", "TEXT"),
+    # v15 (v0.9.0d): Striker pool. Cortex queues tasks on the Grid; the engine claims
+    # them, spawns one Striker per task and keeps the claim alive with heartbeats.
+    ("bb_tasks", "agent_id", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_tasks", "claimed_at", "TEXT"),
+    ("bb_tasks", "heartbeat_at", "TEXT"),
+    ("bb_tasks", "attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("bb_tasks", "mutating", "INTEGER NOT NULL DEFAULT 0"),
+    ("bb_tasks", "host", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_tasks", "skills", "TEXT NOT NULL DEFAULT '[]'"),
+    ("bb_tasks", "retry_after", "TEXT"),
+    ("targets", "spawn_mode", "TEXT NOT NULL DEFAULT 'pool'"),
+    ("targets", "striker_turns", "INTEGER NOT NULL DEFAULT 60"),
+    ("targets", "striker_minutes", "INTEGER NOT NULL DEFAULT 20"),
+    ("runs", "spawn_mode", "TEXT NOT NULL DEFAULT ''"),
+    # v17 (v0.9.0f): how loud the agents may be on the target.
+    ("targets", "noise", "TEXT NOT NULL DEFAULT 'balanced'"),
+    # v19 (v0.9.0h): backup LLM profile ids, in order, for failover.
+    ("targets", "llm_fallbacks", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -326,8 +392,10 @@ MIGRATED_TABLES = (
     "bb_artifacts",
     "bb_events",
     "bb_decisions",
+    "bb_hypotheses",
     "agent_tools",
     "agent_tool_versions",
+    "finding_evidence",
 )
 
 
@@ -336,9 +404,30 @@ def _pg(ddl: str) -> str:
     return ddl.replace(" REAL", " DOUBLE PRECISION")
 
 
-_TARGET_JSON = ("scope", "exclude_list", "test_window")
+_TARGET_JSON = ("scope", "exclude_list", "test_window", "llm_fallbacks")
 DEFAULT_MAX_WORKERS = 3
-FINDING_FIELDS = ("id", "title", "severity", "cvss", "target", "endpoint", "method", "timestamp")
+FINDING_FIELDS = (
+    "id",
+    "title",
+    "severity",
+    "cvss",
+    "target",
+    "endpoint",
+    "method",
+    "timestamp",
+    "cwe",  # v0.9.0e: part of the finding fingerprint
+    "parameter",
+    "confidence",
+)
+
+
+def proof_basis(vuln: dict[str, Any]) -> str:
+    """live = shown with recorded traffic, static = from source code only, else ''."""
+    if vuln.get("http_exchange_ids"):
+        return "live"
+    if vuln.get("code_locations"):
+        return "static"
+    return ""
 
 
 def now() -> str:
@@ -356,6 +445,11 @@ def compact_findings(vulns: list[Any]) -> list[dict[str, Any]]:
         if isinstance(vuln, dict):
             item = {k: vuln.get(k) for k in FINDING_FIELDS}
             item["severity"] = str(item["severity"] or "info").lower().strip()
+            item["proof_basis"] = proof_basis(vuln)
+            if vuln.get("code_locations") and isinstance(vuln["code_locations"], list):
+                first = vuln["code_locations"][0]
+                if isinstance(first, dict):
+                    item["code_locations"] = [{"file": str(first.get("file") or "")[:300]}]
             out.append(item)
     return out
 
@@ -365,6 +459,49 @@ def _whitebox_values(data: dict[str, Any]) -> tuple[int, str, int]:
         int(bool(data.get("whitebox"))),
         str(data.get("source_dir") or ""),
         int(bool(data.get("source_read_only", True))),
+    )
+
+
+SPAWN_MODES = ("pool", "cortex")  # v0.9.0d: who starts Strikers in a mission run
+DEFAULT_STRIKER_TURNS = 60
+DEFAULT_STRIKER_MINUTES = 20
+
+
+def _bounded(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(int(value or default), high))
+    except (TypeError, ValueError):
+        return default
+
+
+NOISE_LEVELS = ("quiet", "balanced", "aggressive")  # v0.9.0f
+
+
+MAX_FALLBACKS = 3  # v0.9.0h
+
+
+def _fallbacks(data: dict[str, Any]) -> list[str]:
+    """Backup LLM profile ids (v0.9.0h): unique, not the main profile, at most 3."""
+    main = data.get("llm_profile_id")
+    out: list[str] = []
+    for item in data.get("llm_fallbacks") or []:
+        pid = str(item or "").strip()[:64]
+        if pid and pid != main and pid not in out:
+            out.append(pid)
+    return out[:MAX_FALLBACKS]
+
+
+def _pool_values(data: dict[str, Any]) -> tuple[str, int, int, str, str]:
+    """Spawn mode and per-Striker caps (v0.9.0d), noise profile (v0.9.0f) and backup
+    LLM profiles (v0.9.0h) of a target."""
+    mode = str(data.get("spawn_mode") or "pool")
+    noise = str(data.get("noise") or "balanced")
+    return (
+        mode if mode in SPAWN_MODES else "pool",
+        _bounded(data.get("striker_turns"), DEFAULT_STRIKER_TURNS, 10, 300),
+        _bounded(data.get("striker_minutes"), DEFAULT_STRIKER_MINUTES, 3, 120),
+        noise if noise in NOISE_LEVELS else "balanced",
+        json.dumps(_fallbacks(data)),
     )
 
 
@@ -380,9 +517,11 @@ class Store:
     def __init__(self, path: Path, database_url: str | None = None) -> None:
         """``path``: the SQLite file; used unless ``database_url`` (PostgreSQL) is given."""
         self.path = path
+        self.box = SecretBox.for_dir(path.parent)  # v0.9.0f: secrets sealed at rest
         self.db = Database(sqlite_path=path, url=database_url)
         self.fts = False
         self._migrate()
+        self.seal_existing()
         if not self.db.postgres:
             self.db.execute("PRAGMA foreign_keys = ON")
 
@@ -404,6 +543,7 @@ class Store:
                 db.script(_pg(_SCHEMA))
                 db.script(_pg(_BOARD_SCHEMA))
                 db.script(_pg(_TOOLS_SCHEMA))
+                db.script(_pg(_EVIDENCE_SCHEMA))
                 for table, column, decl in _ADDED_COLUMNS:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {_pg(decl)}")
                 db.script(_PG_FTS)
@@ -419,6 +559,7 @@ class Store:
             self._migrate_projects()
         db.script(_BOARD_SCHEMA)
         db.script(_TOOLS_SCHEMA)
+        db.script(_EVIDENCE_SCHEMA)
         for table, column, decl in _ADDED_COLUMNS:
             if column not in db.columns(table):
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
@@ -525,15 +666,48 @@ class Store:
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         row = self._one("SELECT value FROM settings WHERE key = ?", (key,))
-        return json.loads(row["value"]) if row else default
+        if not row:
+            return default
+        try:
+            return json.loads(self.box.open(row["value"], f"settings:{key}"))
+        except SecretError:
+            logger.error("setting %s cannot be opened with this secret key", key)  # noqa: TRY400
+            return default
 
     def set_setting(self, key: str, value: Any) -> None:
+        text = json.dumps(value)
+        if key in SECRET_SETTINGS:
+            text = self.box.seal(text, f"settings:{key}")
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO settings(key, value) VALUES(?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, json.dumps(value)),
+                (key, text),
             )
+
+    def seal_existing(self) -> int:
+        """Seal secrets stored in plain text before v0.9.0f; returns how many were sealed."""
+        sealed = 0
+        for key in sorted(SECRET_SETTINGS):
+            row = self._one("SELECT value FROM settings WHERE key = ?", (key,))
+            if row and not self.box.is_sealed(row["value"]):
+                self.set_setting(key, json.loads(row["value"]))
+                sealed += 1
+        for row in self._all("SELECT id, auth FROM targets"):
+            raw = row["auth"] or "{}"
+            if not self.box.is_sealed(raw) and raw.strip() not in ("{}", ""):
+                self.set_target_auth(row["id"], load_auth(raw))
+                sealed += 1
+        if sealed:
+            logger.info("sealed %d stored secrets with the secret key", sealed)
+        return sealed
+
+    def _open_auth(self, target_id: str, raw: str | None) -> dict[str, Any]:
+        try:
+            return load_auth(self.box.open(raw or "{}", f"targets.auth:{target_id}"))
+        except SecretError:
+            logger.error("target %s auth cannot be opened with this secret key", target_id)  # noqa: TRY400
+            return load_auth(None)
 
     # -- tenants --------------------------------------------------------------
 
@@ -571,15 +745,14 @@ class Store:
 
     # -- targets --------------------------------------------------------------
 
-    @staticmethod
-    def _target(row: dict[str, Any]) -> dict[str, Any]:
+    def _target(self, row: dict[str, Any]) -> dict[str, Any]:
         data = dict(row)
         for key in _TARGET_JSON:
             data[key] = json.loads(data[key])
         data["exclude"] = data.pop("exclude_list")
         data["bulk"] = bool(data["bulk"])
         # Secrets stay in the database: read them with get_target_auth().
-        data["auth"] = public_auth(load_auth(data.get("auth")))
+        data["auth"] = public_auth(self._open_auth(data["id"], data.get("auth")))
         data["whitebox"] = bool(data.get("whitebox"))
         data["source_read_only"] = bool(data.get("source_read_only", 1))
         return data
@@ -590,8 +763,9 @@ class Store:
             self.db.execute(
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
                 " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd,"
-                " whitebox, source_dir, source_read_only, max_workers, test_window)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " whitebox, source_dir, source_read_only, max_workers, test_window,"
+                " spawn_mode, striker_turns, striker_minutes, noise, llm_fallbacks)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -610,6 +784,7 @@ class Store:
                     *_whitebox_values(data),
                     _workers(data),
                     json.dumps(data.get("test_window") or {}),
+                    *_pool_values(data),
                 ),
             )
         target = self.get_target(target_id)
@@ -622,7 +797,8 @@ class Store:
                 "UPDATE targets SET name = ?, scope = ?, exclude_list = ?, guard_template = ?,"
                 " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
                 " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?,"
-                " max_workers = ?, test_window = ? WHERE id = ?",
+                " max_workers = ?, test_window = ?, spawn_mode = ?, striker_turns = ?,"
+                " striker_minutes = ?, noise = ?, llm_fallbacks = ? WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),
@@ -638,6 +814,7 @@ class Store:
                     *_whitebox_values(data),
                     _workers(data),
                     json.dumps(data.get("test_window") or {}),
+                    *_pool_values(data),
                     target_id,
                 ),
             )
@@ -646,13 +823,12 @@ class Store:
     def get_target_auth(self, target_id: str) -> dict[str, Any]:
         """The target's full authentication settings, secrets included."""
         row = self._one("SELECT auth FROM targets WHERE id = ?", (target_id,))
-        return load_auth(row["auth"] if row else None)
+        return self._open_auth(target_id, row["auth"] if row else None)
 
     def set_target_auth(self, target_id: str, auth: dict[str, Any]) -> None:
+        sealed = self.box.seal(json.dumps(auth), f"targets.auth:{target_id}")
         with self.db.transaction():
-            self.db.execute(
-                "UPDATE targets SET auth = ? WHERE id = ?", (json.dumps(auth), target_id)
-            )
+            self.db.execute("UPDATE targets SET auth = ? WHERE id = ?", (sealed, target_id))
 
     def get_target(self, target_id: str) -> dict[str, Any] | None:
         row = self._one("SELECT * FROM targets WHERE id = ?", (target_id,))
@@ -750,6 +926,58 @@ class Store:
             args = (tenant_id,)
         rows = self._all(sql + " ORDER BY runs.created_at DESC", args)
         return [self._run(r) for r in rows]
+
+    # -- finding evidence (v0.9.0e) -------------------------------------------
+
+    def add_evidence(self, row: dict[str, Any]) -> bool:
+        """Insert one evidence link; False when the same link is already stored."""
+        fields = {"id": new_id("ev"), "created_at": now(), **row}
+        cols = ", ".join(fields)
+        marks = ", ".join("?" for _ in fields)
+        with self.db.transaction():
+            sql = f"INSERT INTO finding_evidence({cols}) VALUES({marks}) ON CONFLICT(dedup) DO NOTHING"  # noqa: E501  # nosec B608
+            added = self.db.execute(sql, tuple(fields.values()))
+        return added > 0
+
+    def evidence_for(self, target_id: str, fkey: str) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM finding_evidence WHERE target_id = ? AND fkey = ?"
+            " AND removed_at IS NULL ORDER BY created_at, id",
+            (target_id, fkey),
+        )
+
+    def evidence_of_targets(self, target_ids: list[str]) -> list[dict[str, Any]]:
+        """Live, resolved evidence rows of these targets (no blobs)."""
+        if not target_ids:
+            return []
+        marks = ", ".join("?" for _ in target_ids)
+        cols = "target_id, fkey, role, created_at"
+        live = "removed_at IS NULL AND fkey <> ''"
+        sql = f"SELECT {cols} FROM finding_evidence WHERE {live} AND target_id IN ({marks})"  # noqa: S608  # nosec B608
+        return self._all(sql, tuple(target_ids))
+
+    def evidence_unresolved(self, owner_run_id: str) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT * FROM finding_evidence WHERE owner_run_id = ? AND fkey = ''",
+            (owner_run_id,),
+        )
+
+    def get_evidence(self, evidence_id: str) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM finding_evidence WHERE id = ?", (evidence_id,))
+
+    def resolve_evidence(self, evidence_id: str, run_finding: str, fkey: str) -> None:
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE finding_evidence SET run_finding = ?, fkey = ? WHERE id = ?",
+                (run_finding, fkey, evidence_id),
+            )
+
+    def remove_evidence(self, evidence_id: str) -> None:
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE finding_evidence SET removed_at = ? WHERE id = ? AND removed_at IS NULL",
+                (now(), evidence_id),
+            )
 
     # -- finding status (STEP 8) ----------------------------------------------
 

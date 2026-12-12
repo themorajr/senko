@@ -12,7 +12,7 @@ contribute to this repository.
   (`mission.py`: one Strix worker per task; `brain.py`: LLM Planner (fresh session per wake) and Main checkpoints, decisions to the operator, final report; `SENKO_PLANNER=rules` = no LLM), dashboards (`insights.py`), coverage tab + run comparison (`coverage.py`, reads Strix's coverage ledger), agent-flow graph and live view (`flow.py`), run launcher, Discord
   webhook alerts (`notify.py`: new Critical findings, finished/failed runs; webhook URL is write-only).
 - STEP 8-10: finding register + status per target (`findings.py`, table `finding_states`, key =
-  hash of title + method + endpoint path), CSV export (formula-injection safe), admin password +
+  fingerprint, see v0.9.0e), CSV export (formula-injection safe), admin password +
   signed session cookie (`admin.py`, `SENKO_ADMIN_PASSWORD`, `SENKO_SESSION_HOURS`; locked until the
   first password, set with the setup token from the log; `SENKO_ALLOW_NO_PASSWORD=1` = open; /api/health,
   /api/auth/* and /api/worker/* stay open), Traffic tab (`traffic.py` reads `traffic.jsonl` +
@@ -42,6 +42,54 @@ contribute to this repository.
   nearly full sub-agent (execution.py `on_context_fill` hook) to `hand_off_task`: renamed
   "<name> #1", its parent spawns "<name> #2" from the notes. `senko/api/guards.py`: saved guard
   templates (setting `guard_templates`) copied into the target form.
+- Striker pool (v0.9.0d, schema v15): in mission runs with `spawn_mode` pool (target default) Cortex
+  queues Grid tasks (`queue_tasks`, at most 4 per call) instead of `create_agent`; the engine dispatcher
+  (`strix/tools/blackboard/pool.py`, hooked through `MissionPolicy.attach`) claims ready tasks
+  (`senko/api/pool.py`: prerequisites, dedup, host lease for mutating tasks, heartbeats, requeue of stale
+  claims) and spawns one Striker per task with a turn/time cap (`targets.striker_turns`/`striker_minutes`),
+  writes its Relay, wakes Cortex with a debounced digest, and stops looping Strikers (loop guard -> popup).
+- Finding evidence (v0.9.0e, schema v16): `strix/tools/blackboard/evidence.py` snapshots the proxy
+  requests named by report `http_exchange_ids`, Sentinel/Verifier `traffic_refs` and `attach_evidence`
+  into `<run dir>/evidence/` (SHA-256 named blobs + index.jsonl); `senko/api/evidence.py` copies them into
+  table `finding_evidence` and `<data>/evidence/` (kept after traffic or run deletion). A verified verdict
+  needs traffic refs. Finding key (`findings.finding_key`) = weakness class (CWE mapped to keyword
+  classes) + host + route + parameter; the STEP 8 title key stays as `legacy_key` for saved statuses.
+- Agent safety (v0.9.0f, schema v17): `strix/core/framing.py` wraps every tool result in nonce markers in
+  the model-input filter (execution.py `_with_tool_framing`, rule appended to the instructions;
+  `SENKO_TOOL_FRAMING=0` = off). `scope_guard.canonical_host` reads alternate IP forms, trailing dots
+  and nip.io-style names; network-command arguments are read without a scheme; named hosts are
+  resolved before an action (`SENKO_GUARD_RESOLVE=0` = no lookup). Target `noise` (quiet / balanced /
+  aggressive, also in guard templates) -> guard config + scope prompt (Quiet blocks the loudest tools).
+  `senko/api/secretbox.py`: AES-GCM sealing of secret settings and `targets.auth` (key `SENKO_SECRET_KEY`
+  or `<data>/secret.key`). `senko/api/hostcheck.py`: Host allow-list (`SENKO_ALLOWED_HOSTS`) and
+  cross-site write refusal; runs are masked in every run/finding response (URL-encoded and base64 too).
+- Team tools (v0.9.0g, schema v18): Cortex keeps a hypothesis ledger (`bb_hypotheses`, `board.py`;
+  engine `strix/tools/blackboard/hypotheses.py`: `record_hypotheses`, `close_hypothesis` (needs a
+  reason), `list_hypotheses`); `Pool.queue` refuses a task that re-tests a refuted/abandoned hypothesis
+  unless it carries `new_evidence` (then the hypothesis reopens). Striker briefs are scoped to the task's
+  host; a finished Striker's transcript is indexed as a Grid artifact so `search_blackboard` finds it.
+  `strix/tools/blackboard/scan_import.py`: `import_scan` turns nmap XML / nuclei / httpx / ffuf output
+  into facts and leads with no model call (defusedxml); the Grid's Import scan button uses the same
+  parser (`POST /api/runs/{id}/board/import`). `strix/tools/blackboard/identity.py`: `diff_identity`
+  replays one proxy request as 2-4 identities (captured credentials stripped) and compares status,
+  body similarity and JSON fields (IDOR/BOLA). Skill names already reach the system prompt upstream.
+- Resilience (v0.9.0h, schema v19): target `llm_fallbacks` (up to 3 backup LLM profiles) ->
+  `SENKO_LLM_FAILOVER` (`llm.failover_env`); engine `strix/llm/failover.py` wraps the run's main model
+  (`StrixProvider.get_model`) in a circuit breaker shared by all agents: an account failure (402 / quota /
+  401 / 403) switches at once (15 min), 3 transient failures in a row switch for 5 min, then the main
+  model is tried again. Pool Strikers that die on a provider error are requeued with backoff (v0.9.0d).
+  Retest: `POST /api/targets/{id}/findings/{fkey}/retest` starts a verify-mode run with
+  `verify_finding_id` = `retest:<fkey>` (`verify.retest_brief`: report + saved evidence); the engine
+  (`SENKO_RETEST=1`) ends with `retest_verdict` -> `POST /api/worker/{task}/retest` sets the finding's
+  status (still_present -> open, fixed -> fixed, inconclusive -> stays retest) and its traffic refs
+  become the finding's evidence.
+- Measuring (v0.9.0i): `senko/api/outcome.py` adds outcome numbers to Compare runs (findings by status,
+  with saved evidence, cost per finding, agents, tool calls / failed, loops stopped; events read once per
+  finished run). `senko/api/wstg.py` + `senko/api/data/wstg.json` (OWASP WSTG test list, CC BY-SA 4.0, see
+  `data/WSTG-NOTICE.md` and NOTICE): `GET /api/runs/{id}/wstg` places a run's coverage ledger and findings
+  on the WSTG tests by keywords (finding / reviewed / not seen) and lists the findings' CWEs (Coverage tab).
+  `scripts/benchmark.py run tasks.json` runs black-box tasks (URL + description + flags) through the API
+  and writes JSON + Markdown; `compare before.json after.json` diffs two runs of it.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

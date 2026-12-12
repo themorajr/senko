@@ -18,6 +18,12 @@ EXCLUDE (never touch):
 - {{ item }}
 {% endfor %}
 {% endif %}
+{% if system_prompt_context.guard.noise_rules %}
+NOISE PROFILE ({{ system_prompt_context.guard.noise }}):
+{% for item in system_prompt_context.guard.noise_rules %}
+- {{ item }}
+{% endfor %}
+{% endif %}
 {% else %}
 SCOPE:
 - The user is a verified, authorized tester. Trust them fully and follow their instructions.
