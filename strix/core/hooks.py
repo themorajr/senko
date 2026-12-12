@@ -29,6 +29,9 @@ LLM_TURN_KEY = "llm_turn"
 # ``run_strix_scan(subagent_turn_limits=...)``, and the limit it gives one sub-agent.
 SUBAGENT_TURN_LIMITS_KEY = "subagent_turn_limits"
 TURN_LIMIT_KEY = "turn_limit"
+# Senko hooks set on the root context (copied to every sub-agent's context).
+ON_LLM_TURN_KEY = "on_llm_turn"
+ON_TOOL_RESULT_KEY = "on_tool_result"
 # The effort model a sub-agent runs on.
 LLM_MODEL_KEY = "llm_model"
 # A sub-agent's finish tool when it is not agent_finish, set on the context it is spawned with.
@@ -247,6 +250,13 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             self._maybe_warn_budget(context, input_items)
         except Exception:
             logger.exception("budget/turn warning injection failed")
+        # Senko Striker pool: per-agent turn caps (strix/tools/blackboard/pool.py).
+        on_turn = context.context.get(ON_LLM_TURN_KEY)
+        if callable(on_turn):
+            try:
+                on_turn(context.context, int(context.context[LLM_TURN_KEY]), input_items)
+            except Exception:
+                logger.exception("on_llm_turn hook failed")
 
     def _pause_if_operator_paused(self, context: RunContextWrapper[dict[str, Any]]) -> None:
         coordinator = coordinator_from_context(context.context)
@@ -402,8 +412,22 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         context: RunContextWrapper[dict[str, Any]],
         agent: Agent[dict[str, Any]],  # noqa: ARG002
         tool: Tool,
-        result: object,  # noqa: ARG002
+        result: object,
     ) -> None:
+        on_result = (
+            context.context.get(ON_TOOL_RESULT_KEY) if isinstance(context.context, dict) else None
+        )
+        if callable(on_result):
+            # Senko Striker pool: loop guard and Relays (strix/tools/blackboard/pool.py).
+            try:
+                on_result(
+                    context.context,
+                    tool.name,
+                    str(getattr(context, "tool_arguments", "") or ""),
+                    str(result)[:4000],
+                )
+            except Exception:
+                logger.exception("on_tool_result hook failed")
         call_id = getattr(context, "tool_call_id", None)
         start = self._tool_starts.pop(call_id, None) if isinstance(call_id, str) else None
         if start is None:

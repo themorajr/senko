@@ -181,6 +181,10 @@ export interface TargetDraft {
   source_read_only?: boolean;
   /** Mission runs: workers the Planner may run at once (1-8, default 3). */
   max_workers?: number;
+  /** v0.9.0d: "pool" = Cortex queues tasks and Senko starts Strikers; "cortex" = Cortex spawns. */
+  spawn_mode?: "pool" | "cortex";
+  striker_turns?: number;
+  striker_minutes?: number;
   /** Only test between these times of day; empty = any time. */
   test_window?: TestWindow | null;
   /** Sent on save. Secrets: omit (undefined) to keep the stored value. */
@@ -739,6 +743,10 @@ export const api = {
   runReport: (runId: string) => call<{ markdown?: string; ready?: boolean }>("GET", `/api/runs/${runId}/data/report`),
   addBoardTask: (runId: string, body: BoardTaskIn) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks`, body),
   cancelBoardTask: (runId: string, taskId: string) => call<BoardTask>("POST", `/api/runs/${runId}/board/tasks/${taskId}/cancel`),
+  queueTask: (runId: string, body: QueueTaskIn) => call<{ id: string }>("POST", `/api/runs/${runId}/queue`, body),
+  cancelQueueTask: (runId: string, taskId: string) => call<BoardTask>("POST", `/api/runs/${runId}/queue/${taskId}/cancel`),
+  queuePriority: (runId: string, taskId: string, priority: number) =>
+    call<BoardTask>("PUT", `/api/runs/${runId}/queue/${taskId}/priority`, { priority }),
   searchBoard: (runId: string, q: string) =>
     call<BoardSearch>("GET", `/api/runs/${runId}/board/search?q=${encodeURIComponent(q)}`),
   boardArtifact: (runId: string, artifactId: string) =>
@@ -907,6 +915,49 @@ export interface Board {
   artifacts: BoardArtifact[];
   events: BoardEvent[];
   decisions: BoardDecision[];
+  /** v0.9.0d: "pool" when Cortex queues tasks and Senko starts Strikers. */
+  spawn_mode?: string;
+  queue?: StrikerQueue;
+}
+
+/** The Striker pool's task queue of a mission run (v0.9.0d). */
+export interface StrikerQueue {
+  counts: Record<string, number>;
+  running: number;
+  slots: number;
+  tasks: QueueTask[];
+}
+
+export interface QueueTask {
+  id: string;
+  title: string;
+  role: string;
+  status: TaskStatus;
+  ready: boolean;
+  priority: number;
+  prerequisites: string[];
+  mutating: boolean;
+  host: string;
+  turn_budget: number;
+  turns_used: number;
+  attempts: number;
+  agent_id: string;
+  created_by: string;
+  created_at: string;
+  claimed_at: string | null;
+  heartbeat_at: string | null;
+  ended_at: string | null;
+  note: string | null;
+  relay: { status: string; summary: string } | null;
+}
+
+export interface QueueTaskIn {
+  title: string;
+  objective: string;
+  role?: string;
+  priority?: number;
+  mutating?: boolean;
+  host?: string;
 }
 
 export interface BoardEvent {

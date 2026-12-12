@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -310,6 +310,20 @@ _ADDED_COLUMNS = (
     ("bb_findings", "verdict_note", "TEXT NOT NULL DEFAULT ''"),
     ("bb_findings", "verify_run_id", "TEXT NOT NULL DEFAULT ''"),
     ("bb_findings", "verified_at", "TEXT"),
+    # v15 (v0.9.0d): Striker pool. Cortex queues tasks on the Grid; the engine claims
+    # them, spawns one Striker per task and keeps the claim alive with heartbeats.
+    ("bb_tasks", "agent_id", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_tasks", "claimed_at", "TEXT"),
+    ("bb_tasks", "heartbeat_at", "TEXT"),
+    ("bb_tasks", "attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("bb_tasks", "mutating", "INTEGER NOT NULL DEFAULT 0"),
+    ("bb_tasks", "host", "TEXT NOT NULL DEFAULT ''"),
+    ("bb_tasks", "skills", "TEXT NOT NULL DEFAULT '[]'"),
+    ("bb_tasks", "retry_after", "TEXT"),
+    ("targets", "spawn_mode", "TEXT NOT NULL DEFAULT 'pool'"),
+    ("targets", "striker_turns", "INTEGER NOT NULL DEFAULT 60"),
+    ("targets", "striker_minutes", "INTEGER NOT NULL DEFAULT 20"),
+    ("runs", "spawn_mode", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -365,6 +379,28 @@ def _whitebox_values(data: dict[str, Any]) -> tuple[int, str, int]:
         int(bool(data.get("whitebox"))),
         str(data.get("source_dir") or ""),
         int(bool(data.get("source_read_only", True))),
+    )
+
+
+SPAWN_MODES = ("pool", "cortex")  # v0.9.0d: who starts Strikers in a mission run
+DEFAULT_STRIKER_TURNS = 60
+DEFAULT_STRIKER_MINUTES = 20
+
+
+def _bounded(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(int(value or default), high))
+    except (TypeError, ValueError):
+        return default
+
+
+def _pool_values(data: dict[str, Any]) -> tuple[str, int, int]:
+    """Spawn mode and per-Striker caps of a target (v0.9.0d)."""
+    mode = str(data.get("spawn_mode") or "pool")
+    return (
+        mode if mode in SPAWN_MODES else "pool",
+        _bounded(data.get("striker_turns"), DEFAULT_STRIKER_TURNS, 10, 300),
+        _bounded(data.get("striker_minutes"), DEFAULT_STRIKER_MINUTES, 3, 120),
     )
 
 
@@ -590,8 +626,9 @@ class Store:
             self.db.execute(
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
                 " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd,"
-                " whitebox, source_dir, source_read_only, max_workers, test_window)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " whitebox, source_dir, source_read_only, max_workers, test_window,"
+                " spawn_mode, striker_turns, striker_minutes)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -610,6 +647,7 @@ class Store:
                     *_whitebox_values(data),
                     _workers(data),
                     json.dumps(data.get("test_window") or {}),
+                    *_pool_values(data),
                 ),
             )
         target = self.get_target(target_id)
@@ -622,7 +660,8 @@ class Store:
                 "UPDATE targets SET name = ?, scope = ?, exclude_list = ?, guard_template = ?,"
                 " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
                 " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?,"
-                " max_workers = ?, test_window = ? WHERE id = ?",
+                " max_workers = ?, test_window = ?, spawn_mode = ?, striker_turns = ?,"
+                " striker_minutes = ? WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),
@@ -638,6 +677,7 @@ class Store:
                     *_whitebox_values(data),
                     _workers(data),
                     json.dumps(data.get("test_window") or {}),
+                    *_pool_values(data),
                     target_id,
                 ),
             )

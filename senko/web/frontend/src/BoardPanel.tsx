@@ -4,6 +4,7 @@ import { TERMS, roleStyle } from "./roles";
 import { api, ApiError, type Board, type BoardArtifact, type BoardDecision, type BoardEvent, type BoardSearch, type BoardTask } from "./api";
 import { SeverityBadge } from "./charts";
 import GridFindings, { sentinelBusy } from "./GridFindings";
+import QueuePanel from "./QueuePanel";
 import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
 
 // The Blackboard of a blackboard-mode run: what Main and the Planner decided (7B),
@@ -78,6 +79,8 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
           }}
         />
       )}
+
+      {board.queue && <QueuePanel runId={runId} queue={board.queue} active={!!board.active} onChange={load} />}
 
       <MissionLog runId={runId} events={board.events ?? []} decisions={board.decisions ?? []} active={!!board.active} onAnswered={load} />
 

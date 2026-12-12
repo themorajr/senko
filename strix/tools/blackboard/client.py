@@ -14,6 +14,7 @@ worker ends, so a fact or a handoff is never lost.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -34,7 +35,14 @@ URL_ENV = "SENKO_BLACKBOARD_URL"
 TOKEN_ENV = "SENKO_BLACKBOARD_TOKEN"  # noqa: S105  # nosec B105 - env var name
 TASK_FILE_ENV = "SENKO_WORKER_TASK_FILE"
 TOKEN_HEADER = "X-Senko-Worker-Token"  # noqa: S105  # nosec B105 - header name
+POOL_TASK_HEADER = "X-Senko-Pool-Task"
 SPOOL_DIR_NAME = "blackboard"
+# Striker pool (v0.9.0d): the Grid task of the Striker whose code is running. The
+# dispatcher sets it while it spawns the Striker; asyncio copies it into the Striker's
+# loop (and asyncio.to_thread into _call), so its writes name its task.
+POOL_TASK: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "senko_pool_task", default=None
+)
 TIMEOUT_S = 15
 
 
@@ -62,12 +70,16 @@ def _call(method: str, path: str, *, body: Any = None, params: Any = None) -> An
     if env is None:
         raise RuntimeError("not running as a Senko worker")
     url, token = env
+    headers = {TOKEN_HEADER: token}
+    pool_task = POOL_TASK.get()
+    if pool_task:
+        headers[POOL_TASK_HEADER] = pool_task
     resp = requests.request(
         method,
         f"{url}/{path}",
         json=body,
         params=params,
-        headers={TOKEN_HEADER: token},
+        headers=headers,
         timeout=TIMEOUT_S,
     )
     resp.raise_for_status()

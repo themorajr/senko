@@ -21,6 +21,9 @@ export interface TargetForm {
   sourceDir: string; // relative to the server's sources folder
   sourceReadOnly: boolean;
   workers: string; // mission runs: workers at once (1-8)
+  spawnMode: "pool" | "cortex"; // v0.9.0d: who starts Strikers in a mission
+  strikerTurns: string;
+  strikerMinutes: string;
   windowStart: string; // "" = any time
   windowEnd: string;
   windowTz: string;
@@ -91,6 +94,9 @@ export const emptyForm: TargetForm = {
   sourceDir: "",
   sourceReadOnly: true,
   workers: "3",
+  spawnMode: "pool",
+  strikerTurns: "60",
+  strikerMinutes: "20",
   windowStart: "",
   windowEnd: "",
   windowTz: localZone(),
@@ -134,6 +140,9 @@ export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth
     sourceDir: draft.source_dir ?? "",
     sourceReadOnly: draft.source_read_only ?? true,
     workers: String(draft.max_workers ?? 3),
+    spawnMode: draft.spawn_mode === "cortex" ? "cortex" : "pool",
+    strikerTurns: String(draft.striker_turns ?? 60),
+    strikerMinutes: String(draft.striker_minutes ?? 20),
     windowStart: draft.test_window?.start ?? "",
     windowEnd: draft.test_window?.end ?? "",
     windowTz: draft.test_window?.tz || localZone(),
@@ -186,6 +195,9 @@ export function draftFrom(f: TargetForm): TargetDraft {
     source_dir: f.sourceDir.trim(),
     source_read_only: f.sourceReadOnly,
     max_workers: Math.min(8, Math.max(1, Math.round(Number(f.workers)) || 3)),
+    spawn_mode: f.spawnMode,
+    striker_turns: Math.min(300, Math.max(10, Math.round(Number(f.strikerTurns)) || 60)),
+    striker_minutes: Math.min(120, Math.max(3, Math.round(Number(f.strikerMinutes)) || 20)),
     test_window: f.windowStart && f.windowEnd ? { start: f.windowStart, end: f.windowEnd, tz: f.windowTz.trim() || "UTC" } : null,
   };
 }
@@ -389,6 +401,52 @@ export function TargetFields({
             ))}
           </select>
         </Field>
+        <Field
+          label={`Who starts ${TERMS.strikers}`}
+          hint={
+            form.spawnMode === "pool"
+              ? `${roleStyle("planner").label} queues tasks on the ${TERMS.grid}; Senko starts a ${roleStyle("worker").label} as soon as a slot is free.`
+              : `${roleStyle("planner").label} starts each ${roleStyle("worker").label} itself (the mode before v0.9.0d).`
+          }
+          problems={problems}
+          name="spawn_mode"
+        >
+          <select
+            className={inputClass}
+            value={form.spawnMode}
+            onChange={(e) => set({ spawnMode: e.target.value === "cortex" ? "cortex" : "pool" })}
+          >
+            <option value="pool">{TERMS.strikers} pool: task queue (default)</option>
+            <option value="cortex">{roleStyle("planner").label} spawns (classic)</option>
+          </select>
+        </Field>
+        {form.spawnMode === "pool" && (
+          <Field
+            label={`Cap per ${roleStyle("worker").label}`}
+            hint="One task each. Near the cap it wraps up and writes its Relay; past it, it is stopped."
+            problems={problems}
+            name="striker_turns"
+          >
+            <div className="flex items-center gap-2">
+              <input
+                className={inputClass + " w-24 font-mono"}
+                inputMode="numeric"
+                value={form.strikerTurns}
+                onChange={(e) => set({ strikerTurns: e.target.value })}
+                aria-label="Turns per Striker"
+              />
+              <span className="text-sm text-slate-400">turns</span>
+              <input
+                className={inputClass + " w-24 font-mono"}
+                inputMode="numeric"
+                value={form.strikerMinutes}
+                onChange={(e) => set({ strikerMinutes: e.target.value })}
+                aria-label="Minutes per Striker"
+              />
+              <span className="text-sm text-slate-400">minutes</span>
+            </div>
+          </Field>
+        )}
       </div>
 
       {levelInfo?.needs_goal && (

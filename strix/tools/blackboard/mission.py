@@ -35,7 +35,16 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from agents import RunContextWrapper, function_tool
 
+from strix.core.hooks import ON_LLM_TURN_KEY, ON_TOOL_RESULT_KEY
 from strix.tools.blackboard.client import post, worker_env
+from strix.tools.blackboard.pool import (
+    POOL_PLANNER_RULES,
+    POOL_TOOL_NAMES,
+    POOL_WORKER_RULES,
+    make_dispatcher,
+    pool_enabled,
+    pool_tools,
+)
 
 
 if TYPE_CHECKING:
@@ -90,8 +99,10 @@ MAIN_TOOLS = frozenset(
         "view_tool",
     }
 )
-WORKER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner", "verify_finding"})
-VERIFIER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner"})
+WORKER_DROPPED = frozenset(
+    {"create_agent", "stop_agent", "handover_planner", "verify_finding", *POOL_TOOL_NAMES}
+)
+VERIFIER_DROPPED = frozenset({"create_agent", "stop_agent", "handover_planner", *POOL_TOOL_NAMES})
 
 MAIN_RULES = """\
 # Senko mission mode: you are MAIN
@@ -136,16 +147,24 @@ sandbox, browser or proxy tools. Your team is one Planner, which runs the worker
   "Planner ...", a new Verifier "Verifier ...").
 """
 
+CORTEX_SPAWNING = """\
+- Split the work into focused tasks and spawn workers for them with create_agent (at
+  most {workers} running at once; when all slots are busy, wait_for_agents for one to
+  report). Recon/mapping first, then the strongest leads. Workers cannot spawn agents.
+"""
+POOL_SPAWNING = """\
+- Split the work into focused tasks and QUEUE them with queue_tasks (see "Striker
+  pool" below); Senko starts the workers. Recon/mapping first, then the strongest
+  leads. You cannot spawn workers yourself.
+"""
+
 PLANNER_RULES = """\
 # Senko mission mode: you are the PLANNER
 
 Main leads the mission and gave you the task below. You plan and run the work through
 workers; you are the only Planner.
 
-- Split the work into focused tasks and spawn workers for them with create_agent (at
-  most {workers} running at once; when all slots are busy, wait_for_agents for one to
-  report). Recon/mapping first, then the strongest leads. Workers cannot spawn agents.
-- Tell each worker exactly what is already known (facts, findings, accounts, what
+{spawning}- Tell each worker exactly what is already known (facts, findings, accounts, what
   other workers cover) so it builds on the team's work instead of repeating it.
   search_blackboard and view_agent_graph show what the team has.
 - Read every worker report, then decide: continue a partial task with a new worker,
@@ -292,6 +311,22 @@ class MissionPolicy:
         self.planners = 0
         self.nudged: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
+        # v0.9.0d Striker pool: Cortex queues tasks, the dispatcher spawns Strikers.
+        self.pool = make_dispatcher(self, workers)
+
+    # -- Striker pool --------------------------------------------------------------
+
+    def attach(self, root_ctx: dict[str, Any]) -> None:
+        """Runner hook: the session's root context exists (start the dispatcher)."""
+        if self.pool is None:
+            return
+        root_ctx[ON_LLM_TURN_KEY] = self.pool.on_llm_turn
+        root_ctx[ON_TOOL_RESULT_KEY] = self.pool.on_tool_result
+        self.pool.attach(root_ctx)
+
+    def close(self) -> None:
+        if self.pool is not None:
+            self.pool.close()
 
     # -- roles and tools ------------------------------------------------------
 
@@ -307,7 +342,11 @@ class MissionPolicy:
             return [t for t, n in zip(tools, names, strict=True) if n not in WORKER_DROPPED]
         if role == "verifier":
             return [t for t, n in zip(tools, names, strict=True) if n not in VERIFIER_DROPPED]
-        return [t for t, n in zip(tools, names, strict=True) if n != "verify_finding"]
+        # The Planner: in pool mode it queues instead of spawning.
+        dropped = {"verify_finding", "create_agent"} if self.pool else {"verify_finding"}
+        if self.pool is None:
+            dropped |= POOL_TOOL_NAMES
+        return [t for t, n in zip(tools, names, strict=True) if n not in dropped]
 
     def wrap_factory(self, factory: Callable[..., Any]) -> Callable[..., Any]:
         """Build each child with its role set, so ``select_tools`` can see it."""
@@ -341,7 +380,7 @@ class MissionPolicy:
     def _orders(self) -> str:
         return f"## Mission charter and orders\n{self.charter}\n\n" if self.charter else ""
 
-    async def before_spawn(self, kwargs: dict[str, Any]) -> dict[str, Any] | None:  # noqa: PLR0911
+    async def before_spawn(self, kwargs: dict[str, Any]) -> dict[str, Any] | None:  # noqa: PLR0911, PLR0912
         """Check and shape a ``create_agent`` call; returns an error result to refuse it."""
         parent_ctx = kwargs.get("parent_ctx") or {}
         coordinator = parent_ctx.get("coordinator")
@@ -355,6 +394,15 @@ class MissionPolicy:
             verifiers = self._active(coordinator, "verifier")
         task = str(kwargs.get("task") or "")
         name = str(kwargs.get("name") or "")
+        pool_task = kwargs.pop("pool_task", None)  # set only by the Striker pool dispatcher
+        if isinstance(pool_task, dict):
+            if len(workers) >= self.workers:
+                return _refuse(f"all {self.workers} worker slots are busy")
+            rules = POOL_WORKER_RULES.format(
+                turns=pool_task.get("turns"), minutes=pool_task.get("minutes")
+            )
+            kwargs["task"] = f"{WORKER_RULES}\n{rules}\n{self._orders()}## Your Grid task\n{task}"
+            return None
         if name.startswith(VERIFIER_NAME) or parent_role == "verifier":
             return self._spawn_verifier(kwargs, parent_role, verifiers, task)
         if parent_role == "worker":
@@ -376,14 +424,28 @@ class MissionPolicy:
             handover = ""
             if self.memo:
                 handover = f"## Handover memo from the previous Planner\n{self.memo}\n\n"
+            if self.pool is not None:
+                spawning = POOL_SPAWNING
+                pool_rules = POOL_PLANNER_RULES.format(
+                    workers=self.workers, turns=self.pool.turns, minutes=self.pool.minutes
+                )
+            else:
+                spawning = CORTEX_SPAWNING.format(workers=self.workers)
+                pool_rules = ""
             kwargs["task"] = (
-                PLANNER_RULES.format(workers=self.workers)
+                PLANNER_RULES.format(spawning=spawning)
+                + (f"\n{pool_rules}" if pool_rules else "")
                 + "\n"
                 + self._orders()
                 + handover
                 + f"## Task from Main\n{task}"
             )
             return None
+        if self.pool is not None and parent_role == "planner":
+            return _refuse(
+                "Striker pool: you do not spawn workers. Queue the task with queue_tasks; "
+                "Senko starts a worker as soon as a slot is free."
+            )
         if len(workers) >= self.workers:
             return _refuse(
                 f"{len(workers)} workers are already running (the limit is {self.workers}). "
@@ -524,7 +586,7 @@ def mission_scan_kwargs() -> dict[str, Any] | None:
 
 
 def mission_tools() -> tuple[Tool, ...]:
-    return (handover_planner, verify_finding)
+    return (handover_planner, verify_finding, *(pool_tools() if pool_enabled() else ()))
 
 
 __all__ = [

@@ -171,6 +171,8 @@ class Board:
     def _task(row: dict[str, Any]) -> dict[str, Any]:
         data = dict(row)
         data["prerequisites"] = _loads(data.get("prerequisites"), [])
+        data["skills"] = _loads(data.get("skills"), [])
+        data["mutating"] = bool(data.get("mutating"))
         data.pop("token", None)
         return data
 

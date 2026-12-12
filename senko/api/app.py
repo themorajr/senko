@@ -102,6 +102,7 @@ from senko.api.mission import (
     PlannedTask,
     apply_worker_write,
     internal_url,
+    main_guidance,
     verify_finding_of,
 )
 from senko.api.names import ROLE_LABELS, display_name, rename_agents
@@ -112,6 +113,15 @@ from senko.api.notify import (
     SettingError,
     clean_mention,
     clean_public_url,
+)
+from senko.api.pool import (
+    LEAVE_OPTION,
+    LOOP_DECISION_SECONDS,
+    POOL_MODE,
+    REQUEUE_OPTION,
+    Pool,
+    is_pool_task,
+    queue_brief,
 )
 from senko.api.report import TargetReport, file_name, target_markdown, tenant_markdown, to_html
 from senko.api.runs import LocalLauncher, build_run_spec, engine_targets, find_run_dir, log_tail
@@ -330,6 +340,10 @@ class TargetIn(BaseModel):
     max_workers: int = Field(default=3, ge=1, le=8)
     # Test window (STEP 7C-1): {"start": "23:00", "end": "03:00", "tz": "Asia/Bangkok"}.
     test_window: TestWindowIn | None = None
+    # Striker pool (v0.9.0d): who starts Strikers in a mission, and each Striker's caps.
+    spawn_mode: Literal["pool", "cortex"] = "pool"
+    striker_turns: int = Field(default=60, ge=10, le=300)
+    striker_minutes: int = Field(default=20, ge=3, le=120)
 
 
 class SkillIn(BaseModel):
@@ -476,6 +490,54 @@ class ToolEnabledIn(BaseModel):
     enabled: bool
 
 
+class PoolQueueIn(BaseModel):
+    """Cortex queues tasks (Striker pool, v0.9.0d); the pool keeps at most 4 per call."""
+
+    tasks: list[dict[str, Any]] = Field(max_length=8)
+
+
+class PoolHeartbeatIn(BaseModel):
+    items: list[dict[str, Any]] = Field(default=[], max_length=50)
+
+
+class PoolRelayIn(BaseModel):
+    status: Literal["done", "partial", "blocked"]
+    summary: str = Field(max_length=8000)
+    tried: list[str] = Field(default=[], max_length=60)
+    next_steps: list[str] = Field(default=[], max_length=60)
+    blocker: str = Field(default="", max_length=4000)
+    source: Literal["worker", "auto"] = "auto"
+    turns: int = Field(default=0, ge=0, le=100_000)
+    loop: bool = False
+    agent_id: str = Field(default="", max_length=40)
+
+
+class PoolReleaseIn(BaseModel):
+    reason: str = Field(default="", max_length=1000)
+    provider_error: bool = False
+
+
+class PoolCancelIn(BaseModel):
+    task_ids: list[str] = Field(max_length=20)
+    reason: str = Field(default="", max_length=300)
+
+
+class QueueTaskIn(BaseModel):
+    """A task the operator adds to a mission run's Striker queue."""
+
+    title: str = Field(min_length=1, max_length=200)
+    objective: str = Field(min_length=1, max_length=4000)
+    role: Literal["recon", "mapping", "vuln", "exploit", "general"] = "general"
+    priority: int = Field(default=90, ge=0, le=100)
+    prerequisites: list[str] = Field(default=[], max_length=8)
+    mutating: bool = False
+    host: str = Field(default="", max_length=200)
+
+
+class QueuePriorityIn(BaseModel):
+    priority: int = Field(ge=0, le=100)
+
+
 class WorkerHandoffIn(BaseModel):
     status: Literal["done", "partial", "blocked"]
     summary: str = Field(max_length=8000)
@@ -511,6 +573,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         src_root.mkdir(parents=True, exist_ok=True)
     store = open_store(data, database_url())
     board = Board(store)
+    pool = Pool(board)
     tools = ToolLibrary(store)
     runner: Launcher = launcher or LocalLauncher()
     stop_event = threading.Event()
@@ -727,6 +790,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                         _send_verifier(run_dir, filed)
                     if status is not None:
                         _close_in_run_sentinels(run, status)
+                    if run.get("spawn_mode") == POOL_MODE:
+                        _pool_sync(run, status)
                     marks = missions.verification(run["id"])
                     findings = [
                         {**f, "verification": marks.get(str(f.get("id")), "reported")}
@@ -1985,6 +2050,10 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             budget_usd=budget,
             mode=mode,
         )
+        if mode == "mission":
+            # v0.9.0d: the run keeps the spawn mode it started with, also on resume.
+            store.update_run(run["id"], spawn_mode=str(target.get("spawn_mode") or POOL_MODE))
+            run = store.get_run(run["id"]) or run
         auth = store.get_target_auth(target_id)
         if mode == "blackboard":
             save_redactions(data / "runs" / run["id"], secret_values(auth))
@@ -2723,7 +2792,76 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         for finding in snap["findings"]:
             child = runs.get(str(finding.get("verify_run_id") or ""))
             finding.update(_sentinel_info(finding, child))
+        snap["spawn_mode"] = run.get("spawn_mode") or ""
+        session = missions.session_task(run_id) if run["mode"] == "mission" else None
+        if run.get("spawn_mode") == POOL_MODE and session is not None:
+            snap["queue"] = pool.snapshot(run_id, session["id"], slots=_pool_slots(run))
         return dict(masked(run_id, snap))
+
+    def _queue_run(run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        run = _board_run(run_id, read=True)
+        session = missions.session_task(run_id)
+        if run.get("spawn_mode") != POOL_MODE or session is None:
+            raise HTTPException(status_code=409, detail="this run has no Striker queue")
+        return run, session
+
+    def _queue_task(run_id: str, session: dict[str, Any], task_id: str) -> dict[str, Any]:
+        task = board.get_task(task_id)
+        if task is None or task["run_id"] != run_id or not is_pool_task(task, session["id"]):
+            raise HTTPException(status_code=404, detail="task not found")
+        return task
+
+    @app.post("/api/runs/{run_id}/queue", status_code=201)
+    def add_queue_task(run_id: str, body: QueueTaskIn) -> dict[str, Any]:
+        """The operator adds a task to a mission's Striker queue (v0.9.0d)."""
+        run, session = _queue_run(run_id)
+        if run["status"] not in _ACTIVE:
+            raise HTTPException(status_code=409, detail=f"run is {run['status']}")
+        target = store.get_target(run["target_id"]) or {}
+        result = pool.queue(
+            run_id,
+            session["id"],
+            [body.model_dump()],
+            created_by="operator",
+            striker_turns=int(target.get("striker_turns") or 60),
+            limit=1,
+        )
+        if not result["accepted"]:
+            reason = result["rejected"][0]["reason"] if result["rejected"] else "not queued"
+            raise HTTPException(status_code=422, detail=reason)
+        board.add_event(
+            run_id,
+            actor="operator",
+            kind="queue",
+            summary=f"Operator queued: {body.title}",
+            detail=result,
+        )
+        accepted: dict[str, Any] = result["accepted"][0]
+        return accepted
+
+    @app.post("/api/runs/{run_id}/queue/{task_id}/cancel")
+    def cancel_queue_task(run_id: str, task_id: str) -> dict[str, Any]:
+        run, session = _queue_run(run_id)
+        task = _queue_task(run_id, session, task_id)
+        if not pool.cancel(run_id, session["id"], [task_id], "by the operator"):
+            raise HTTPException(status_code=409, detail=f"task is {task['status']}")
+        board.add_event(
+            run["id"],
+            actor="operator",
+            kind="cancel",
+            summary=f"Operator cancelled: {task['title']}",
+            detail={"task_ids": [task_id]},
+        )
+        return board.get_task(task_id) or task
+
+    @app.put("/api/runs/{run_id}/queue/{task_id}/priority")
+    def queue_priority(run_id: str, task_id: str, body: QueuePriorityIn) -> dict[str, Any]:
+        _, session = _queue_run(run_id)
+        task = _queue_task(run_id, session, task_id)
+        if task["status"] != "pending":
+            raise HTTPException(status_code=409, detail=f"task is {task['status']}")
+        pool.set_priority(task_id, body.priority)
+        return board.get_task(task_id) or task
 
     def _sentinel_info(finding: dict[str, Any], child: dict[str, Any] | None) -> dict[str, Any]:
         """A Grid finding's Sentinel: its run, whether it is busy, whether it can get one.
@@ -2963,19 +3101,197 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     # Worker endpoints: called by the engine in worker mode (strix/tools/blackboard),
     # authorised by the task's token, which exists only while the task runs.
 
-    def _worker_task(task_id: str, token: str | None) -> dict[str, Any]:
+    def _worker_task(
+        task_id: str, token: str | None, pool_task: str | None = None
+    ) -> dict[str, Any]:
         task = board.task_for_token(task_id, token or "")
         if task is None or task["status"] != "in_progress":
             raise HTTPException(status_code=403, detail="not this task's worker")
+        if pool_task:
+            # A pool Striker's writes belong to its Grid task (v0.9.0d).
+            child = board.get_task(pool_task)
+            if child is not None and is_pool_task(child, task["id"]):
+                return child
         return task
+
+    # Striker pool (v0.9.0d): the engine's dispatcher and Cortex's queue tools.
+
+    def _pool_session(task_id: str, token: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+        session = _worker_task(task_id, token)
+        run = store.get_run(session["run_id"])
+        if run is None or run["mode"] != "mission" or session.get("parent_id"):
+            raise HTTPException(status_code=409, detail="not a mission session")
+        return run, session
+
+    def _pool_slots(run: dict[str, Any]) -> int:
+        target = store.get_target(run["target_id"]) or {}
+        return int(target.get("max_workers") or 3)
+
+    @app.get("/api/worker/{task_id}/pool")
+    def worker_pool(
+        task_id: str, x_senko_worker_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        run, session = _pool_session(task_id, x_senko_worker_token)
+        return {"success": True, **pool.snapshot(run["id"], session["id"], slots=_pool_slots(run))}
+
+    @app.post("/api/worker/{task_id}/pool/queue")
+    def worker_pool_queue(
+        task_id: str, body: PoolQueueIn, x_senko_worker_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        run, session = _pool_session(task_id, x_senko_worker_token)
+        target = store.get_target(run["target_id"]) or {}
+        result = pool.queue(
+            run["id"],
+            session["id"],
+            body.tasks,
+            striker_turns=int(target.get("striker_turns") or 60),
+        )
+        if result["accepted"]:
+            titles = "; ".join(a["title"] for a in result["accepted"])
+            board.add_event(
+                run["id"],
+                actor="planner",
+                kind="queue",
+                summary=f"Queued {len(result['accepted'])}: {titles}",
+                detail=result,
+            )
+        return result
+
+    @app.post("/api/worker/{task_id}/pool/cancel")
+    def worker_pool_cancel(
+        task_id: str, body: PoolCancelIn, x_senko_worker_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        run, session = _pool_session(task_id, x_senko_worker_token)
+        done = pool.cancel(run["id"], session["id"], body.task_ids, body.reason)
+        if done:
+            board.add_event(
+                run["id"],
+                actor="planner",
+                kind="cancel",
+                summary=f"Cancelled {len(done)} task(s): {body.reason}".rstrip(": "),
+                detail={"task_ids": done},
+            )
+        return {"success": True, "cancelled": done}
+
+    @app.post("/api/worker/{task_id}/pool/claim")
+    def worker_pool_claim(
+        task_id: str, x_senko_worker_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        run, session = _pool_session(task_id, x_senko_worker_token)
+        if run["status"] != "running":
+            return {"success": True, "task": None, "why": f"the run is {run['status']}"}
+        budget = float(run.get("budget_usd") or 0)
+        if budget > 0 and float(run.get("cost_usd") or 0) >= budget * 0.9:
+            return {"success": True, "task": None, "why": "the budget is nearly spent"}
+        task = pool.claim(run["id"], session["id"])
+        if task is None:
+            return {"success": True, "task": None}
+        brief = queue_brief(board, run, task, main_guidance(board, run["id"]))
+        return {"success": True, "task": task, "brief": str(masked(run["id"], brief))}
+
+    @app.post("/api/worker/{task_id}/pool/heartbeat")
+    def worker_pool_heartbeat(
+        task_id: str, body: PoolHeartbeatIn, x_senko_worker_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        run, session = _pool_session(task_id, x_senko_worker_token)
+        return {"success": True, "stop": pool.heartbeat(run["id"], session["id"], body.items)}
+
+    @app.post("/api/worker/{task_id}/pool/{pool_task}/relay")
+    def worker_pool_relay(
+        task_id: str,
+        pool_task: str,
+        body: PoolRelayIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        run, session = _pool_session(task_id, x_senko_worker_token)
+        result = pool.relay(run["id"], session["id"], pool_task, body.model_dump())
+        if result.get("success") and body.loop:
+            _ask_loop(run, pool_task, body.blocker or body.summary)
+        return result
+
+    @app.post("/api/worker/{task_id}/pool/{pool_task}/release")
+    def worker_pool_release(
+        task_id: str,
+        pool_task: str,
+        body: PoolReleaseIn,
+        x_senko_worker_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        run, session = _pool_session(task_id, x_senko_worker_token)
+        return pool.release(
+            run["id"], session["id"], pool_task, body.reason, provider_error=body.provider_error
+        )
+
+    def _ask_loop(run: dict[str, Any], task_id: str, why: str) -> None:
+        """A Striker was stopped by the loop guard: the operator decides (popup)."""
+        task = board.get_task(task_id)
+        if task is None:
+            return
+        board.add_decision(
+            run["id"],
+            kind="loop",
+            question=(
+                f"A {ROLE_LABELS['worker']} kept repeating itself on '{task['title']}' and was "
+                f"stopped ({_clip_line(why, 200)}). Requeue the task or leave it blocked?"
+            ),
+            options=[REQUEUE_OPTION, LEAVE_OPTION],
+            default_option=LEAVE_OPTION,
+            timeout_seconds=LOOP_DECISION_SECONDS,
+            detail={"task_id": task_id},
+        )
+        board.add_event(
+            run["id"],
+            actor="worker",
+            kind="loop",
+            summary=f"Loop guard stopped '{task['title']}': {_clip_line(why, 300)}",
+            detail={"task_id": task_id},
+        )
+
+    def _pool_sync(run: dict[str, Any], status: str | None) -> None:
+        """Poll loop: stale claims back to the queue, loop answers, close at the end."""
+        session = missions.session_task(run["id"])
+        if session is None:
+            return
+        for asked in board.decisions(run["id"]):
+            if asked["kind"] != "loop" or asked.get("handled"):
+                continue
+            decision = asked
+            if asked["status"] == "pending":
+                expires = datetime.fromisoformat(str(asked["expires_at"]))
+                if expires > datetime.now(UTC) and status is None:
+                    continue
+                board.answer_decision(asked["id"], asked["default_option"], by="timeout")
+                decision = board.get_decision(asked["id"]) or asked
+            if decision["status"] not in ("answered", "timeout"):
+                continue
+            board.mark_handled(decision["id"])
+            task = board.get_task(str(decision["detail"].get("task_id") or ""))
+            if (
+                decision.get("answer") == REQUEUE_OPTION
+                and task is not None
+                and task["status"] == "blocked"
+                and status is None
+            ):
+                board.update_task(
+                    task["id"],
+                    status="pending",
+                    attempts=0,
+                    agent_id="",
+                    ended_at=None,
+                    note="requeued by the operator after the loop guard stopped it",
+                )
+        if status is None:
+            pool.sweep(run["id"], session["id"])
+        else:
+            pool.close(run["id"], session["id"], f"the run {status}")
 
     @app.post("/api/worker/{task_id}/facts")
     def worker_facts(
         task_id: str,
         body: WorkerFactsIn,
         x_senko_worker_token: str | None = Header(default=None),
+        x_senko_pool_task: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        task = _worker_task(task_id, x_senko_worker_token)
+        task = _worker_task(task_id, x_senko_worker_token, x_senko_pool_task)
         return apply_worker_write(board, task, "facts", body.model_dump())
 
     @app.post("/api/worker/{task_id}/findings")
@@ -2983,8 +3299,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         task_id: str,
         body: WorkerLeadIn,
         x_senko_worker_token: str | None = Header(default=None),
+        x_senko_pool_task: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        task = _worker_task(task_id, x_senko_worker_token)
+        task = _worker_task(task_id, x_senko_worker_token, x_senko_pool_task)
         return apply_worker_write(board, task, "findings", body.model_dump())
 
     @app.post("/api/worker/{task_id}/handoff")
