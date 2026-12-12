@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Senko wrapper around Ghidra's headless analyzer. Read-only: it never runs the file.
+#   ghidra-tool analyze   <file>            import + auto-analyze once (cached per sha256)
+#   ghidra-tool info      <file>            format, language, compiler, sha256, function count
+#   ghidra-tool functions <file> [filter]   entry, size, name (filter = substring)
+#   ghidra-tool strings   <file> [minlen]   defined strings (default min length 6)
+#   ghidra-tool imports   <file>            external symbols
+#   ghidra-tool surface   <file>            functions that call risky APIs, ranked; JNI entries
+#   ghidra-tool decompile <file> <name|0xaddr>
+#   ghidra-tool xrefs     <file> <name|0xaddr>
+# Env: GHIDRA_PROJECTS (default /workspace/.ghidra), GHIDRA_TIMEOUT (analysis seconds, 1800),
+#      GHIDRA_MAX_OUT (bytes printed, 100000).
+set -euo pipefail
+
+die() { echo "ghidra-tool: $*" >&2; exit 1; }
+
+find_headless() {
+    local c
+    for c in "${GHIDRA_HOME:-}/support/analyzeHeadless" /usr/share/ghidra/support/analyzeHeadless \
+             /opt/ghidra/support/analyzeHeadless; do
+        [ -x "$c" ] && { echo "$c"; return; }
+    done
+    c=$(find /usr/share /opt -maxdepth 4 -name analyzeHeadless -type f 2>/dev/null | head -1)
+    [ -n "$c" ] && { echo "$c"; return; }
+    die "Ghidra is not installed in this sandbox (build it with WITH_GHIDRA=1)"
+}
+
+[ $# -ge 2 ] || { sed -n '2,13p' "$0"; exit 2; }
+cmd=$1
+file=$2
+arg=${3:-}
+[ -f "$file" ] || die "no such file: $file"
+
+AH=$(find_headless)
+SCRIPTS=$(dirname "$(readlink -f "$0")")
+[ -f "$SCRIPTS/SenkoGhidra.java" ] || SCRIPTS=/opt/senko/ghidra
+root=${GHIDRA_PROJECTS:-/workspace/.ghidra}
+sha=$(sha256sum "$file" | cut -c1-16)
+proj="$root/$sha"
+name=$(basename "$file")
+mkdir -p "$proj"
+
+analyze() {
+    if [ -f "$proj/analyzed" ]; then
+        echo "already analyzed: $name ($sha), project $proj"
+        return
+    fi
+    echo "analyzing $name ($sha); large binaries take minutes..."
+    if ! "$AH" "$proj" senko -import "$file" -overwrite \
+        -analysisTimeoutPerFile "${GHIDRA_TIMEOUT:-1800}" >"$proj/analyze.log" 2>&1; then
+        tail -20 "$proj/analyze.log" >&2
+        die "analysis failed (full log: $proj/analyze.log)"
+    fi
+    if grep -qiE "import failed|ERROR REPORT|No load spec found" "$proj/analyze.log"; then
+        tail -20 "$proj/analyze.log" >&2
+        die "import failed (full log: $proj/analyze.log)"
+    fi
+    touch "$proj/analyzed"
+    echo "done: project $proj"
+}
+
+query() {
+    [ -f "$proj/analyzed" ] || analyze >&2
+    local out
+    out=$(mktemp)
+    if ! "$AH" "$proj" senko -process "$name" -noanalysis -readOnly \
+        -scriptPath "$SCRIPTS" -postScript SenkoGhidra.java "$1" "$out" "$arg" >"$proj/query.log" 2>&1 \
+        || [ ! -s "$out" ]; then
+        tail -20 "$proj/query.log" >&2
+        rm -f "$out"
+        die "query failed (full log: $proj/query.log)"
+    fi
+    local max=${GHIDRA_MAX_OUT:-100000}
+    head -c "$max" "$out"
+    [ "$(wc -c <"$out")" -gt "$max" ] && echo && echo "... output clipped at $max bytes: narrow the query"
+    rm -f "$out"
+}
+
+case "$cmd" in
+    analyze) analyze ;;
+    info|functions|strings|imports|surface) query "$cmd" ;;
+    decompile|xrefs) [ -n "$arg" ] || die "$cmd needs a function name or 0xaddress"; query "$cmd" ;;
+    *) die "unknown command: $cmd" ;;
+esac
