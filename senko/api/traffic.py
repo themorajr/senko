@@ -80,7 +80,7 @@ def url_of(row: dict[str, Any]) -> str:
 
 
 def _utc(at: Any) -> Any:
-    """Lines written before v0.9.0d carry Caido's naive UTC time: add the offset."""
+    """Older lines carry Caido's naive UTC time: add the offset."""
     if not isinstance(at, str) or len(at) < 19:
         return at
     tail = at[19:]
