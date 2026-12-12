@@ -323,18 +323,6 @@ ENV PYTHONPATH=/opt/strix-python
 RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.profile
 
-# Ghidra for static analysis of native binaries (see sandbox.Dockerfile).
-ARG WITH_GHIDRA=1
-USER root
-COPY containers/ghidra/ /opt/senko/ghidra/
-RUN if [ "$WITH_GHIDRA" = "1" ]; then \
-        apt-get update && \
-        apt-get install -y --no-install-recommends ghidra && \
-        rm -rf /var/lib/apt/lists/*; \
-    fi && \
-    chmod 0755 /opt/senko/ghidra/ghidra-tool && \
-    ln -sf /opt/senko/ghidra/ghidra-tool /usr/local/bin/ghidra-tool
-
 USER root
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh

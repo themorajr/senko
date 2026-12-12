@@ -52,7 +52,6 @@ Notable source-aware skills:
 - `electron_desktop_apps` (technologies): Electron renderer-to-native trust boundaries, preload/IPC exposure, and navigation analysis
 - `frontend_api_discovery` (reconnaissance): recover a single-page app's hidden API surface from JS chunks, source maps and live traffic, including screens behind client-side login gates
 - `patch_diff_nday` (custom): recover an N-day from a vendor fix by diffing the vulnerable and fixed releases
-- `ghidra` (tooling): decompile and triage native binaries (APK .so files, desktop apps, firmware) with Ghidra in the sandbox through `ghidra-tool`
 - `third_party_code_review` (custom): review rule before running any downloaded exploit, PoC, repository or package
 
 Notable LLM security skills:

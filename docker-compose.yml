@@ -138,9 +138,6 @@ services:
     build:
       context: .
       dockerfile: containers/sandbox.Dockerfile
-      args:
-        # Ghidra for native-binary analysis (~1 GB). 0 in .env = leave it out.
-        WITH_GHIDRA: ${SENKO_SANDBOX_GHIDRA:-1}
     image: senko-sandbox:${SENKO_TAG:-latest}
     entrypoint: ["true"]
     restart: "no"

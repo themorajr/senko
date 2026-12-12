@@ -32,7 +32,6 @@ Put any of these in a `.env` file next to `docker-compose.yml`, then run `docker
 | `SENKO_PUBLIC_URL` | Address of the UI, used in Discord alert links. |
 | `SENKO_WORKER_MEM_LIMIT`, `SENKO_WORKER_CPUS`, `STRIX_SANDBOX_MEM_LIMIT`, `STRIX_SANDBOX_CPUS` | Optional limits per run. |
 | `SENKO_TRAFFIC_MAX` | Requests a run lists on the Traffic tab before it only counts them (default 200000, `0` = no cap). |
-| `SENKO_SANDBOX_GHIDRA` | `1` (default) builds Ghidra into the tool sandbox so agents can decompile native binaries with `ghidra-tool` (about 1 GB larger); `0` leaves it out. Rebuild with `docker compose --profile build build`. |
 
 - **LLM gateway on the same machine:** inside a container `localhost` is the container itself, so
   enter `http://host.docker.internal:<port>` as the gateway URL.
