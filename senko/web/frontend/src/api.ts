@@ -147,6 +147,14 @@ export type WebSearchIn = Omit<WebSearchSettings, "api_key_set" | "api_key_hint"
   api_key_clear?: boolean;
 };
 
+export type NoiseLevel = "quiet" | "balanced" | "aggressive";
+
+export const NOISE_LEVELS: { id: NoiseLevel; label: string; hint: string }[] = [
+  { id: "quiet", label: "Quiet", hint: "Production or fragile systems: ~2 requests/s, no brute force; masscan, hydra and fast nmap are blocked." },
+  { id: "balanced", label: "Balanced", hint: "The default: ~10 requests/s and rate-limited scanners." },
+  { id: "aggressive", label: "Aggressive", hint: "Test or staging systems: tool defaults, full scans allowed (still no DoS)." },
+];
+
 export interface GuardTemplate {
   id: string;
   name: string;
@@ -154,6 +162,8 @@ export interface GuardTemplate {
   mode: string;
   exclude: string[];
   notes: string;
+  /** v0.9.0f: "" = leave the target's noise profile as it is. */
+  noise?: NoiseLevel | "";
   created_at?: string;
   updated_at?: string;
 }
@@ -185,6 +195,8 @@ export interface TargetDraft {
   spawn_mode?: "pool" | "cortex";
   striker_turns?: number;
   striker_minutes?: number;
+  /** v0.9.0f: how loud the agents may be (prompt rules; Quiet blocks the loudest tools). */
+  noise?: NoiseLevel;
   /** Only test between these times of day; empty = any time. */
   test_window?: TestWindow | null;
   /** Sent on save. Secrets: omit (undefined) to keep the stored value. */

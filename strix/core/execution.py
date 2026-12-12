@@ -24,6 +24,7 @@ from openai import (
 
 from strix.config import codex
 from strix.config.models import provider_quota_pause
+from strix.core.framing import frame_instructions, frame_items, framing_enabled
 from strix.core.hooks import (
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
@@ -165,6 +166,26 @@ def _with_image_scrub(run_config: RunConfig, context: dict[str, Any]) -> RunConf
         return await result if inspect.isawaitable(result) else result
 
     return replace(run_config, call_model_input_filter=_scrub)
+
+
+def _with_tool_framing(run_config: RunConfig) -> RunConfig:
+    """Senko (v0.9.0f): wrap tool results in nonce markers before each model call."""
+    if not framing_enabled():
+        return run_config
+    inner = run_config.call_model_input_filter
+
+    async def _frame(data: CallModelData[Any]) -> ModelInputData:
+        model_data = replace(
+            data.model_data,
+            input=frame_items(list(data.model_data.input)),
+            instructions=frame_instructions(data.model_data.instructions),
+        )
+        if inner is None:
+            return model_data
+        result = inner(replace(data, model_data=model_data))
+        return await result if inspect.isawaitable(result) else result
+
+    return replace(run_config, call_model_input_filter=_frame)
 
 
 _MAX_TRANSIENT_MODEL_RETRIES = 5
@@ -859,7 +880,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
             stream = Runner.run_streamed(
                 agent,
                 input=input_data,
-                run_config=_with_image_scrub(run_config, context),
+                run_config=_with_tool_framing(_with_image_scrub(run_config, context)),
                 context=context,
                 max_turns=max_turns,
                 session=session,

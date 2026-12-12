@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
-import { api, ApiError, type GuardTemplate, type GuardTemplateIn, type Meta, type Problem } from "./api";
+import { api, ApiError, NOISE_LEVELS, type GuardTemplate, type GuardTemplateIn, type Meta, type NoiseLevel, type Problem } from "./api";
 import { Button, Card, ErrorBox, Field, cx, inputClass, toLines } from "./ui";
 
-type Draft = { name: string; description: string; mode: string; exclude: string; notes: string };
+type Draft = { name: string; description: string; mode: string; exclude: string; notes: string; noise: NoiseLevel | "" };
 
-const blank: Draft = { name: "", description: "", mode: "strict", exclude: "", notes: "" };
+const blank: Draft = { name: "", description: "", mode: "strict", exclude: "", notes: "", noise: "" };
 
 const toDraft = (t: GuardTemplate): Draft => ({
   name: t.name,
@@ -13,6 +13,7 @@ const toDraft = (t: GuardTemplate): Draft => ({
   mode: t.mode,
   exclude: t.exclude.join("\n"),
   notes: t.notes,
+  noise: t.noise ?? "",
 });
 
 const fromDraft = (d: Draft): GuardTemplateIn => ({
@@ -21,6 +22,7 @@ const fromDraft = (d: Draft): GuardTemplateIn => ({
   mode: d.mode,
   exclude: toLines(d.exclude),
   notes: d.notes.trim(),
+  noise: d.noise,
 });
 
 /** Saved guard templates (#/guard-templates): presets picked later in the target form. */
@@ -160,6 +162,16 @@ export default function GuardTemplatesPage({ meta }: { meta: Meta | null }) {
             name="notes"
           >
             <textarea className={inputClass + " min-h-20"} value={draft.notes} onChange={(e) => set({ notes: e.target.value })} />
+          </Field>
+          <Field label="Noise profile" hint="Copied into the target when the template is applied." problems={problems} name="noise">
+            <select className={inputClass} value={draft.noise} onChange={(e) => set({ noise: e.target.value as NoiseLevel | "" })}>
+              <option value="">Leave the target's setting</option>
+              {NOISE_LEVELS.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.label}
+                </option>
+              ))}
+            </select>
           </Field>
 
           <ErrorBox message={error} />

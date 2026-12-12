@@ -49,6 +49,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -85,6 +86,7 @@ from senko.api.findings import (
     to_csv,
 )
 from senko.api.flow import FlowCache, agent_events, read_steering, run_log
+from senko.api.hostcheck import ALLOWED_ENV, HostPolicy
 from senko.api.insights import ACTIVE, current_run, target_summary, tenant_dashboard, tenant_summary
 from senko.api.instruction import parse_instruction, validate_target
 from senko.api.levels import RUN_LEVELS, max_turns_for
@@ -352,6 +354,7 @@ class TargetIn(BaseModel):
     spawn_mode: Literal["pool", "cortex"] = "pool"
     striker_turns: int = Field(default=60, ge=10, le=300)
     striker_minutes: int = Field(default=20, ge=3, le=120)
+    noise: Literal["quiet", "balanced", "aggressive"] = "balanced"
 
 
 class SkillIn(BaseModel):
@@ -374,6 +377,7 @@ class GuardTemplateIn(BaseModel):
     mode: str = "strict"
     exclude: list[str] = Field(default_factory=list, max_length=500)
     notes: str = Field(default="", max_length=4000)
+    noise: Literal["", "quiet", "balanced", "aggressive"] = ""
 
 
 class WebSearchIn(BaseModel):
@@ -1232,9 +1236,30 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     admin = AdminAuth(store, data)
     app.state.admin = admin
 
+    def _ui_hosts() -> list[str]:
+        url = str((store.get_setting("notifications") or {}).get("public_url") or "")
+        return [urlsplit(url).netloc] if url else []
+
+    hosts = HostPolicy(live=_ui_hosts)
+
     @app.middleware("http")
     async def require_admin(request: Request, call_next: Any) -> Any:
         """The API answers only signed-in browsers (and nobody before the first password)."""
+        worker = request.url.path.startswith("/api/worker/")  # token-authenticated containers
+        if not worker and not hosts.allows_host(request.headers.get("host")):
+            # DNS rebinding guard (v0.9.0f, audit M4).
+            return JSONResponse(
+                {"detail": f"unknown Host; add it to {ALLOWED_ENV} to use this name"},
+                status_code=421,
+            )
+        if hosts.cross_site(
+            request.method,
+            request.url.path,
+            request.headers.get("host"),
+            request.headers.get("origin"),
+            request.headers.get("sec-fetch-site"),
+        ):
+            return JSONResponse({"detail": "cross-site request refused"}, status_code=403)
         if (
             needs_login(request.url.path)
             and not admin.is_open()
@@ -1244,11 +1269,15 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             return JSONResponse({"detail": detail}, status_code=401)
         return await call_next(request)
 
+    def _mask_run(run: dict[str, Any]) -> dict[str, Any]:
+        """A run as the browser sees it: secrets masked in findings and errors (M3)."""
+        return dict(redact(run, load_redactions(data / "runs" / run["id"])))
+
     def runs_of(**where: str) -> list[dict[str, Any]]:
-        """Runs (newest first) whose cached findings carry the operator's status."""
+        """Runs (newest first) whose cached findings carry the operator's status (masked)."""
         runs = store.list_runs(**where)
         states = store.finding_states(sorted({r["target_id"] for r in runs}))
-        return annotate_runs(runs, states)
+        return [_mask_run(r) for r in annotate_runs(runs, states)]
 
     # -- admin password (STEP 8) ----------------------------------------------
 
@@ -2213,11 +2242,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     @app.get("/api/targets/{target_id}/runs")
     def target_runs(target_id: str) -> list[dict[str, Any]]:
-        return store.list_runs(target_id=target_id)
+        return [_mask_run(r) for r in store.list_runs(target_id=target_id)]
 
     @app.get("/api/runs")
     def all_runs() -> list[dict[str, Any]]:
-        return store.list_runs()
+        return [_mask_run(r) for r in store.list_runs()]
 
     def _run_or_404(run_id: str) -> dict[str, Any]:
         run = store.get_run(run_id)
@@ -2227,7 +2256,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str) -> dict[str, Any]:
-        return _run_or_404(run_id)
+        return _mask_run(_run_or_404(run_id))
 
     @app.post("/api/runs/{run_id}/stop")
     def stop_run(run_id: str) -> dict[str, Any]:
@@ -2236,7 +2265,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             raise HTTPException(status_code=409, detail=f"run is already {run['status']}")
         if run["status"] == "paused":
             _finish_paused(run, "stopped")
-            return _run_or_404(run_id)
+            return _mask_run(_run_or_404(run_id))
         if run["mode"] == VERIFY_MODE and not run["handle"]:
             # A Sentinel still waiting in the queue: nothing to stop.
             stopped = {"status": "stopped", "ended_at": now(), "pause_reason": ""}
@@ -2246,14 +2275,14 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 "unverified",
                 note="Cancelled by the operator before the Sentinel started.",
             )
-            return _run_or_404(run_id)
+            return _mask_run(_run_or_404(run_id))
         store.update_run(run_id, status="stopping")
         if run["mode"] == "blackboard":
             stopping = {**run, "status": "stopping"}
             threading.Thread(target=missions.stop, args=(stopping,), daemon=True).start()
         elif run["handle"]:
             threading.Thread(target=runner.stop, args=(run["handle"],), daemon=True).start()
-        return _run_or_404(run_id)
+        return _mask_run(_run_or_404(run_id))
 
     # -- delete a run (v0.9.0b): name + a sum + a final click in the UI -------------
 
@@ -2335,7 +2364,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if run["status"] != "running":
             raise HTTPException(status_code=409, detail=f"run is {run['status']}")
         _pause(run, "operator")
-        return _run_or_404(run_id)
+        return _mask_run(_run_or_404(run_id))
 
     @app.post("/api/runs/{run_id}/resume")
     def resume_run(run_id: str) -> dict[str, Any]:
@@ -2357,7 +2386,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         except Exception as exc:
             logger.exception("run %s could not resume", run_id)
             raise HTTPException(status_code=500, detail="the run could not resume") from exc
-        return _run_or_404(run_id)
+        return _mask_run(_run_or_404(run_id))
 
     def masked(run_id: str, payload: Any) -> Any:
         """Mask the target's secrets (and operator answers) in run data."""

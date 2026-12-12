@@ -157,6 +157,7 @@ def build_run_spec(
         "template": target["guard_template"],
         "scope": target["scope"],
         "exclude": target.get("exclude") or [],
+        "noise": str(target.get("noise") or "balanced"),
     }
     if not target["scope"]:
         # Code-only whitebox scan: no live target, so only localhost (and the

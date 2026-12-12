@@ -54,6 +54,15 @@ contribute to this repository.
   table `finding_evidence` and `<data>/evidence/` (kept after traffic or run deletion). A verified verdict
   needs traffic refs. Finding key (`findings.finding_key`) = weakness class (CWE mapped to keyword
   classes) + host + route + parameter; the STEP 8 title key stays as `legacy_key` for saved statuses.
+- Agent safety (v0.9.0f, schema v17): `strix/core/framing.py` wraps every tool result in nonce markers in
+  the model-input filter (execution.py `_with_tool_framing`, rule appended to the instructions;
+  `SENKO_TOOL_FRAMING=0` = off). `scope_guard.canonical_host` reads alternate IP forms, trailing dots
+  and nip.io-style names; network-command arguments are read without a scheme; named hosts are
+  resolved before an action (`SENKO_GUARD_RESOLVE=0` = no lookup). Target `noise` (quiet / balanced /
+  aggressive, also in guard templates) -> guard config + scope prompt (Quiet blocks the loudest tools).
+  `senko/api/secretbox.py`: AES-GCM sealing of secret settings and `targets.auth` (key `SENKO_SECRET_KEY`
+  or `<data>/secret.key`). `senko/api/hostcheck.py`: Host allow-list (`SENKO_ALLOWED_HOSTS`) and
+  cross-site write refusal; runs are masked in every run/finding response (URL-encoded and base64 too).
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

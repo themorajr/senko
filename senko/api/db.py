@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from senko.api.auth import load_auth, public_auth
 from senko.api.database import Database, safe_url
+from senko.api.secretbox import SECRET_SETTINGS, SecretBox, SecretError
 
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -356,6 +357,8 @@ _ADDED_COLUMNS = (
     ("targets", "striker_turns", "INTEGER NOT NULL DEFAULT 60"),
     ("targets", "striker_minutes", "INTEGER NOT NULL DEFAULT 20"),
     ("runs", "spawn_mode", "TEXT NOT NULL DEFAULT ''"),
+    # v17 (v0.9.0f): how loud the agents may be on the target.
+    ("targets", "noise", "TEXT NOT NULL DEFAULT 'balanced'"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -453,13 +456,18 @@ def _bounded(value: Any, default: int, low: int, high: int) -> int:
         return default
 
 
-def _pool_values(data: dict[str, Any]) -> tuple[str, int, int]:
-    """Spawn mode and per-Striker caps of a target (v0.9.0d)."""
+NOISE_LEVELS = ("quiet", "balanced", "aggressive")  # v0.9.0f
+
+
+def _pool_values(data: dict[str, Any]) -> tuple[str, int, int, str]:
+    """Spawn mode and per-Striker caps (v0.9.0d), noise profile (v0.9.0f) of a target."""
     mode = str(data.get("spawn_mode") or "pool")
+    noise = str(data.get("noise") or "balanced")
     return (
         mode if mode in SPAWN_MODES else "pool",
         _bounded(data.get("striker_turns"), DEFAULT_STRIKER_TURNS, 10, 300),
         _bounded(data.get("striker_minutes"), DEFAULT_STRIKER_MINUTES, 3, 120),
+        noise if noise in NOISE_LEVELS else "balanced",
     )
 
 
@@ -475,9 +483,11 @@ class Store:
     def __init__(self, path: Path, database_url: str | None = None) -> None:
         """``path``: the SQLite file; used unless ``database_url`` (PostgreSQL) is given."""
         self.path = path
+        self.box = SecretBox.for_dir(path.parent)  # v0.9.0f: secrets sealed at rest
         self.db = Database(sqlite_path=path, url=database_url)
         self.fts = False
         self._migrate()
+        self.seal_existing()
         if not self.db.postgres:
             self.db.execute("PRAGMA foreign_keys = ON")
 
@@ -622,15 +632,48 @@ class Store:
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         row = self._one("SELECT value FROM settings WHERE key = ?", (key,))
-        return json.loads(row["value"]) if row else default
+        if not row:
+            return default
+        try:
+            return json.loads(self.box.open(row["value"], f"settings:{key}"))
+        except SecretError:
+            logger.error("setting %s cannot be opened with this secret key", key)  # noqa: TRY400
+            return default
 
     def set_setting(self, key: str, value: Any) -> None:
+        text = json.dumps(value)
+        if key in SECRET_SETTINGS:
+            text = self.box.seal(text, f"settings:{key}")
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO settings(key, value) VALUES(?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, json.dumps(value)),
+                (key, text),
             )
+
+    def seal_existing(self) -> int:
+        """Seal secrets stored in plain text before v0.9.0f; returns how many were sealed."""
+        sealed = 0
+        for key in sorted(SECRET_SETTINGS):
+            row = self._one("SELECT value FROM settings WHERE key = ?", (key,))
+            if row and not self.box.is_sealed(row["value"]):
+                self.set_setting(key, json.loads(row["value"]))
+                sealed += 1
+        for row in self._all("SELECT id, auth FROM targets"):
+            raw = row["auth"] or "{}"
+            if not self.box.is_sealed(raw) and raw.strip() not in ("{}", ""):
+                self.set_target_auth(row["id"], load_auth(raw))
+                sealed += 1
+        if sealed:
+            logger.info("sealed %d stored secrets with the secret key", sealed)
+        return sealed
+
+    def _open_auth(self, target_id: str, raw: str | None) -> dict[str, Any]:
+        try:
+            return load_auth(self.box.open(raw or "{}", f"targets.auth:{target_id}"))
+        except SecretError:
+            logger.error("target %s auth cannot be opened with this secret key", target_id)  # noqa: TRY400
+            return load_auth(None)
 
     # -- tenants --------------------------------------------------------------
 
@@ -668,15 +711,14 @@ class Store:
 
     # -- targets --------------------------------------------------------------
 
-    @staticmethod
-    def _target(row: dict[str, Any]) -> dict[str, Any]:
+    def _target(self, row: dict[str, Any]) -> dict[str, Any]:
         data = dict(row)
         for key in _TARGET_JSON:
             data[key] = json.loads(data[key])
         data["exclude"] = data.pop("exclude_list")
         data["bulk"] = bool(data["bulk"])
         # Secrets stay in the database: read them with get_target_auth().
-        data["auth"] = public_auth(load_auth(data.get("auth")))
+        data["auth"] = public_auth(self._open_auth(data["id"], data.get("auth")))
         data["whitebox"] = bool(data.get("whitebox"))
         data["source_read_only"] = bool(data.get("source_read_only", 1))
         return data
@@ -688,8 +730,8 @@ class Store:
                 "INSERT INTO targets(id, tenant_id, name, scope, exclude_list, guard_template,"
                 " run_level, goal, model, notes, bulk, created_at, llm_profile_id, budget_usd,"
                 " whitebox, source_dir, source_read_only, max_workers, test_window,"
-                " spawn_mode, striker_turns, striker_minutes)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " spawn_mode, striker_turns, striker_minutes, noise)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     target_id,
                     tenant_id,
@@ -722,7 +764,7 @@ class Store:
                 " run_level = ?, goal = ?, model = ?, notes = ?, bulk = ?, llm_profile_id = ?,"
                 " budget_usd = ?, whitebox = ?, source_dir = ?, source_read_only = ?,"
                 " max_workers = ?, test_window = ?, spawn_mode = ?, striker_turns = ?,"
-                " striker_minutes = ? WHERE id = ?",
+                " striker_minutes = ?, noise = ? WHERE id = ?",
                 (
                     data["name"],
                     json.dumps(data["scope"]),
@@ -747,13 +789,12 @@ class Store:
     def get_target_auth(self, target_id: str) -> dict[str, Any]:
         """The target's full authentication settings, secrets included."""
         row = self._one("SELECT auth FROM targets WHERE id = ?", (target_id,))
-        return load_auth(row["auth"] if row else None)
+        return self._open_auth(target_id, row["auth"] if row else None)
 
     def set_target_auth(self, target_id: str, auth: dict[str, Any]) -> None:
+        sealed = self.box.seal(json.dumps(auth), f"targets.auth:{target_id}")
         with self.db.transaction():
-            self.db.execute(
-                "UPDATE targets SET auth = ? WHERE id = ?", (json.dumps(auth), target_id)
-            )
+            self.db.execute("UPDATE targets SET auth = ? WHERE id = ?", (sealed, target_id))
 
     def get_target(self, target_id: str) -> dict[str, Any] | None:
         row = self._one("SELECT * FROM targets WHERE id = ?", (target_id,))

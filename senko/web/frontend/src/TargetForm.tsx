@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Code2, FolderOpen, KeyRound, Target, TriangleAlert } from "lucide-react";
-import { api, type AuthPublic, type AuthSecret, type GuardTemplate, type LlmProfiles, type LlmSettings, type Meta, type OtpMode, type Problem, type TargetDraft } from "./api";
+import { api, NOISE_LEVELS, type NoiseLevel, type AuthPublic, type AuthSecret, type GuardTemplate, type LlmProfiles, type LlmSettings, type Meta, type OtpMode, type Problem, type TargetDraft } from "./api";
 import { SourcePicker } from "./SourcePicker";
 import { TERMS, roleStyle } from "./roles";
 import { Button, Combobox, Field, cx, inputClass, toLines } from "./ui";
@@ -24,6 +24,7 @@ export interface TargetForm {
   spawnMode: "pool" | "cortex"; // v0.9.0d: who starts Strikers in a mission
   strikerTurns: string;
   strikerMinutes: string;
+  noise: NoiseLevel; // v0.9.0f
   windowStart: string; // "" = any time
   windowEnd: string;
   windowTz: string;
@@ -97,6 +98,7 @@ export const emptyForm: TargetForm = {
   spawnMode: "pool",
   strikerTurns: "60",
   strikerMinutes: "20",
+  noise: "balanced",
   windowStart: "",
   windowEnd: "",
   windowTz: localZone(),
@@ -143,6 +145,7 @@ export function formFrom(draft: Omit<TargetDraft, "auth">, keepName = true, auth
     spawnMode: draft.spawn_mode === "cortex" ? "cortex" : "pool",
     strikerTurns: String(draft.striker_turns ?? 60),
     strikerMinutes: String(draft.striker_minutes ?? 20),
+    noise: draft.noise ?? "balanced",
     windowStart: draft.test_window?.start ?? "",
     windowEnd: draft.test_window?.end ?? "",
     windowTz: draft.test_window?.tz || localZone(),
@@ -198,6 +201,7 @@ export function draftFrom(f: TargetForm): TargetDraft {
     spawn_mode: f.spawnMode,
     striker_turns: Math.min(300, Math.max(10, Math.round(Number(f.strikerTurns)) || 60)),
     striker_minutes: Math.min(120, Math.max(3, Math.round(Number(f.strikerMinutes)) || 20)),
+    noise: f.noise,
     test_window: f.windowStart && f.windowEnd ? { start: f.windowStart, end: f.windowEnd, tz: f.windowTz.trim() || "UTC" } : null,
   };
 }
@@ -239,7 +243,7 @@ export function TargetFields({
     const exclude = [...toLines(form.exclude)];
     for (const item of t.exclude) if (!exclude.includes(item)) exclude.push(item);
     const notes = t.notes && !form.notes.includes(t.notes) ? [form.notes.trim(), t.notes].filter(Boolean).join("\n\n") : form.notes;
-    set({ guard: t.mode, exclude: exclude.join("\n"), notes });
+    set({ guard: t.mode, exclude: exclude.join("\n"), notes, ...(t.noise ? { noise: t.noise } : {}) });
     setApplied(t.name);
   };
 
@@ -447,6 +451,15 @@ export function TargetFields({
             </div>
           </Field>
         )}
+        <Field label="Noise profile" hint={NOISE_LEVELS.find((n) => n.id === form.noise)?.hint} problems={problems} name="noise">
+          <select className={inputClass} value={form.noise} onChange={(e) => set({ noise: e.target.value as NoiseLevel })}>
+            {NOISE_LEVELS.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.label}
+              </option>
+            ))}
+          </select>
+        </Field>
       </div>
 
       {levelInfo?.needs_goal && (
