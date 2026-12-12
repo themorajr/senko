@@ -53,6 +53,18 @@ Critical correctness rules:
 - Use `-ni` when outbound interactsh/OAST traffic is not expected or not allowed.
 - Use structured output (`-j -o <file>`) for automation.
 
+Safety profile (default for live targets):
+`nuclei -u https://target.tld -s critical,high,medium -etags dos,intrusive,fuzz,brute-force,default-login -rl 30 -c 10 -bs 10 -ni -duc -silent -j -o nuclei-out/baseline.jsonl`
+- `-etags` drops template families that can disrupt the target, lock accounts or write data; run them only when the scope explicitly allows aggressive testing.
+- `-duc` skips the update check; do not run `-update-templates` mid-test, it changes the template set and makes runs hard to compare.
+- `-dast` fuzzing and `-headless` templates are loud: use them on a single endpoint with a low `-rl`, not on the whole target.
+- Keep the proxy settings the run gives you, so nuclei traffic lands in the proxy history and can back a report.
+- When the scope rules ban automated scanning or set a rate limit you cannot honor, do not run nuclei; check the few templates you care about by hand with the proxy instead.
+
+Results:
+- Do not `cat` a large JSONL into context; summarize it: `jq -r '[.info.severity, ."template-id", ."matched-at"] | @tsv' nuclei-out/baseline.jsonl | sort | uniq -c | sort -rn | head -50`.
+- A template match is a lead, not a finding. Reproduce each one yourself (`repeat_request` or a manual request through the proxy), confirm it is in scope and has real impact, and drop version-banner guesses, matches behind 401/403 and info-only signatures before filing anything.
+
 Usage rules:
 - Start with severity/tags/templates filters to keep runs explainable.
 - Keep retries conservative (`-retries 1`) unless transport instability is proven.
