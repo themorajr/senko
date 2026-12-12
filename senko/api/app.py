@@ -126,6 +126,7 @@ from senko.api.notify import (
     clean_mention,
     clean_public_url,
 )
+from senko.api.outcome import run_outcome
 from senko.api.pool import (
     LEAVE_OPTION,
     LOOP_DECISION_SECONDS,
@@ -189,6 +190,7 @@ from senko.api.verify import (
 )
 from senko.api.window import describe as describe_window
 from senko.api.window import in_window, normalize_window
+from senko.api.wstg import run_wstg
 from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
 from strix.core.paths import runtime_state_dir
 from strix.core.scope_guard import TEMPLATES
@@ -2651,15 +2653,46 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         payload = read_coverage(_run_dir_of(run_id))
         return {"run_id": run_id, "run_status": run["status"], **masked(run_id, payload)}
 
+    @app.get("/api/runs/{run_id}/wstg")
+    def run_wstg_coverage(run_id: str) -> dict[str, Any]:
+        """WSTG tests a run touched (finding / reviewed / not seen) and its CWEs (v0.9.0i)."""
+        run = _run_or_404(run_id)
+        payload = run_wstg(read_coverage(_run_dir_of(run_id)), run["findings"])
+        return {"run_id": run_id, **masked(run_id, payload)}
+
     @app.get("/api/targets/{target_id}/compare")
     def compare_runs(target_id: str) -> dict[str, Any]:
         """Finished runs side by side: the Mission vs Classic benchmark (STEP 7D)."""
         target = _target_or_404(target_id)
-        rows = [
-            compare_row(r, read_coverage(_run_dir_of(r["id"])), _grid_endpoints(target, r))
-            for r in store.list_runs(target_id=target_id)
-            if r["status"] not in _ACTIVE and r["mode"] != VERIFY_MODE
-        ]
+        states = {k[1]: v["status"] for k, v in store.finding_states([target_id]).items()}
+        proofs = {k[1] for k in evidence.summary([target_id])}
+        rows = []
+        for r in store.list_runs(target_id=target_id):
+            if r["status"] in _ACTIVE or r["mode"] == VERIFY_MODE:
+                continue
+            run_dir = _run_dir_of(r["id"])
+            row = compare_row(r, read_coverage(run_dir), _grid_endpoints(target, r))
+            # v0.9.0i: what the run produced and what it took.
+            events = board.events(r["id"]) if r["mode"] == "mission" else []
+            tasks = board.tasks(r["id"]) if r["mode"] == "mission" else []
+            outcome = run_outcome(
+                r,
+                run_dir,
+                states=states,
+                proofs=proofs,
+                loops=sum(1 for e in events if e.get("kind") == "loop"),
+                strikers=sum(1 for t in tasks if t.get("agent_id") or t.get("started_at")),
+            )
+            row.update(
+                outcome=outcome,
+                with_evidence=outcome["with_evidence"],
+                cost_per_finding=outcome["cost_per_finding"],
+                agents=outcome["agents"],
+                tool_calls=outcome["tool_calls"],
+                tool_errors=outcome["tool_errors"],
+                loops_stopped=outcome["loops_stopped"],
+            )
+            rows.append(row)
         return {"target_id": target_id, "runs": rows}
 
     def _grid_endpoints(target: dict[str, Any], run: dict[str, Any]) -> list[str]:

@@ -83,6 +83,13 @@ contribute to this repository.
   (`SENKO_RETEST=1`) ends with `retest_verdict` -> `POST /api/worker/{task}/retest` sets the finding's
   status (still_present -> open, fixed -> fixed, inconclusive -> stays retest) and its traffic refs
   become the finding's evidence.
+- Measuring (v0.9.0i): `senko/api/outcome.py` adds outcome numbers to Compare runs (findings by status,
+  with saved evidence, cost per finding, agents, tool calls / failed, loops stopped; events read once per
+  finished run). `senko/api/wstg.py` + `senko/api/data/wstg.json` (OWASP WSTG test list, CC BY-SA 4.0, see
+  `data/WSTG-NOTICE.md` and NOTICE): `GET /api/runs/{id}/wstg` places a run's coverage ledger and findings
+  on the WSTG tests by keywords (finding / reviewed / not seen) and lists the findings' CWEs (Coverage tab).
+  `scripts/benchmark.py run tasks.json` runs black-box tasks (URL + description + flags) through the API
+  and writes JSON + Markdown; `compare before.json after.json` diffs two runs of it.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

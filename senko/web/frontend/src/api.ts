@@ -403,6 +403,21 @@ export interface Coverage {
   risk_areas: number;
 }
 
+/** v0.9.0i: OWASP WSTG tests a run touched, and the CWE ids of its findings. */
+export type WstgState = "finding" | "reviewed" | "not_seen";
+export interface WstgCoverage {
+  run_id: string;
+  source: { source: string; url: string; commit: string; license: string; retrieved?: string };
+  totals: Record<WstgState, number>;
+  categories: {
+    id: string;
+    name: string;
+    touched: number;
+    tests: { id: string; name: string; reference: string; state: WstgState; findings: string[] }[];
+  }[];
+  cwe: { id: string; count: number; url: string }[];
+}
+
 export interface CompareRow {
   id: string;
   mode: RunMode;
@@ -422,6 +437,14 @@ export interface CompareRow {
   still_open: number | null;
   risk_areas: number;
   endpoints: number;
+  /** v0.9.0i outcome numbers. */
+  with_evidence?: number;
+  cost_per_finding?: number | null;
+  agents?: number;
+  tool_calls?: number;
+  tool_errors?: number;
+  loops_stopped?: number;
+  outcome?: { by_status: Record<string, number>; strikers: number };
 }
 
 export interface Run {
@@ -775,6 +798,7 @@ export const api = {
   deleteTarget: (id: string) => call<void>("DELETE", `/api/targets/${id}`),
   targetAssets: (id: string) => call<AssetMap>("GET", `/api/targets/${id}/assets`),
   runCoverage: (runId: string) => call<Coverage>("GET", `/api/runs/${runId}/coverage`),
+  runWstg: (runId: string) => call<WstgCoverage>("GET", `/api/runs/${runId}/wstg`),
   compareRuns: (id: string) => call<{ target_id: string; runs: CompareRow[] }>("GET", `/api/targets/${id}/compare`),
   targetFindings: (id: string, runId?: string) =>
     call<{ run_id: string | null; run_status?: string; findings: Finding[] }>(
