@@ -107,7 +107,7 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
                 <KeyRound className="h-5 w-5" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-xs uppercase tracking-wide text-amber-200">
+                <p className="senko-eyebrow text-amber-200">
                   {open.kind === "otp" ? "One-time code needed" : open.kind === "captcha" ? "CAPTCHA needed" : open.kind === "decision" ? "Decision needed" : "Input needed"}
                 </p>
                 <h2 className="text-lg font-semibold text-white">

@@ -125,7 +125,7 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Findings</h3>
+        <h3 className="text-[15px] font-semibold text-slate-100">Findings</h3>
         <span className="text-xs text-slate-500">
           Pick suspected or unchecked findings and send a <span className={sentinel.text}>{sentinel.label}</span> to reproduce them with a Safe PoC.{" "}
           {inRun
@@ -209,13 +209,13 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
                 <div className="space-y-3 border-t border-line/60 bg-black/20 px-9 py-3 text-[13px]">
                   {f.summary && (
                     <div>
-                      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">What the {roleStyle("worker").label} saw</p>
+                      <p className="mb-1 senko-eyebrow text-slate-400">What the {roleStyle("worker").label} saw</p>
                       <p className="whitespace-pre-wrap text-slate-300">{f.summary}</p>
                     </div>
                   )}
                   {f.verdict && (
                     <div>
-                      <p className={cx("mb-1 text-xs font-semibold uppercase tracking-wide", sentinel.text)}>
+                      <p className={cx("mb-1 senko-eyebrow", sentinel.text)}>
                         {sentinel.label} verdict: {VERDICT[f.verdict]?.label ?? f.verdict}
                         {f.verified_at && <span className="ml-2 font-normal normal-case text-slate-500">{new Date(f.verified_at).toLocaleString()}</span>}
                       </p>

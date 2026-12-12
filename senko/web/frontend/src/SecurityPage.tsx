@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { KeyRound, LogOut, Lock, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
 import { api, ApiError, type AuthStatus, type Problem } from "./api";
-import { Button, Card, ErrorBox, Field, inputClass } from "./ui";
+import { Button, Card, ErrorBox, Field, PageHeader, inputClass } from "./ui";
 
 /** Full-screen first-password setup, shown while the server has no admin password. */
 function SetupForm({ status, onDone }: { status: AuthStatus; onDone: (s: AuthStatus) => void }) {
@@ -34,13 +34,18 @@ function SetupForm({ status, onDone }: { status: AuthStatus; onDone: (s: AuthSta
   };
 
   return (
-    <form onSubmit={submit} className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-panel/90 p-8 shadow-[0_0_60px_rgba(31,182,255,0.12)]">
-      <div className="flex items-center gap-2">
-        <Zap className="bolt-glow h-6 w-6 text-bolt" />
-        <span className="text-xl font-semibold tracking-tight text-white">Senko</span>
+    <form onSubmit={submit} className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-panel/90 p-8 shadow-[0_0_80px_-10px_rgba(31,182,255,0.25)]">
+      <div className="flex items-center gap-3">
+        <span className="grid h-10 w-10 place-items-center rounded-lg border border-bolt/40 bg-bolt/10">
+          <Zap className="bolt-glow h-5 w-5 text-bolt" />
+        </span>
+        <span className="leading-none">
+          <span className="block font-display text-2xl font-bold tracking-[0.04em] text-white">Senko</span>
+          <span className="mt-1 block text-xs text-slate-500">AI pentest console</span>
+        </span>
       </div>
       <div>
-        <h1 className="text-lg font-semibold text-white">Set the admin password</h1>
+        <h1 className="text-xl text-white">Set the admin password</h1>
         <p className="mt-1 text-sm text-slate-400">
           Senko is locked until it has a password. The setup token is in the server log: run{" "}
           <code className="text-slate-200">docker compose logs api</code> (or read <code className="text-slate-200">admin-setup-token</code> in the data folder).
@@ -96,13 +101,18 @@ export function LoginPage({ status, onDone }: { status: AuthStatus; onDone: (s: 
 
   return (
     <div className="senko-backdrop flex min-h-full items-center justify-center p-6">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-5 rounded-2xl border border-line bg-panel/90 p-8 shadow-[0_0_60px_rgba(31,182,255,0.12)]">
-        <div className="flex items-center gap-2">
-          <Zap className="bolt-glow h-6 w-6 text-bolt" />
-          <span className="text-xl font-semibold tracking-tight text-white">Senko</span>
+      <form onSubmit={submit} className="w-full max-w-sm space-y-5 rounded-2xl border border-line bg-panel/90 p-8 shadow-[0_0_80px_-10px_rgba(31,182,255,0.25)]">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-lg border border-bolt/40 bg-bolt/10">
+            <Zap className="bolt-glow h-5 w-5 text-bolt" />
+          </span>
+          <span className="leading-none">
+            <span className="block font-display text-2xl font-bold tracking-[0.04em] text-white">Senko</span>
+            <span className="mt-1 block text-xs text-slate-500">AI pentest console</span>
+          </span>
         </div>
         <div>
-          <h1 className="text-lg font-semibold text-white">Sign in</h1>
+          <h1 className="text-xl text-white">Sign in</h1>
           <p className="mt-1 text-sm text-slate-400">Enter the admin password to open Senko.</p>
         </div>
         <Field label="Admin password">
@@ -184,13 +194,11 @@ export default function SecurityPage({ status, onChange }: { status: AuthStatus 
   };
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-white">Security</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          One admin password protects the web UI and the API. Run containers keep using their own per-task token.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Security"
+        meta="One admin password protects the web UI and the API. Run containers keep using their own per-task token."
+      />
 
       <Card className="flex items-start gap-3">
         {status.enabled ? <ShieldCheck className="mt-0.5 h-5 w-5 text-bolt" /> : <ShieldAlert className="mt-0.5 h-5 w-5 text-amber-300" />}

@@ -148,7 +148,7 @@ function RequestBubble({ runId, entry, active, onChange }: { runId: string; entr
     req.status === "pending" ? "border-amber-400/50 bg-amber-400/5" : req.status === "answered" ? "border-emerald-400/30" : "border-line";
   return (
     <div className={cx("max-w-[85%] space-y-2 rounded-xl border px-4 py-3", tone)}>
-      <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200">
+      <p className="flex items-center gap-2 senko-eyebrow text-amber-200">
         <KeyRound className="h-3.5 w-3.5" /> {entry.agent_name ?? "Agent"} needs your input
         <span className="font-normal normal-case text-slate-500">{clock(entry.created_at)}</span>
       </p>
@@ -239,7 +239,7 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
   };
 
   return (
-    <Card className="flex h-[640px] flex-col p-0">
+    <Card className="flex h-[max(560px,calc(100vh-200px))] flex-col p-0">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
         <Zap className="h-4 w-4 text-bolt" />
         <span className="font-semibold text-white">Thunderline</span>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bell, CheckCircle2, KeyRound, Save, Send, ShieldAlert, Trash2 } from "lucide-react";
+import { CheckCircle2, KeyRound, Save, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { api, ApiError, type NotifySettings, type NotifySettingsIn } from "./api";
-import { Button, Card, ErrorBox, Field, Toggle, cx, inputClass } from "./ui";
+import { Button, Card, ErrorBox, Field, PageHeader, Toggle, cx, inputClass } from "./ui";
 
 type Draft = Omit<NotifySettingsIn, "webhook_clear"> & { webhook_url: string };
 
@@ -55,7 +55,7 @@ export default function NotificationsPage() {
   if (!draft) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-semibold text-white">Notifications</h1>
+        <PageHeader title="Notifications" />
         <ErrorBox message={error} />
       </div>
     );
@@ -105,15 +105,11 @@ export default function NotificationsPage() {
   const active = draft.enabled && (saved?.webhook_set || draft.webhook_url.trim() !== "");
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold text-white">
-          <Bell className="h-6 w-6 text-bolt" /> Notifications
-        </h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Post to a Discord channel the moment a run reports a new Critical finding, and when a run finishes or fails.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Notifications"
+        meta="Post to a Discord channel the moment a run reports a new Critical finding, and when a run finishes or fails."
+      />
 
       <Card className="space-y-4">
         <div className="flex items-center justify-between gap-4">

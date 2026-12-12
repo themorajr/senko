@@ -104,8 +104,8 @@ export default function LivePanel({
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
-      <div className="space-y-1 rounded-xl border border-line bg-panel p-2">
+    <div className="grid gap-4 lg:grid-cols-[300px_1fr] 2xl:grid-cols-[360px_1fr]">
+      <div className="space-y-1 rounded-xl border border-line bg-panel p-2 lg:max-h-[max(560px,calc(100vh-200px))] lg:overflow-y-auto">
         {rows.map(({ agent, depth }) => (
           <button
             key={agent.id}
@@ -134,7 +134,7 @@ export default function LivePanel({
       </div>
 
       {selected && (
-        <div className="flex min-h-[520px] min-w-0 flex-col rounded-xl border border-line bg-panel">
+        <div className="flex min-h-[520px] h-[max(560px,calc(100vh-200px))] min-w-0 flex-col rounded-xl border border-line bg-panel">
           <div className="border-b border-line p-4">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-base font-semibold text-white">{selected.name}</h3>
@@ -144,7 +144,7 @@ export default function LivePanel({
             {selected.task && <p className="mt-1 line-clamp-3 text-sm text-slate-400">{selected.task}</p>}
             {selected.error && <p className="mt-1 text-xs text-red-300">{selected.error}</p>}
           </div>
-          <div className="max-h-[560px] flex-1 space-y-2 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
             {truncated && <p className="text-xs text-slate-500">Showing the latest 400 events.</p>}
             {!events.length && <p className="text-sm text-slate-500">No activity yet.</p>}
             {events.map((e) => (

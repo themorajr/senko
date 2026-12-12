@@ -88,7 +88,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
       <MissionLog runId={runId} events={board.events ?? []} decisions={board.decisions ?? []} active={!!board.active} onAnswered={load} />
 
       <section className="space-y-2">
-        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Tasks</h3>
+        <h3 className="text-[15px] font-semibold text-slate-100">Tasks</h3>
         <div className="overflow-hidden rounded-xl border border-line">
           {board.tasks.map((t) => {
             const h = handoffs.get(t.id);
@@ -126,7 +126,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
                     {h ? (
                       <div className="rounded-lg border border-line bg-panel p-3">
                         <div className="mb-2 flex items-center gap-2">
-                          <span className="text-xs font-semibold uppercase tracking-wide text-bolt">{TERMS.relay}</span>
+                          <span className="senko-eyebrow text-bolt">{TERMS.relay}</span>
                           <StatusPill status={h.status} />
                           {h.source === "auto" && <span className="text-xs text-amber-300">written by Senko (the {roleStyle(t.role === "verify" ? "verifier" : "worker").label} left none)</span>}
                         </div>
@@ -172,7 +172,7 @@ export default function BoardPanel({ runId, roles }: { runId: string; roles?: st
 
       <div className="grid gap-4">
         <section className="space-y-2">
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Facts</h3>
+          <h3 className="text-[15px] font-semibold text-slate-100">Facts</h3>
           <div className="max-h-96 overflow-auto rounded-xl border border-line">
             {board.facts.map((f) => (
               <div key={f.id} className="flex items-start gap-2 border-b border-line bg-panel px-3 py-2 text-sm last:border-b-0" title={f.detail ?? ""}>
@@ -223,7 +223,7 @@ function MissionLog({
   if (!events.length && !open.length) return null;
   return (
     <section className="space-y-2">
-      <h3 className="flex items-center gap-3 text-sm font-semibold uppercase tracking-wide text-slate-400">
+      <h3 className="flex items-center gap-3 text-[15px] font-semibold text-slate-100">
         {roleStyle("main").label} and {roleStyle("planner").label}
         {cost > 0 && <span className="font-mono text-xs normal-case text-slate-500">${cost.toFixed(3)} on planning</span>}
         {report && (
@@ -344,7 +344,7 @@ function DecisionCard({
   };
   return (
     <Card className="space-y-3 border-amber-400/40">
-      <p className="text-xs uppercase tracking-wide text-amber-200">
+      <p className="senko-eyebrow text-amber-200">
         {decision.status === "main" ? `${roleStyle("main").label} is looking at this` : `${roleStyle("main").label} asks you`}
       </p>
       <p className="whitespace-pre-wrap text-sm text-slate-100">{decision.question}</p>
@@ -368,7 +368,7 @@ function DecisionCard({
 function Detail({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="mt-1">
-      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}: </span>
+      <span className="senko-eyebrow text-slate-500">{label}: </span>
       <span className="text-slate-300">{children}</span>
     </div>
   );
@@ -377,7 +377,7 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
 function List({ label, items }: { label: string; items: string[] }) {
   return (
     <div className="mt-2">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="senko-eyebrow text-slate-500">{label}</p>
       <ul className="ml-4 list-disc text-slate-300">
         {items.map((x, i) => (
           <li key={i}>{x}</li>
@@ -450,7 +450,7 @@ function SearchBox({ runId, onOpen }: { runId: string; onOpen: (artifactId: stri
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Search the {TERMS.grid} and {roleStyle("worker").label} logs</h3>
+      <h3 className="text-[15px] font-semibold text-slate-100">Search the {TERMS.grid} and {roleStyle("worker").label} logs</h3>
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -531,7 +531,7 @@ function Hypotheses({ items, titles }: { items: Hypothesis[]; titles: Map<string
   return (
     <section className="space-y-2">
       <div className="flex items-center gap-3">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-slate-400">
+        <h3 className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-100">
           <Lightbulb className="h-4 w-4" /> Hypotheses
         </h3>
         <span className="text-xs text-slate-500">

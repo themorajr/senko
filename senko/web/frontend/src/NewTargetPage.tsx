@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, FileText, Rocket, Wand2 } from "lucide-react";
+import { FileText, Rocket, Wand2 } from "lucide-react";
 import { api, ApiError, type LlmProfiles, type Meta, type Problem } from "./api";
 import { TargetFields, draftFrom, emptyForm, formFrom, profileOf, type TargetForm } from "./TargetForm";
-import { Button, Card, ErrorBox, Field, inputClass } from "./ui";
+import { Button, Card, ErrorBox, Field, PageHeader, inputClass } from "./ui";
 
 const EXAMPLE = `Pentest the customer portal before release.
 
@@ -93,17 +93,12 @@ export default function NewTargetPage({
 
   return (
     <div className="space-y-6">
-      <button onClick={onBack} className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
-        <ArrowLeft className="h-4 w-4" /> {tenantName || "Tenant"}
-      </button>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">Add target</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            One asset per target. The guard blocks anything outside the target or inside Exclude.
-          </p>
-        </div>
-        <div className="flex rounded-lg border border-line p-0.5 text-sm">
+      <PageHeader
+        back={{ label: tenantName || "Tenant", onClick: onBack }}
+        title="Add target"
+        meta="One asset per target. The guard blocks anything outside the target or inside Exclude."
+        actions={
+        <div className="flex rounded-lg border border-line-strong bg-raise/60 p-0.5 font-display text-sm">
           {(["form", "text"] as const).map((m) => (
             <button
               key={m}
@@ -117,7 +112,8 @@ export default function NewTargetPage({
             </button>
           ))}
         </div>
-      </div>
+        }
+      />
 
       {noModels && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-200">

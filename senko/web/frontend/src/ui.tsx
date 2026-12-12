@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { ChevronsUpDown } from "lucide-react";
+import { ArrowLeft, ChevronsUpDown } from "lucide-react";
 import type { Problem } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -9,6 +9,58 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className={cx("rounded-xl border border-line bg-panel p-5", className)}>{children}</div>
+  );
+}
+
+/** The top of every page: optional back link, title, a line of facts, actions on the right,
+ *  and the charge rail underneath. Full width; actions wrap under the title on small screens. */
+export function PageHeader({
+  back,
+  title,
+  meta,
+  actions,
+  children,
+  rail = true,
+}: {
+  rail?: boolean;
+  back?: { label: ReactNode; onClick: () => void };
+  title: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <header className="space-y-3">
+      {back && (
+        <button onClick={back.onClick} className="group inline-flex items-center gap-1.5 text-[13px] text-slate-400 hover:text-bolt-bright">
+          <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" /> {back.label}
+        </button>
+      )}
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1 className="truncate text-[1.75rem] leading-tight text-white">{title}</h1>
+          {meta && <div className="mt-1.5 text-sm text-slate-400">{meta}</div>}
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      {children}
+      {rail && <div className="senko-rail" aria-hidden />}
+    </header>
+  );
+}
+
+/** Joined export/link buttons: <div className={segGroup}><a className={segItem}>…</a></div> */
+export const segGroup = "inline-flex h-9 items-stretch overflow-hidden rounded-lg border border-line-strong bg-raise/60 divide-x divide-line-strong";
+export const segItem =
+  "inline-flex items-center gap-1.5 px-3 font-display text-[13px] font-semibold text-slate-300 hover:bg-bolt/10 hover:text-bolt-bright active:scale-100";
+
+/** A labelled fact for a header strip (key above, value below). */
+export function Fact({ label, children, title }: { label: ReactNode; children: ReactNode; title?: string }) {
+  return (
+    <div className="min-w-0" title={title}>
+      <dt className="text-[11px] text-slate-500">{label}</dt>
+      <dd className="truncate font-display text-sm font-medium text-slate-100">{children}</dd>
+    </div>
   );
 }
 
@@ -28,7 +80,7 @@ export function Field({
   const errors = (problems ?? []).filter((p) => p.field === name);
   return (
     <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-slate-200">{label}</span>
+      <span className="text-[13px] font-medium text-slate-300">{label}</span>
       {children}
       {hint && errors.length === 0 && <span className="block text-xs text-slate-500 [overflow-wrap:anywhere]">{hint}</span>}
       {errors.map((e, i) => (
@@ -41,7 +93,7 @@ export function Field({
 }
 
 export const inputClass =
-  "w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-bolt focus:outline-none focus:ring-1 focus:ring-bolt";
+  "w-full rounded-lg border border-line-strong bg-ink/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 hover:border-slate-600 focus:border-bolt focus:outline-none focus:ring-1 focus:ring-bolt";
 
 export function Button({
   children,
@@ -50,7 +102,9 @@ export function Button({
   disabled,
   type = "button",
   title,
+  size = "md",
 }: {
+  size?: "sm" | "md";
   children: ReactNode;
   onClick?: () => void;
   kind?: "primary" | "ghost" | "danger";
@@ -59,8 +113,8 @@ export function Button({
   title?: string;
 }) {
   const styles = {
-    primary: "bg-bolt text-black hover:bg-bolt-bright shadow-[0_0_18px_rgba(31,182,255,0.35)]",
-    ghost: "border border-line text-slate-200 hover:border-bolt hover:text-bolt-bright",
+    primary: "bg-bolt text-[#021018] hover:bg-bolt-bright shadow-[0_0_0_1px_rgba(125,249,255,0.35),0_6px_22px_-6px_rgba(31,182,255,0.6)]",
+    ghost: "border border-line-strong bg-raise/60 text-slate-200 hover:border-bolt/70 hover:bg-bolt/5 hover:text-bolt-bright",
     danger: "border border-red-500/40 text-red-300 hover:bg-red-500/10",
   }[kind];
   return (
@@ -70,7 +124,8 @@ export function Button({
       onClick={onClick}
       disabled={disabled}
       className={cx(
-        "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg font-display font-semibold tracking-[0.01em] transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+        size === "sm" ? "h-8 px-2.5 text-[13px]" : "h-9 px-3.5 text-sm",
         styles
       )}
     >
@@ -320,21 +375,91 @@ export function TabBar<T extends string>({
           data-tab={t.id}
           onClick={() => onPick(t.id)}
           className={cx(
-            "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2 text-sm font-medium active:scale-100",
-            t.id === active ? "text-white" : "text-slate-400 hover:text-slate-200"
+            "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-2.5 text-[14px] font-medium active:scale-100 xl:gap-2 2xl:px-3.5",
+            t.id === active ? "text-white" : "text-slate-400 hover:text-slate-100"
           )}
         >
-          {t.icon && <t.icon className="h-4 w-4" />} {t.label}
+          {t.icon && <t.icon className={cx("h-4 w-4", t.id === active ? "text-bolt" : "text-slate-500")} />} {t.label}
           {t.extra}
         </button>
       ))}
       {line && (
         <span
           aria-hidden
-          className="senko-tab-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-bolt shadow-[0_0_8px_rgba(31,182,255,0.7)]"
+          className="senko-tab-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 bg-gradient-to-r from-bolt to-bolt-bright shadow-[0_0_10px_rgba(31,182,255,0.8)]"
           style={{ transform: `translateX(${line.left}px)`, width: line.width }}
         />
       )}
+    </div>
+  );
+}
+
+/** A shimmering placeholder block while data loads (keeps the layout from jumping). */
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden className={cx("senko-skeleton rounded-lg", className)} />;
+}
+
+/** Placeholder for a page header + a block of content. */
+export function PageSkeleton({ blocks = 3 }: { blocks?: number }) {
+  return (
+    <div className="space-y-6" role="status" aria-label="Loading">
+      <div className="space-y-3">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-14 w-full rounded-xl" />
+      </div>
+      <div className="grid gap-4 md:grid-cols-3">
+        {Array.from({ length: blocks }, (_, i) => (
+          <Skeleton key={i} className="h-32 rounded-xl" />
+        ))}
+      </div>
+      <Skeleton className="h-64 w-full rounded-xl" />
+    </div>
+  );
+}
+
+/**
+ * Branded empty state: a struck-corner frame with the bolt mark, a short title,
+ * one line on what fills this space, and an optional next step.
+ * `compact` drops the card frame for use inside an existing card.
+ */
+export function EmptyState({
+  icon: Icon,
+  title,
+  children,
+  action,
+  compact = false,
+  className,
+}: {
+  icon?: ComponentType<{ className?: string }>;
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+  compact?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cx(
+        "senko-empty relative flex flex-col items-center text-center",
+        compact ? "gap-2 px-4 py-6" : "gap-3 rounded-xl border border-dashed border-line-strong bg-panel/60 px-6 py-10",
+        className,
+      )}
+    >
+      <div className="relative grid h-12 w-12 place-items-center rounded-lg border border-bolt/30 bg-bolt/[0.07] text-bolt-bright shadow-[0_0_24px_-6px_rgba(31,182,255,0.55)]">
+        {Icon ? (
+          <Icon className="h-5 w-5" />
+        ) : (
+          <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
+            <path d="M13.5 2 5 13.2h5.6L9.4 22 19 9.8h-5.7L13.5 2Z" fill="currentColor" />
+          </svg>
+        )}
+      </div>
+      <div className="max-w-md space-y-1">
+        <p className="font-display text-[15px] font-semibold text-slate-100">{title}</p>
+        {children && <div className="text-sm leading-relaxed text-slate-400">{children}</div>}
+      </div>
+      {action && <div className="pt-1">{action}</div>}
     </div>
   );
 }

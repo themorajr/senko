@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Search, Trash2, Wrench } from "lucide-react";
 import { api, ApiError, type AgentTool, type AgentToolDetail } from "./api";
-import { Button, Card, ErrorBox, Toggle, cx, inputClass } from "./ui";
+import { Button, Card, EmptyState, ErrorBox, Toggle, cx, inputClass } from "./ui";
 
 // Tool library (v0.9.0): scripts the agents saved so the team can run them again.
 // One library for every target: each tool shows the target it was made on, and any
@@ -61,15 +61,13 @@ export default function ToolsPanel({ targetId, live }: { targetId: string; live:
       {!tools ? (
         <Card className="text-sm text-slate-500">Loading tools…</Card>
       ) : !tools.length ? (
-        <Card className="text-sm text-slate-400">
-          {query
-            ? "No tool matches."
-            : "No tools yet. Strikers save a script here when it worked and could help again; the next agents pick it up with list_tools."}
-        </Card>
+        <EmptyState icon={query ? Search : Wrench} title={query ? "No tool matches" : "No tools yet"}>
+          {query ? "Try another word." : "Strikers save a script here when it worked and could help again; the next agents pick it up with list_tools."}
+        </EmptyState>
       ) : (
         <div className="overflow-hidden rounded-xl border border-line">
           <table className="w-full text-sm">
-            <thead className="bg-panel text-left text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-panel text-left senko-eyebrow text-slate-500">
               <tr>
                 <th className="px-3 py-2">Tool</th>
                 <th className="px-3 py-2">Made by</th>
