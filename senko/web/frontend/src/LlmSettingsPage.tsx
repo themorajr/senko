@@ -308,6 +308,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
 }
 
 const SEARCH_LABELS: Record<WebSearchProvider, string> = {
+  searxng: "SearXNG (free, built in)",
   auto: "Auto (run's OpenRouter key)",
   openrouter: "OpenRouter",
   exa: "Exa",
@@ -337,6 +338,7 @@ function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
   const set = (patch: Partial<WebSearchSettings>) => setForm((f) => (f ? { ...f, ...patch } : f));
   const needsKey = form.provider === "exa" || form.provider === "perplexity";
   const usesOpenRouter = form.provider === "openrouter" || form.provider === "auto";
+  const searx = form.provider === "searxng";
   const keySaved = saved?.api_key_set && saved.provider === form.provider;
 
   const save = async (clear = false) => {
@@ -344,7 +346,7 @@ function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
     setError(null);
     setNotice(null);
     try {
-      const { api_key_set: _set, api_key_hint: _hint, ...rest } = form;
+      const { api_key_set: _set, api_key_hint: _hint, searxng_default: _default, ...rest } = form;
       const next = await api.saveWebSearch({ ...rest, ...(key ? { api_key: key } : {}), api_key_clear: clear });
       setSaved(next);
       setForm(next);
@@ -364,9 +366,9 @@ function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
           <Globe className="h-5 w-5 text-bolt" /> Web search
         </h2>
         <p className="mt-1 text-sm text-slate-400">
-          The agents' web_search tool looks up CVEs, advisories and documentation. With OpenRouter it reuses an OpenRouter key
-          (OpenRouter's web plugin, about $0.005-0.01 per search plus the model's tokens; on the OpenRouter route the cost counts
-          toward the run budget).
+          The agents' web_search tool looks up CVEs, advisories and documentation. SearXNG is free: Docker runs it next to Senko
+          and it asks several search engines, no API key. OpenRouter reuses an OpenRouter key (OpenRouter's web plugin, about
+          $0.005-0.01 per search plus the model's tokens, counted toward the run budget on the OpenRouter route).
         </p>
       </div>
 
@@ -391,6 +393,24 @@ function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
               ))}
             </select>
           </Field>
+        ) : searx ? (
+          <Field
+            label="SearXNG URL"
+            hint={
+              form.searxng_default
+                ? `Empty = ${form.searxng_default} (the searxng service in docker compose).`
+                : "No SearXNG on this server: runs fall back to the run's OpenRouter key. Start Senko with Docker, or enter a SearXNG URL."
+            }
+            problems={[]}
+            name="searxng_url"
+          >
+            <input
+              className={inputClass + " font-mono"}
+              value={form.searxng_url}
+              onChange={(e) => set({ searxng_url: e.target.value })}
+              placeholder={form.searxng_default || "http://searxng:8080"}
+            />
+          </Field>
         ) : (
           <div className="self-center text-xs text-slate-500">
             {form.provider === "auto"
@@ -408,7 +428,7 @@ function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
             max={20}
             value={form.max_results}
             onChange={(e) => set({ max_results: Math.max(1, Math.min(20, Number(e.target.value) || 5)) })}
-            disabled={!usesOpenRouter}
+            disabled={!usesOpenRouter && !searx}
           />
         </Field>
       </div>

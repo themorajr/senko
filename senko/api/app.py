@@ -357,12 +357,13 @@ class GuardTemplateIn(BaseModel):
 class WebSearchIn(BaseModel):
     """Web search for the agents. ``api_key``: ``None``/empty keeps the stored key."""
 
-    provider: Literal["auto", "openrouter", "exa", "perplexity", "off"] = "auto"
+    provider: Literal["searxng", "auto", "openrouter", "exa", "perplexity", "off"] = "searxng"
     api_key: str | None = Field(default=None, max_length=300)
     api_key_clear: bool = False
     profile_id: str = Field(default="", max_length=64)
     model: str = Field(default="", max_length=200)
     max_results: int = Field(default=5, ge=1, le=20)
+    searxng_url: str = Field(default="", max_length=300)
 
 
 class NotificationsIn(BaseModel):
@@ -1421,12 +1422,17 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     def put_web_search(body: WebSearchIn) -> dict[str, Any]:
         if body.profile_id and get_profile(body.profile_id) is None:
             raise HTTPException(status_code=422, detail="that LLM profile does not exist")
-        merged = websearch.merge(
-            store.get_setting(websearch.SETTING_KEY),
-            body.model_dump(),
-            api_key=body.api_key,
-            clear=body.api_key_clear,
-        )
+        try:
+            merged = websearch.merge(
+                store.get_setting(websearch.SETTING_KEY),
+                body.model_dump(),
+                api_key=body.api_key,
+                clear=body.api_key_clear,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail=[{"field": "searxng_url", "message": str(exc)}]
+            ) from exc
         store.set_setting(websearch.SETTING_KEY, merged)
         return websearch.public(merged)
 

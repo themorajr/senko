@@ -228,7 +228,7 @@ class TelemetrySettings(BaseSettings):
     run_record_timings: bool = Field(default=False, alias="STRIX_RUN_RECORD_TIMINGS")
 
 
-WebSearchProvider = Literal["auto", "perplexity", "exa", "openrouter", "off"]
+WebSearchProvider = Literal["auto", "perplexity", "exa", "openrouter", "searxng", "off"]
 ExaSearchType = Literal["auto", "fast", "instant", "deep-lite", "deep", "deep-reasoning"]
 
 
@@ -259,6 +259,8 @@ class IntegrationSettings(BaseSettings):
         le=100,
         alias="STRIX_EXA_NUM_RESULTS",
     )
+    # Senko: free web search through a private SearXNG (tools/web_search/searxng.py).
+    searxng_url: str | None = Field(default=None, alias="SENKO_SEARXNG_URL")
     # Senko: web search through OpenRouter's ``web`` plugin (tools/web_search/openrouter.py).
     # Without a key the agents' own OpenRouter key and model are used.
     openrouter_search_key: str | None = Field(

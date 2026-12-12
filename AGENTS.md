@@ -32,8 +32,9 @@ contribute to this repository.
   findings as `<verify run id>:<report id>`. The Findings tab gets the same Verify button (`finding.sentinel`
   link from `GET /api/targets/{id}/findings`, v0.9.0b).
 - Web search, budget prompt, small models, guard templates (v0.9.1): `senko/api/websearch.py`
-  (setting `web_search`: auto = the run's OpenRouter key, openrouter / exa / perplexity / off ->
-  engine env; engine `strix/tools/web_search/openrouter.py` uses OpenRouter's `web` plugin).
+  (setting `web_search`: searxng (default, compose service `searxng`, `SENKO_SEARXNG_URL`,
+  `containers/searxng/settings.yml`) / auto = the run's OpenRouter key / openrouter / exa / perplexity /
+  off -> engine env; engine `strix/tools/web_search/searxng.py` and `openrouter.py`).
   Classic + mission runs with a budget get `SENKO_BUDGET_ASK=1` (engine warns only from 95%,
   sub-agent reserve 97%); the API pauses the run at 90% (`pause_reason` budget) and asks the
   operator (decision kind `budget`, preset or typed amount, or wrap up = resume with a note).

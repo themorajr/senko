@@ -26,7 +26,7 @@ def _missing_web_search_vars(integrations: IntegrationSettings) -> list[str]:
         return [] if integrations.exa_api_key else ["EXA_API_KEY"]
     if integrations.web_search_provider == "perplexity":
         return [] if integrations.perplexity_api_key else ["PERPLEXITY_API_KEY"]
-    if integrations.web_search_provider in ("openrouter", "off"):
+    if integrations.web_search_provider in ("openrouter", "searxng", "off"):
         return []
     if integrations.exa_api_key or integrations.perplexity_api_key:
         return []

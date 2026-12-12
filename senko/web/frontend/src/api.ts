@@ -128,18 +128,21 @@ export interface LlmSettings {
   small_model?: boolean;
 }
 
-export type WebSearchProvider = "auto" | "openrouter" | "exa" | "perplexity" | "off";
+export type WebSearchProvider = "searxng" | "auto" | "openrouter" | "exa" | "perplexity" | "off";
 
 export interface WebSearchSettings {
   provider: WebSearchProvider;
   profile_id: string;
   model: string;
   max_results: number;
+  searxng_url: string;
+  /** The server's SENKO_SEARXNG_URL (docker-compose service), used when searxng_url is empty. */
+  searxng_default?: string;
   api_key_set: boolean;
   api_key_hint: string;
 }
 
-export type WebSearchIn = Omit<WebSearchSettings, "api_key_set" | "api_key_hint"> & {
+export type WebSearchIn = Omit<WebSearchSettings, "api_key_set" | "api_key_hint" | "searxng_default"> & {
   api_key?: string;
   api_key_clear?: boolean;
 };

@@ -13,6 +13,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.config import load_settings
 from strix.tools.web_search.openrouter import openrouter_content, search_settings
+from strix.tools.web_search.searxng import searxng_content, searxng_url
 
 
 if TYPE_CHECKING:
@@ -162,7 +163,7 @@ def _exa_page_text(api_key: str, urls: list[str]) -> tuple[str, set[str]]:
     return "\n\n".join(blocks), fetched
 
 
-def _resolve_provider(  # noqa: PLR0911 - each provider/missing-key case needs its own return
+def _resolve_provider(  # noqa: PLR0911, PLR0912 - one return per provider/missing-key case
     integrations: Any,
 ) -> tuple[str, str] | dict[str, Any]:
     """Pick the search provider and its key, or return a sanitized error dict."""
@@ -175,6 +176,10 @@ def _resolve_provider(  # noqa: PLR0911 - each provider/missing-key case needs i
             "success": False,
             "error": "Web search is turned off for this scan. Proceed without it",
         }
+    if provider == "searxng":
+        if not searxng_url():
+            return _not_configured_error("SENKO_SEARXNG_URL (the SearXNG service)")
+        return ("searxng", "")
     if provider == "openrouter":
         if search_settings() is None:
             return _not_configured_error("an OpenRouter key (Senko LLM Settings > Web search)")
@@ -192,6 +197,8 @@ def _resolve_provider(  # noqa: PLR0911 - each provider/missing-key case needs i
         return ("exa", exa_key)
     if perplexity_key:
         return ("perplexity", perplexity_key)
+    if searxng_url():
+        return ("searxng", "")
     if search_settings() is not None:
         return ("openrouter", "")
     return _not_configured_error("EXA_API_KEY or PERPLEXITY_API_KEY")
@@ -255,6 +262,8 @@ def _do_search(query: str) -> dict[str, Any]:
                 integrations.exa_search_type,
                 integrations.exa_num_results,
             )
+        if provider == "searxng":
+            return searxng_content(searxng_url(), query, integrations.web_search_max_results)
         if provider == "openrouter":
             config = search_settings()
             if config is None:
@@ -292,7 +301,7 @@ def _do_get_contents(urls: list[str]) -> dict[str, Any]:  # noqa: PLR0911
 
     integrations = load_settings().integrations
     api_key = integrations.exa_api_key
-    if not api_key and search_settings() is not None:
+    if not api_key and (searxng_url() or search_settings() is not None):
         return {
             "success": False,
             "error": (
@@ -343,7 +352,7 @@ def _do_get_contents(urls: list[str]) -> dict[str, Any]:  # noqa: PLR0911
 
 @function_tool(timeout=330)
 async def web_search(ctx: RunContextWrapper, query: str) -> str:
-    """Real-time web search (Exa, Perplexity or OpenRouter) — your primary research tool.
+    """Real-time web search (SearXNG, Exa, Perplexity or OpenRouter) — your primary research tool.
 
     Use it liberally for anything that's not in your training data:
 
@@ -376,7 +385,8 @@ async def web_search(ctx: RunContextWrapper, query: str) -> str:
     With the Exa provider you get a ranked list of results, each with a
     title, URL, and a short security-focused summary. Read the result
     you need, then call ``web_get_contents`` with its URL to pull the
-    full page text when a summary is not enough. With Perplexity or
+    full page text when a summary is not enough. With SearXNG you get a
+    ranked list of titles, URLs and short snippets. With Perplexity or
     OpenRouter you get a single synthesized answer with its sources.
 
     **Good example queries** (each is a full sentence, names a
