@@ -16,7 +16,7 @@ import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
 import { SeverityBadge, SeverityChips } from "./charts";
-import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
+import { Button, Card, ErrorBox, StatusPill, TabBar, cx, inputClass } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
 const PAUSE_REASONS: Record<string, string> = {
@@ -222,8 +222,10 @@ export default function TargetPage({
       </div>
       <ErrorBox message={error} />
 
-      <nav className="flex gap-1 border-b border-line">
-        {(
+      <TabBar
+        active={tab}
+        onPick={setTab}
+        tabs={(
           [
             ["findings", "Findings", Bug],
             ["assets", "Assets", Network],
@@ -236,24 +238,19 @@ export default function TargetPage({
             ["tools", "Tools", Wrench],
             ["runs", "Runs", History],
           ] as const
-        ).map(([id, label, Icon]) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            className={cx(
-              "-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium",
-              tab === id ? "border-bolt text-white" : "border-transparent text-slate-400 hover:text-slate-200"
-            )}
-          >
-            <Icon className="h-4 w-4" /> {label}
-            {(id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && running && (
-              <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
-              </span>
-            )}
-          </button>
-        ))}
-      </nav>
+        ).map(([id, label, Icon]) => ({
+          id,
+          label,
+          icon: Icon,
+          extra: (id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && running && (
+            <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-bolt/15 px-1.5 text-[10px] font-semibold uppercase text-bolt-bright">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> live
+            </span>
+          ),
+        }))}
+      />
+
+      <div key={tab} className="senko-tab space-y-6">
 
       {tab === "findings" && (
         <div className="space-y-6">
@@ -600,6 +597,8 @@ export default function TargetPage({
         </div>
       )}
 
+      </div>
+
       {logRun && <RunLogDrawer run={logRun} onClose={() => setLogRun(null)} />}
       {deleting && (
         <DeleteRunDialog
@@ -733,7 +732,7 @@ function FindingDrawer({
   ].filter(([, v]) => v != null && v !== "");
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <div className="senko-overlay fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
       <aside
         className="h-full w-full max-w-2xl overflow-y-auto border-l border-line bg-ink p-6"
         onClick={(e) => e.stopPropagation()}
@@ -829,7 +828,7 @@ function EditTargetDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <div className="senko-overlay fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
       <aside className="h-full w-full max-w-3xl overflow-y-auto border-l border-line bg-ink p-6" onClick={(e) => e.stopPropagation()}>
         <div className="mb-5 flex items-start gap-3">
           <div className="min-w-0 flex-1">

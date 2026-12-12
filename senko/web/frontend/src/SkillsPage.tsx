@@ -48,7 +48,7 @@ function SkillViewer({ skillKey, onClose }: { skillKey: string; onClose: () => v
     api.skill(skillKey).then(setSkill).catch((e: Error) => setError(e.message));
   }, [skillKey]);
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/60" onClick={onClose}>
+    <div className="senko-overlay fixed inset-0 z-40 flex justify-end bg-black/60" onClick={onClose}>
       <div
         className="flex h-full w-full max-w-3xl flex-col border-l border-line bg-panel"
         onClick={(e) => e.stopPropagation()}

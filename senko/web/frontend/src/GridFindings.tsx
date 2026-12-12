@@ -8,8 +8,10 @@ import { Button, StatusPill, cx } from "./ui";
 
 // Grid findings with on-demand Sentinels (v0.9.0a): the operator picks suspected
 // (or filed but unchecked) findings and sends a Sentinel to reproduce each one with
-// a Safe PoC, also after the mission ended. One Sentinel runs at a time per target;
-// the rest wait in a queue. Verdicts: verified / unverified / false positive.
+// a Safe PoC, also after the mission ended. Verdicts: verified / unverified / false
+// positive. Since v0.9.0c a mission run's Sentinel works inside the run itself (Nexus
+// spawns it; an ended run is resumed), so no extra run appears; blackboard runs still
+// get a Sentinel run of their own, one at a time per target.
 
 export const SENTINEL_ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
 
@@ -95,6 +97,7 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
   const sentinel = roleStyle("verifier");
   const verifiable = board.findings.filter((f) => f.verifiable);
   const queued = board.findings.filter(sentinelBusy).length;
+  const inRun = board.mode === "mission";
 
   const send = async (ids: string[]) => {
     setBusy(true);
@@ -124,8 +127,10 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Findings</h3>
         <span className="text-xs text-slate-500">
-          Pick suspected or unchecked findings and send a <span className={sentinel.text}>{sentinel.label}</span> to reproduce them with a Safe PoC. One runs at a time, with the
-          target's scope, test window and budget.
+          Pick suspected or unchecked findings and send a <span className={sentinel.text}>{sentinel.label}</span> to reproduce them with a Safe PoC.{" "}
+          {inRun
+            ? `${roleStyle("main").label} sends them one at a time inside this run, with the same agents; a run that ended is resumed, so no new run is added.`
+            : "One runs at a time, with the target's scope, test window and budget."}
         </span>
         {queued > 0 && (
           <span className={cx("text-xs font-medium", sentinel.text)}>
@@ -145,10 +150,10 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
             />
             Select all ({verifiable.length})
           </label>
-          <span className="ml-auto text-xs text-slate-500">Budget per {sentinel.label} (USD)</span>
+          <span className="ml-auto text-xs text-slate-500">{inRun ? "Extra run budget if it ended (USD)" : `Budget per ${sentinel.label} (USD)`}</span>
           <input
             className="w-28 rounded-md border border-line bg-ink px-2 py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:border-bolt focus:outline-none"
-            placeholder="target's"
+            placeholder={inRun ? "auto" : "target's"}
             value={budget}
             onChange={(e) => setBudget(e.target.value)}
             aria-label="Budget per Sentinel in USD"
@@ -219,7 +224,14 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
                       </pre>
                     </div>
                   )}
-                  {f.verify_run && (
+                  {f.verify_run?.in_run && (
+                    <p className="text-xs text-slate-500">
+                      {sentinelBusy(f)
+                        ? `${roleStyle("main").label} sent a ${sentinel.label} inside this run; watch it in Live agents or Agent flow.`
+                        : `Checked by a ${sentinel.label} inside this run.`}
+                    </p>
+                  )}
+                  {f.verify_run && !f.verify_run.in_run && (
                     <p className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       {sentinel.label} run <span className="font-mono">{f.verify_run.id.slice(4)}</span>
                       <StatusPill status={f.verify_run.status} />

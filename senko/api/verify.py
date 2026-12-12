@@ -42,6 +42,11 @@ MAX_FACTS = 25
 MAX_TRAFFIC = 8
 LEAD_TOOLS = ("record_lead", "create_vulnerability_report")
 QUEUE_REASON = "queue"  # pause_reason of a verify run waiting for the target to be free
+# v0.9.0c: a mission run's Sentinel works inside the original run (resumed if it ended).
+BRIEF_DIR = "sentinel_briefs"  # <workdir>/sentinel_briefs/<finding id>.md, read at spawn
+BRIEF_DIR_ENV = "SENKO_SENTINEL_BRIEFS"
+NOTE_FILE = "resume_note.md"  # Nexus's order when an ended run is resumed for a Sentinel
+NOTE_ENV = "SENKO_RESUME_NOTE_FILE"
 
 
 def _clip(value: Any, limit: int) -> str:
@@ -202,13 +207,20 @@ def build_brief(  # noqa: PLR0912 - one section per kind of evidence
     parent: dict[str, Any],
     finding: dict[str, Any],
     run_dirs: list[Path],
+    *,
+    in_run: bool = False,
 ) -> str:
-    """The Sentinel's brief: the finding and everything the mission knew about it."""
+    """The Sentinel's brief: the finding and everything the mission knew about it.
+
+    ``in_run``: for a Verifier that Nexus spawns inside the original run (v0.9.0c);
+    otherwise for an on-demand Sentinel run of its own (v0.9.0a, blackboard runs).
+    """
     reports = filed_reports(finding, run_dirs)
     filed = finding.get("status") != "suspected" or bool(reports)
     where = " ".join(x for x in (finding.get("method"), finding.get("endpoint")) if x)
     lines = [
         "## The finding to verify",
+        f"- Grid finding id: {finding.get('id')}",
         f"- Title: {finding.get('title')}",
         f"- Class: {finding.get('vuln_class')} · severity guess: {finding.get('severity')}",
         f"- Where: {where or '?'}",
@@ -258,17 +270,50 @@ def build_brief(  # noqa: PLR0912 - one section per kind of evidence
         traffic += related_traffic(run_dir, finding)
     if traffic:
         lines += ["", "## Requests the mission sent to this endpoint", *traffic[-MAX_TRAFFIC:]]
+    job = (
+        "Reproduce this finding yourself with a Safe PoC, then call verify_finding with "
+        f"finding_id {finding.get('id')} (and the report id if it was filed, or the id of the "
+        "report you filed), then agent_finish."
+        if in_run
+        else "Reproduce this finding yourself with a Safe PoC, then call sentinel_verdict."
+    )
     lines += [
         "",
         "## Your job",
-        "Reproduce this finding yourself with a Safe PoC, then call sentinel_verdict. "
-        "search_blackboard searches this mission's facts, findings and logs.",
+        job + " search_blackboard searches this mission's facts, findings and logs.",
     ]
     return "\n".join(lines) + "\n"
 
 
+def nexus_order(findings: list[dict[str, Any]]) -> str:
+    """What Nexus is told when the operator sends Sentinels into its run (v0.9.0c)."""
+    rows = [
+        f"- Grid finding {f['id']}: {f.get('title')} ({f.get('severity')}, "
+        f"{f.get('status')}) at {' '.join(x for x in (f.get('method'), f.get('endpoint')) if x)}"
+        for f in findings
+    ]
+    return (
+        "[Operator request] Verify these Grid findings with a Sentinel, even though the "
+        "mission's work is done:\n"
+        + "\n".join(rows)
+        + "\n\nFor each finding, one at a time: spawn a Verifier with create_agent (name it "
+        '"Verifier <short title>") and put its Grid finding id in the task, e.g. "Verify '
+        'Grid finding fnd_...". Senko attaches the full brief (what the original Striker did, '
+        "facts, traffic) for you. Use wait_for_agents between them. Do not start a Planner "
+        "or Strikers and do no other testing for this request. Reports a Verifier files "
+        "while verifying are already verified: do not send another Verifier for them. When "
+        "every verdict is in, end with finish_scan. It replaces your earlier final report, "
+        "so give the whole report again with the verdicts worked in (a false positive "
+        "leaves the findings; a verified lead joins them)."
+    )
+
+
 __all__ = [
+    "BRIEF_DIR",
+    "BRIEF_DIR_ENV",
     "BRIEF_FILE",
+    "NOTE_ENV",
+    "NOTE_FILE",
     "QUEUE_REASON",
     "VERIFIABLE",
     "VERIFY_MODE",
@@ -276,4 +321,5 @@ __all__ = [
     "build_brief",
     "filed_reports",
     "find_striker",
+    "nexus_order",
 ]

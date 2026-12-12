@@ -1755,15 +1755,21 @@ def apply_worker_write(  # noqa: PLR0911 - one return per kind of write
         return _sentinel_verdict(board, task, payload)
     if kind == "verify":
         verdict = str(payload.get("verdict") or "inconclusive")
+        evidence = _clip(payload.get("evidence"), 8000)
         found = board.verify_finding(run_id, str(payload.get("report_id") or ""), verdict)
+        picked = board.get_finding(str(payload.get("finding_id") or "").strip())
+        if picked is not None and picked["run_id"] == run_id:
+            # A Grid finding the operator sent a Sentinel for (v0.9.0c).
+            mapped = verdict if verdict in ("verified", "false_positive") else "unverified"
+            found = board.set_verdict(picked["id"], mapped, note=evidence, verify_run_id=run_id)
         if found is None:
-            return {"success": False, "error": "no filed finding has that report id"}
+            return {"success": False, "error": "no finding has that report id or Grid id"}
         board.add_event(
             run_id,
             actor="verifier",
             kind="verify",
             summary=f"{found['title']}: {verdict.replace('_', ' ')}",
-            detail={"finding_id": found["id"], "evidence": _clip(payload.get("evidence"), 8000)},
+            detail={"finding_id": found["id"], "evidence": evidence},
         )
         return {"success": True, "finding_id": found["id"], "status": found["status"]}
     return {"success": False, "error": f"unknown write {kind}"}

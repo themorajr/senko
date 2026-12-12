@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Download, FileText, LayoutDashboard, Plus, Radio, Target as TargetIcon, Trash2 } from "lucide-react";
 import { api, SEVERITIES, type Dashboard, type Target, type Tenant } from "./api";
 import { Legend, SEV_COLOR, SeverityBadge, SeverityBars, SeverityChips, StackedRows, StatTile, Timeline } from "./charts";
-import { Button, Card, ErrorBox, StatusPill, cx } from "./ui";
+import { Button, Card, ErrorBox, StatusPill, TabBar, cx } from "./ui";
 
 export type TenantTab = "dashboard" | "targets";
 
@@ -81,27 +81,24 @@ export default function TenantPage({
       </div>
       <ErrorBox message={error} />
 
-      <div className="flex gap-1 border-b border-line">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => onTab(t.id)}
-            className={cx(
-              "-mb-px inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-sm",
-              tab === t.id ? "border-bolt text-bolt-bright" : "border-transparent text-slate-400 hover:text-white"
-            )}
-          >
-            <t.icon className="h-4 w-4" /> {t.label}
-            {t.id === "targets" && tenant && <span className="text-xs text-slate-500">{tenant.target_count}</span>}
-          </button>
-        ))}
-      </div>
+      <TabBar
+        active={tab}
+        onPick={onTab}
+        tabs={tabs.map((t) => ({
+          id: t.id,
+          label: t.label,
+          icon: t.icon,
+          extra: t.id === "targets" && tenant && <span className="text-xs text-slate-500">{tenant.target_count}</span>,
+        }))}
+      />
 
-      {tab === "dashboard" ? (
-        <DashboardTab tenantId={tenantId} onOpenTarget={onOpenTarget} onNewTarget={onNewTarget} />
-      ) : (
-        <TargetsTab tenantId={tenantId} onOpenTarget={onOpenTarget} />
-      )}
+      <div key={tab} className="senko-tab">
+        {tab === "dashboard" ? (
+          <DashboardTab tenantId={tenantId} onOpenTarget={onOpenTarget} onNewTarget={onNewTarget} />
+        ) : (
+          <TargetsTab tenantId={tenantId} onOpenTarget={onOpenTarget} />
+        )}
+      </div>
     </div>
   );
 }

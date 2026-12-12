@@ -106,6 +106,9 @@ export default function App() {
   if (!auth) return <div className="senko-backdrop min-h-full" />;
   if (!signedIn) return <LoginPage status={auth} onDone={setAuth} />;
 
+  // A new page fades in; switching tabs inside a page animates only the tab panel.
+  const pageKey = route.page === "tenant" || route.page === "target" ? `${route.page}:${route.id}` : route.page;
+
   return (
     <div className="flex min-h-full">
       <aside className="hidden w-60 shrink-0 border-r border-line bg-black/60 p-4 md:block">
@@ -147,11 +150,12 @@ export default function App() {
         <div className="flex items-center gap-2 border-b border-line px-4 py-3 md:hidden">
           <Zap className="h-5 w-5 text-bolt" />
           <span className="font-semibold">Senko</span>
-          <div className="ml-auto flex gap-3 text-sm">
-            <button onClick={() => go({ page: "tenants" })}>Tenants</button>
-            <button onClick={() => go({ page: "skills" })}>Skills</button>
-            <button onClick={() => go({ page: "settings" })}>Settings</button>
-            <button onClick={() => go({ page: "security" })}>Security</button>
+          <div className="ml-auto flex min-w-0 gap-3 overflow-x-auto whitespace-nowrap text-sm [scrollbar-width:none]">
+            {nav.map((item) => (
+              <button key={item.id} onClick={() => go({ page: item.id })} className={item.active ? "text-bolt-bright" : "text-slate-300"}>
+                {item.id === "settings" ? "Settings" : item.label}
+              </button>
+            ))}
           </div>
         </div>
         {!auth.enabled && route.page !== "security" && (
@@ -163,7 +167,7 @@ export default function App() {
             No admin password: anyone who can reach this port can use Senko. Set one on the Security page.
           </button>
         )}
-        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
+        <div key={pageKey} className="senko-page mx-auto max-w-6xl px-4 py-8 sm:px-8">
           {route.page === "tenants" && <TenantsPage onOpen={(id) => go({ page: "tenant", id, tab: "dashboard" })} />}
           {route.page === "tenant" && (
             <TenantPage

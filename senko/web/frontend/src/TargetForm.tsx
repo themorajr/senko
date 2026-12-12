@@ -288,7 +288,7 @@ export function TargetFields({
         <input className={inputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Customer portal" />
       </Field>
 
-      <div className="grid gap-5 md:grid-cols-[1fr_1fr_170px_150px]">
+      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_170px_150px]">
         <Field label="Guard template" hint={guardInfo?.description} problems={problems} name="guard_template">
           <select className={inputClass} value={form.guard} onChange={(e) => set({ guard: e.target.value })}>
             {meta?.guard_templates.map((g) => (

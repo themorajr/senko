@@ -832,7 +832,8 @@ export interface BoardFinding {
   verdict_note?: string;
   verified_at?: string | null;
   verify_run_id?: string;
-  verify_run?: { id: string; status: string; pause_reason: string; cost_usd: number | null; budget_usd: number | null } | null;
+  /** in_run (v0.9.0c): the Sentinel works inside this mission run, not a run of its own. */
+  verify_run?: { id: string; status: string; pause_reason: string; cost_usd: number | null; budget_usd: number | null; in_run?: boolean } | null;
   /** True when a Sentinel can be sent now (suspected or reported, none on it). */
   verifiable?: boolean;
 }

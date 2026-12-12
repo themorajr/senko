@@ -144,16 +144,22 @@ from senko.api.toolbox import MAX_TOOLS, ToolError, ToolLibrary, agent_line, age
 from senko.api.traffic import get_request as traffic_request
 from senko.api.traffic import list_traffic
 from senko.api.verify import (
+    BRIEF_DIR,
+    BRIEF_DIR_ENV,
     BRIEF_FILE,
+    NOTE_ENV,
+    NOTE_FILE,
     QUEUE_REASON,
     VERIFIABLE,
     VERIFY_MODE,
     VERIFY_TURNS,
     build_brief,
+    nexus_order,
 )
 from senko.api.window import describe as describe_window
 from senko.api.window import in_window, normalize_window
 from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
+from strix.core.paths import runtime_state_dir
 from strix.core.scope_guard import TEMPLATES
 from strix.interface.viewer.transcript import (
     build_run_state,
@@ -387,6 +393,7 @@ class WorkerLeadIn(BaseModel):
 class WorkerVerifyIn(BaseModel):
     # Mission Sentinels name the filed report; an on-demand Sentinel's task names its finding.
     report_id: str = Field(default="", max_length=100)
+    finding_id: str = Field(default="", max_length=64)  # a Grid finding (v0.9.0c)
     verdict: Literal["verified", "false_positive", "inconclusive", "unverified"]
     evidence: str = Field(max_length=8000)
     summary: str = Field(default="", max_length=2000)
@@ -663,9 +670,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             if run["mode"] == "mission":
                 # Filed reports join the board (search, dedup); close the session task.
                 try:
-                    filed = missions.sync_session(run, run_dir, status)
+                    filed = _unchecked(run, missions.sync_session(run, run_dir, status))
                     if filed and code is None and run_dir is not None:
                         _send_verifier(run_dir, filed)
+                    if status is not None:
+                        _close_in_run_sentinels(run, status)
                     marks = missions.verification(run["id"])
                     findings = [
                         {**f, "verification": marks.get(str(f.get("id")), "reported")}
@@ -682,6 +691,36 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                     logger.exception("verify run sync failed for %s", run["id"])
             store.update_run(run["id"], **updates)
             notifier.run_changed(run, updates)
+
+    def _unchecked(run: dict[str, Any], filed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Filed reports that still need a Verifier: not one a Sentinel filed itself."""
+        if not filed:
+            return filed
+        checked = {
+            ref.rpartition(":")[2]
+            for f in board.findings(run["id"])
+            if f.get("verify_run_id") == run["id"] or f.get("verdict")
+            for ref in str(f.get("report_ref") or "").split()
+        }
+        return [v for v in filed if str(v.get("id")) not in checked]
+
+    def _close_in_run_sentinels(run: dict[str, Any], status: str) -> None:
+        """The run ended: Grid findings still waiting for its Sentinel become unverified."""
+        for finding in board.findings(run["id"]):
+            if finding.get("verify_run_id") == run["id"] and not finding.get("verdict"):
+                why = "the run was stopped" if status == "stopped" else f"the run {status}"
+                board.set_verdict(
+                    finding["id"],
+                    "unverified",
+                    note=f"No verdict: {why} before the Sentinel ended.",
+                )
+                board.add_event(
+                    run["id"],
+                    actor="verifier",
+                    kind="verify",
+                    summary=f"{finding['title']}: unverified ({why})",
+                    detail={"finding_id": finding["id"], "on_demand": True},
+                )
 
     def _send_verifier(run_dir: Path, filed: list[dict[str, Any]]) -> None:
         """Tell Main about newly filed findings so it sends a Verifier (STEP 7C-2)."""
@@ -978,7 +1017,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.9.0b", lifespan=lifespan)
+    app = FastAPI(title="Senko API", version="0.9.0c", lifespan=lifespan)
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs
@@ -1594,25 +1633,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             grid = grids[run["id"]].get(fid)
             if grid is None:
                 continue
-            child = by_id.get(str(grid.get("verify_run_id") or ""))
-            busy = child is not None and child["status"] in _ACTIVE
-            row["sentinel"] = {
-                "run_id": run["id"],
-                "finding_id": grid["id"],
-                "verdict": grid.get("verdict") or "",
-                "verifiable": grid["status"] in VERIFIABLE and not busy,
-                "verify_run": (
-                    {
-                        "id": child["id"],
-                        "status": child["status"],
-                        "pause_reason": child.get("pause_reason") or "",
-                        "cost_usd": child.get("cost_usd"),
-                        "budget_usd": child.get("budget_usd"),
-                    }
-                    if child
-                    else None
-                ),
-            }
+            info = _sentinel_info(grid, by_id.get(str(grid.get("verify_run_id") or "")))
+            row["sentinel"] = {"run_id": run["id"], "finding_id": grid["id"], **info}
 
     @app.put("/api/targets/{target_id}/findings/{fkey}/status")
     def set_finding_status(target_id: str, fkey: str, body: FindingStatusIn) -> dict[str, Any]:
@@ -1792,8 +1814,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             raise HTTPException(status_code=500, detail="the run could not start") from exc
         return store.get_run(run["id"]) or run
 
-    def _launch(run: dict[str, Any], target: dict[str, Any]) -> None:
-        """Start (or, with a run dir from an earlier start, resume) a classic/mission run."""
+    def _launch(run: dict[str, Any], target: dict[str, Any], note: str = "") -> None:
+        """Start (or, with a run dir from an earlier start, resume) a classic/mission run.
+
+        ``note``: an order for the root agent when a resumed run starts (v0.9.0c).
+        """
         llm = get_profile(target.get("llm_profile_id")) or llm_settings()
         auth = store.get_target_auth(target["id"])
         workdir = data / "runs" / run["id"]
@@ -1812,7 +1837,11 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         )
         save_redactions(spec.workdir, secret_values(auth))
         spec.env.update(skills_env(data, disabled_skills()))
+        if note and resume:
+            spec.files[NOTE_FILE] = note
+            spec.env[NOTE_ENV] = str(spec.workdir / NOTE_FILE)
         if run["mode"] == "mission":
+            spec.env[BRIEF_DIR_ENV] = str(spec.workdir / BRIEF_DIR)
             missions.start_session(run, target, spec)
         elif run["mode"] == VERIFY_MODE:
             _verify_session(run, spec)
@@ -1820,9 +1849,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         fields: dict[str, Any] = {"handle": handle, "status": "running", "pause_reason": ""}
         if not run.get("started_at"):
             fields["started_at"] = now()
+        if run.get("ended_at"):
+            fields.update(ended_at=None, exit_code=None, error=None)
         store.update_run(run["id"], **fields)
         if resume and run["mode"] == "mission":
-            board.add_event(run["id"], actor="main", kind="resume", summary="Run resumed.")
+            why = f"Run resumed for {ROLE_LABELS['verifier']}s." if note else "Run resumed."
+            board.add_event(run["id"], actor="main", kind="resume", summary=why)
 
     @app.get("/api/targets/{target_id}/runs")
     def target_runs(target_id: str) -> list[dict[str, Any]]:
@@ -1936,6 +1968,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         store.update_run(run["id"], **updates)
         if run["mode"] == "mission":
             missions.sync_session(run, None, status)
+            _close_in_run_sentinels(run, status)
         notifier.run_changed(run, updates)
 
     @app.post("/api/runs/{run_id}/pause")
@@ -2488,21 +2521,35 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         runs = {r["id"]: r for r in store.list_runs(target_id=run["target_id"])}
         for finding in snap["findings"]:
             child = runs.get(str(finding.get("verify_run_id") or ""))
-            finding["verify_run"] = (
+            finding.update(_sentinel_info(finding, child))
+        return dict(masked(run_id, snap))
+
+    def _sentinel_info(finding: dict[str, Any], child: dict[str, Any] | None) -> dict[str, Any]:
+        """A Grid finding's Sentinel: its run, whether it is busy, whether it can get one.
+
+        Since v0.9.0c a mission run's Sentinel works inside the run itself
+        (``in_run``): it is busy while the run is active and no verdict came yet.
+        """
+        in_run = child is not None and child["id"] == finding["run_id"]
+        busy = child is not None and child["status"] in _ACTIVE
+        if in_run and finding.get("verdict"):
+            busy = False
+        return {
+            "verdict": finding.get("verdict") or "",
+            "verifiable": finding["status"] in VERIFIABLE and not busy,
+            "verify_run": (
                 {
                     "id": child["id"],
-                    "status": child["status"],
+                    "status": child["status"] if busy or not in_run else "completed",
                     "pause_reason": child.get("pause_reason") or "",
-                    "cost_usd": child.get("cost_usd"),
-                    "budget_usd": child.get("budget_usd"),
+                    "cost_usd": None if in_run else child.get("cost_usd"),
+                    "budget_usd": None if in_run else child.get("budget_usd"),
+                    "in_run": in_run,
                 }
                 if child
                 else None
-            )
-            finding["verifiable"] = finding["status"] in VERIFIABLE and not (
-                child and child["status"] in _ACTIVE
-            )
-        return dict(masked(run_id, snap))
+            ),
+        }
 
     @app.post("/api/runs/{run_id}/board/tasks", status_code=201)
     def add_board_task(run_id: str, body: BoardTaskIn) -> dict[str, Any]:
@@ -2566,6 +2613,87 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         art["content"] = text[-limit:]
         return dict(masked(run_id, art))
 
+    def _sentinel_in_run(
+        run: dict[str, Any],
+        target: dict[str, Any],
+        finding: dict[str, Any],
+        body: VerifyIn | None,
+    ) -> dict[str, Any]:
+        """v0.9.0c: Nexus sends the Sentinel inside the original mission run.
+
+        A running run gets the order through Thunderline's inbox; a paused one gets it
+        when it resumes; an ended one is resumed (its agents come back from their saved
+        sessions) with the order. No new run appears on the Runs tab.
+        """
+        if finding.get("verify_run_id") == run["id"] and not finding.get("verdict"):
+            raise HTTPException(status_code=409, detail="a Sentinel is already on this finding")
+        workdir = data / "runs" / run["id"]
+        run_dir = find_run_dir(workdir)
+        if run_dir is None or not (runtime_state_dir(run_dir) / "agents.json").is_file():
+            raise HTTPException(
+                status_code=409, detail="the run's agent files are gone, so it cannot continue"
+            )
+        ended = run["status"] not in _ACTIVE
+        if run["status"] in ("queued", "pausing", "stopping"):
+            raise HTTPException(status_code=409, detail=f"the run is {run['status']}; try again")
+        if ended:
+            busy = [
+                r
+                for r in store.list_runs(target_id=target["id"])
+                if r["id"] != run["id"] and r["status"] in _ACTIVE
+            ]
+            if busy:
+                raise HTTPException(
+                    status_code=409,
+                    detail="another run is busy on this target; verify when it ends",
+                )
+            window = target.get("test_window")
+            if not in_window(window):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"outside the test window {describe_window(window)}",
+                )
+            llm = get_profile(target.get("llm_profile_id")) or llm_settings()
+            if not llm.get("gateway_url") and not llm.get("api_key"):
+                raise HTTPException(
+                    status_code=422, detail=f"configure LLM profile '{llm['name']}' first"
+                )
+        briefs = workdir / BRIEF_DIR
+        briefs.mkdir(parents=True, exist_ok=True)
+        (briefs / f"{finding['id']}.md").write_text(
+            build_brief(board, run, finding, [run_dir], in_run=True), encoding="utf-8"
+        )
+        order = nexus_order([finding])
+        board.mark_verifying(finding["id"], run["id"])
+        board.add_event(
+            run["id"],
+            actor="operator",
+            kind="verify",
+            summary=f"Asked {NEXUS} for a {ROLE_LABELS['verifier']}: {finding['title']}",
+            detail={"finding_id": finding["id"], "in_run": True},
+        )
+        if not ended:
+            queue_item(
+                run_dir,
+                {"kind": "steer", "agent_id": None, "message": order},
+                prefix="st",
+                wait_seconds=0,
+            )
+            return store.get_run(run["id"]) or run
+        budget = float(run.get("budget_usd") or 0)
+        if budget > 0:
+            extra = body.budget_usd if body and body.budget_usd is not None else None
+            extra = extra if extra and extra > 0 else max(budget * 0.2, 1.0)
+            spent = float(run.get("cost_usd") or 0)
+            store.update_run(run["id"], budget_usd=round(max(budget, spent) + extra, 2))
+        try:
+            _launch(store.get_run(run["id"]) or run, target, note=order)
+        except Exception as exc:
+            logger.exception("run %s could not resume for a Sentinel", run["id"])
+            board.set_verdict(finding["id"], "unverified", note="The run could not resume.")
+            raise HTTPException(status_code=500, detail="the run could not resume") from exc
+        return store.get_run(run["id"]) or run
+
     @app.post("/api/runs/{run_id}/board/findings/{finding_id}/verify", status_code=201)
     def verify_board_finding(
         run_id: str, finding_id: str, body: VerifyIn | None = None
@@ -2585,6 +2713,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
                 status_code=409, detail=f"the finding is already {finding['status']}"
             )
         target = _target_or_404(parent["target_id"])
+        if parent["mode"] == "mission":
+            return _sentinel_in_run(parent, target, finding, body)
         siblings = store.list_runs(target_id=target["id"])
         if any(
             r["mode"] == VERIFY_MODE

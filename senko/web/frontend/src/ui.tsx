@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import type { Problem } from "./api";
 
@@ -30,7 +30,7 @@ export function Field({
     <label className="block space-y-1.5">
       <span className="text-sm font-medium text-slate-200">{label}</span>
       {children}
-      {hint && errors.length === 0 && <span className="block text-xs text-slate-500">{hint}</span>}
+      {hint && errors.length === 0 && <span className="block text-xs text-slate-500 [overflow-wrap:anywhere]">{hint}</span>}
       {errors.map((e, i) => (
         <span key={i} className="block text-xs text-red-400">
           {e.message}
@@ -248,6 +248,92 @@ export function Combobox({
             </li>
           )}
         </ul>
+      )}
+    </div>
+  );
+}
+
+export type TabItem<T extends string> = {
+  id: T;
+  label: ReactNode;
+  icon?: ComponentType<{ className?: string }>;
+  extra?: ReactNode;
+};
+
+/** A tab bar that scrolls sideways when it does not fit and slides its underline
+ *  to the active tab (v0.9.0c). The active tab scrolls into view. */
+export function TabBar<T extends string>({
+  tabs,
+  active,
+  onPick,
+  className,
+}: {
+  tabs: readonly TabItem<T>[];
+  active: T;
+  onPick: (id: T) => void;
+  className?: string;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [line, setLine] = useState<{ left: number; width: number } | null>(null);
+  // Which ends hide more tabs: they fade out so it is clear the bar scrolls.
+  const [more, setMore] = useState({ left: false, right: false });
+  const edges = () => {
+    const el = bar.current;
+    if (el) setMore({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+  };
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = bar.current?.querySelector<HTMLElement>(`[data-tab="${active}"]`);
+      if (!el) return;
+      setLine({ left: el.offsetLeft, width: el.offsetWidth });
+      const box = bar.current!;
+      if (el.offsetLeft < box.scrollLeft || el.offsetLeft + el.offsetWidth > box.scrollLeft + box.clientWidth) {
+        box.scrollTo({ left: el.offsetLeft - 24, behavior: "smooth" });
+      }
+      edges();
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    if (bar.current) ro.observe(bar.current);
+    return () => ro.disconnect();
+  }, [active, tabs.length]);
+  const fade =
+    more.left && more.right
+      ? "[mask-image:linear-gradient(to_right,transparent,black_40px,black_calc(100%-40px),transparent)]"
+      : more.right
+        ? "[mask-image:linear-gradient(to_right,black_calc(100%-48px),transparent)]"
+        : more.left
+          ? "[mask-image:linear-gradient(to_right,transparent,black_48px)]"
+          : "";
+  return (
+    <div
+      ref={bar}
+      role="tablist"
+      onScroll={edges}
+      className={cx("relative flex overflow-x-auto border-b border-line [scrollbar-width:none]", fade, className)}
+    >
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          role="tab"
+          aria-selected={t.id === active}
+          data-tab={t.id}
+          onClick={() => onPick(t.id)}
+          className={cx(
+            "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2 text-sm font-medium active:scale-100",
+            t.id === active ? "text-white" : "text-slate-400 hover:text-slate-200"
+          )}
+        >
+          {t.icon && <t.icon className="h-4 w-4" />} {t.label}
+          {t.extra}
+        </button>
+      ))}
+      {line && (
+        <span
+          aria-hidden
+          className="senko-tab-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-bolt shadow-[0_0_8px_rgba(31,182,255,0.7)]"
+          style={{ transform: `translateX(${line.left}px)`, width: line.width }}
+        />
       )}
     </div>
   );

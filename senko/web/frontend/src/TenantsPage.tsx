@@ -69,7 +69,7 @@ export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }
         <Card className="text-center text-sm text-slate-400">No tenants yet. Add your first client.</Card>
       )}
 
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="senko-stagger grid gap-3 md:grid-cols-2">
         {tenants?.map((t) => (
           <button
             key={t.id}
@@ -77,18 +77,18 @@ export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }
             className="group rounded-xl border border-line bg-panel p-5 text-left transition-colors hover:border-bolt/60"
           >
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-bolt/10 text-bolt">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-bolt/10 text-bolt">
                 <Building2 className="h-4.5 w-4.5" />
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium text-white group-hover:text-bolt-bright">{t.name}</p>
-                <p className="text-xs text-slate-500">
+                <p className="truncate text-xs text-slate-500">
                   {t.target_count} targets · {t.run_count} runs
                   {t.last_activity && ` · last ${new Date(t.last_activity).toLocaleDateString()}`}
                 </p>
               </div>
               {t.active_runs > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-bolt/40 bg-bolt/10 px-2 py-0.5 text-xs text-bolt-bright">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-bolt/40 bg-bolt/10 px-2 py-0.5 text-xs text-bolt-bright">
                   <Radio className="h-3 w-3" /> {t.active_runs} running
                 </span>
               )}

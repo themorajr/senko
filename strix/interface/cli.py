@@ -2,10 +2,12 @@ import asyncio
 import atexit
 import contextlib
 import logging
+import os
 import signal
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from rich.console import Console
@@ -41,6 +43,21 @@ from .utils import (
 
 
 logger = logging.getLogger(__name__)
+
+
+def _senko_resume_note() -> str:
+    """Senko: an order for the root agent when an ended run is resumed (v0.9.0c).
+
+    Senko writes it when the operator sends a Sentinel into a finished mission run.
+    Unlike ``--instruction`` it leaves the run's stored instruction alone.
+    """
+    path = os.environ.get("SENKO_RESUME_NOTE_FILE", "").strip()
+    if not path:
+        return ""
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def _resolve_sandbox_image() -> str:
@@ -112,7 +129,8 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),
-        "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
+        "resume_instruction": getattr(args, "user_explicit_instruction", None)
+        or _senko_resume_note(),
     }
 
     report_state = ReportState(args.run_name)
