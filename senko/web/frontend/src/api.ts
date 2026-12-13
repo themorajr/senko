@@ -37,6 +37,15 @@ export interface AuthStatus {
   open_allowed: boolean;
 }
 
+/** Acceptable Use Policy acceptance (ACCEPTABLE_USE.md). Runs cannot start until accepted. */
+export interface AupStatus {
+  version: string;
+  accepted: boolean;
+  accepted_at: string | null;
+  /** SENKO_AUP_ACCEPTED=1 on the server. */
+  env_managed: boolean;
+}
+
 export interface TrafficRow {
   id: string;
   seq: number;
@@ -728,6 +737,8 @@ export const api = {
   logout: () => call<AuthStatus>("POST", "/api/auth/logout"),
   setPassword: (current: string, next: string, setupToken = "") =>
     call<AuthStatus>("PUT", "/api/auth/password", { current, new: next, setup_token: setupToken }),
+  aup: () => call<AupStatus>("GET", "/api/aup"),
+  acceptAup: (version: string) => call<AupStatus>("POST", "/api/aup/accept", { version, agree: true }),
   clearPassword: (current: string) => call<AuthStatus>("DELETE", "/api/auth/password", { current }),
   targetRegister: (id: string) =>
     call<{ run_id: null; view: "all"; findings: Finding[] }>("GET", `/api/targets/${id}/findings?view=all`),

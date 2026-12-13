@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { KeyRound, LogOut, Lock, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
 import { api, ApiError, type AuthStatus, type Problem } from "./api";
 import { Button, Card, ErrorBox, Field, PageHeader, inputClass } from "./ui";
+import { AupNote } from "./Aup";
 
 /** Full-screen first-password setup, shown while the server has no admin password. */
 function SetupForm({ status, onDone }: { status: AuthStatus; onDone: (s: AuthStatus) => void }) {
@@ -67,6 +68,7 @@ function SetupForm({ status, onDone }: { status: AuthStatus; onDone: (s: AuthSta
       <p className="text-xs text-slate-500">
         Or set <code>SENKO_ADMIN_PASSWORD</code> in <code>.env</code> and run <code>docker compose up -d</code>.
       </p>
+      <AupNote className="border-t border-line pt-4" />
     </form>
   );
 }
@@ -129,6 +131,7 @@ export function LoginPage({ status, onDone }: { status: AuthStatus; onDone: (s: 
         <Button type="submit" disabled={busy || !password}>
           <Lock className="h-4 w-4" /> {busy ? "Checking…" : "Sign in"}
         </Button>
+        <AupNote className="border-t border-line pt-4" />
       </form>
     </div>
   );

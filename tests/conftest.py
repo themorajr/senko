@@ -67,5 +67,9 @@ def _isolate_approval_history(
 
 @pytest.fixture(autouse=True)
 def _senko_open_api(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Senko API tests run without an admin password (v0.8.1 locks the API otherwise)."""
+    """Senko API tests run without an admin password (v0.8.1 locks the API otherwise).
+
+    They also count the Acceptable Use Policy as accepted, so runs can start.
+    """
     monkeypatch.setenv("SENKO_ALLOW_NO_PASSWORD", "1")
+    monkeypatch.setenv("SENKO_AUP_ACCEPTED", "1")

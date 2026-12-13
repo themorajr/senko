@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import re
@@ -57,7 +58,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from senko.api import guards, websearch
+from senko.api import guards, terms, websearch
 from senko.api.admin import COOKIE as SESSION_COOKIE
 from senko.api.admin import AdminAuth, AdminError, needs_login
 from senko.api.assets import build_assets
@@ -429,6 +430,11 @@ class RunStartIn(BaseModel):
     # "blackboard": tasks on a shared board, one Strix worker per task (STEP 7A);
     # "mission": one Strix session, Main -> one Planner -> a few workers (STEP 7B-2).
     mode: Literal["mission", "strix", "blackboard"] = "strix"
+
+
+class AupIn(BaseModel):
+    version: str = Field(max_length=40)
+    agree: bool = False
 
 
 class LoginIn(BaseModel):
@@ -1447,6 +1453,25 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         _set_cookie(request, response)
         return {**admin.status(None), "authenticated": True}
 
+    # -- acceptable use policy ------------------------------------------------
+
+    @app.get("/api/aup")
+    def aup_status() -> dict[str, Any]:
+        return terms.status(store)
+
+    @app.post("/api/aup/accept")
+    def aup_accept(body: AupIn, request: Request) -> dict[str, Any]:
+        if not body.agree:
+            raise HTTPException(status_code=422, detail="Tick the box to accept the policy.")
+        try:
+            return terms.accept(store, body.version, _client(request))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    def _require_aup() -> None:
+        if not terms.status(store)["accepted"]:
+            raise HTTPException(status_code=403, detail=terms.NOT_ACCEPTED)
+
     @app.post("/api/auth/logout")
     def logout(response: Response) -> dict[str, Any]:
         response.delete_cookie(SESSION_COOKIE, path="/")
@@ -2277,6 +2302,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     @app.post("/api/targets/{target_id}/runs", status_code=201)
     def start_run(target_id: str, body: RunStartIn | None = None) -> dict[str, Any]:
         """Start a run. ``budget_usd`` overrides the target's budget (0 = unlimited)."""
+        _require_aup()
         target = _target_or_404(target_id)
         budget = body.budget_usd if body and body.budget_usd is not None else None
         if budget is None:
@@ -2360,6 +2386,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             worker=run["mode"] == VERIFY_MODE,
         )
         save_redactions(spec.workdir, secret_values(auth))
+        spec.files[terms.RUN_FILE] = json.dumps(terms.run_record(store), indent=2)
         spec.env.update(skills_env(data, disabled_skills()))
         spec.env.update(search_env(api_style(llm) == "openrouter"))
         spec.env.update(_failover_env(target, run["model"]))
@@ -3377,6 +3404,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         target's scope guard, test window and (unless given) budget. It waits while
         another run is busy on the target; Sentinels go one at a time.
         """
+        _require_aup()
         parent = _board_run(run_id, read=True)
         finding = board.get_finding(finding_id)
         if finding is None or finding["run_id"] != run_id:
@@ -3776,6 +3804,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         sets the finding's status: still present -> open, fixed -> fixed, inconclusive ->
         stays retest; its requests become the finding's new evidence.
         """
+        _require_aup()
         target = _target_or_404(target_id)
         row = _register_row(target_id, fkey)
         if row is None:

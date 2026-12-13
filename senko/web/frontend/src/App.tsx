@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bell, BookOpen, Building2, LogOut, PanelLeftClose, PanelLeftOpen, Search, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
-import { api, LOGIN_EVENT, type AuthStatus, type Meta } from "./api";
+import { Bell, BookOpen, Building2, LogOut, Scale, PanelLeftClose, PanelLeftOpen, Search, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
+import { api, LOGIN_EVENT, type AupStatus, type AuthStatus, type Meta } from "./api";
+import { AupDialog, AupGate } from "./Aup";
 import SecurityPage, { LoginPage } from "./SecurityPage";
 import GuardTemplatesPage from "./GuardTemplatesPage";
 import LlmSettingsPage from "./LlmSettingsPage";
@@ -127,6 +128,19 @@ export default function App() {
     if (signedIn) api.meta().then(setMeta).catch(() => undefined);
   }, [signedIn]);
 
+  // Acceptable Use Policy: accepted once before the first run (the API refuses runs until then).
+  const [aup, setAup] = useState<AupStatus | null>(null);
+  const [aupChecked, setAupChecked] = useState(false);
+  const [aupOpen, setAupOpen] = useState(false);
+  useEffect(() => {
+    if (!signedIn) return;
+    api
+      .aup()
+      .then(setAup)
+      .catch(() => setAup(null))
+      .finally(() => setAupChecked(true));
+  }, [signedIn]);
+
   // The main column scrolls (not the window): a new page, also one reached with Back, starts at the top.
   const scrollKey = route.page === "tenant" || route.page === "target" ? `${route.page}:${route.id}` : route.page;
   useEffect(() => {
@@ -156,6 +170,8 @@ export default function App() {
 
   if (!auth) return <div className="senko-backdrop min-h-full" />;
   if (!signedIn) return <LoginPage status={auth} onDone={setAuth} />;
+  if (!aupChecked) return <div className="senko-backdrop min-h-full" />;
+  if (aup && !aup.accepted) return <AupGate status={aup} onAccepted={setAup} />;
 
   // A new page fades in; switching tabs inside a page animates only the tab panel.
   const pageKey = scrollKey;
@@ -283,11 +299,21 @@ export default function App() {
           >
             {rail ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />} {!rail && "Collapse"}
           </button>
+          <button
+            onClick={() => setAupOpen(true)}
+            title={rail ? "Acceptable use" : undefined}
+            aria-label="Acceptable use"
+            className={cx("flex w-full items-center gap-2.5 rounded-lg py-2 text-sm text-slate-500 hover:bg-white/[0.04] hover:text-white", rail ? "justify-center" : "px-3")}
+          >
+            <Scale className="h-4 w-4" /> {!rail && "Acceptable use"}
+          </button>
           {!rail && (
             <p className="px-3 pt-2 text-[11px] leading-relaxed text-slate-600">
               Modified by Kaolat
               <br />
               Based on Strix (Apache-2.0)
+              <br />
+              Authorized testing only
             </p>
           )}
         </div>
@@ -365,6 +391,7 @@ export default function App() {
         </div>
       </main>
       <Toasts onOpenTarget={(id, tab) => go({ page: "target", id, tab })} />
+      {aupOpen && <AupDialog onClose={() => setAupOpen(false)} />}
       <CommandPalette open={palette} onClose={() => setPalette(false)} onJump={jump} />
       <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
     </div>
