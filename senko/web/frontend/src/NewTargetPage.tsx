@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { FileText, Rocket, Wand2 } from "lucide-react";
+import { FileText, Rocket, Scale, Wand2 } from "lucide-react";
 import { api, ApiError, type LlmProfiles, type Meta, type Problem } from "./api";
 import { TargetFields, draftFrom, emptyForm, formFrom, profileOf, type TargetForm } from "./TargetForm";
 import { Button, Card, ErrorBox, Field, PageHeader, inputClass } from "./ui";
+import { AUP_URL } from "./Aup";
 
 const EXAMPLE = `Pentest the customer portal before release.
 
@@ -147,6 +148,18 @@ export default function NewTargetPage({
           <TargetFields form={form} set={set} meta={meta} profiles={profiles} problems={problems} tenantId={tenantId} />
 
           <ErrorBox message={error} />
+
+          <p className="flex items-start gap-2 text-xs leading-relaxed text-slate-500">
+            <Scale className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden />
+            <span>
+              Add only targets you own or have written permission to test, and keep the scope within that permission. You are responsible for every run
+              under the{" "}
+              <a href={AUP_URL} target="_blank" rel="noreferrer" className="text-slate-400 underline decoration-slate-600 underline-offset-2 hover:text-bolt-bright">
+                Acceptable Use Policy
+              </a>
+              .
+            </span>
+          </p>
 
           <div className="senko-actionbar flex flex-wrap gap-2">
             <Button kind="ghost" onClick={() => submit(false)} disabled={busy}>

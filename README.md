@@ -21,6 +21,12 @@ the browser.
 
 </div>
 
+> [!CAUTION]
+> **Authorized use only.** Senko attacks the systems you point it at. Use it only on systems you
+> own or have written permission to test. You are responsible for how you use it, and the authors
+> accept no liability for misuse or damage. Read the
+> [Disclaimer and Acceptable Use Policy](ACCEPTABLE_USE.md) before your first run.
+
 ---
 
 ## 💡 Why Senko
@@ -90,7 +96,7 @@ docker compose logs api
 
 Then:
 
-1. Choose an admin password.
+1. Choose an admin password and accept the [Acceptable Use Policy](ACCEPTABLE_USE.md).
 2. Add your LLM key under **LLM settings**.
 3. Create a client under **Tenants**, add a target, and press **Start run**.
 
@@ -120,5 +126,15 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 If you share or build on Senko, keep both notices in LICENSE and NOTICE.
 
-> [!WARNING]
-> Only test systems you own or have written permission to test.
+## ⚖️ Disclaimer and acceptable use
+
+Senko is for authorized security testing only: systems you own, or systems whose owner gave you
+explicit written permission covering the targets, techniques and time window. Unauthorized
+testing is illegal in most countries (in Thailand under the Computer-Related Crime Act B.E. 2550).
+
+Senko is provided "as is", without warranty (Apache-2.0 sections 7 and 8). Its findings come from
+AI agents and can be wrong or incomplete. The authors and contributors of Senko and Strix do not
+endorse any use of it and are not liable for misuse, damage or data loss caused by anyone using
+it. The web UI asks you to accept the policy once before the first run.
+
+Full text: [ACCEPTABLE_USE.md](ACCEPTABLE_USE.md).

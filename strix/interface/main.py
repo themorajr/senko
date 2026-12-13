@@ -339,6 +339,10 @@ def _print_cli_error(message: str) -> None:
     )
 
 
+AUTHORIZED_USE_NOTICE = (
+    "Authorized use only: test only systems you own or have written permission to test. "
+    "See ACCEPTABLE_USE.md."
+)
 HEADLESS_HINT = "If Senko runs without a terminal (CI, nohup, pipes), pass -n to run headless."
 
 
@@ -463,6 +467,9 @@ def main() -> None:
 
     args = parse_arguments()
     _fall_back_to_headless(args)
+
+    if not args.non_interactive:
+        Console().print(AUTHORIZED_USE_NOTICE, style="dim")
 
     start_background_check()
     if not args.non_interactive and prompt_update_if_available(Console()):

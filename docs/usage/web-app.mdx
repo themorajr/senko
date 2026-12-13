@@ -46,19 +46,22 @@ Put any of these in a `.env` file next to `docker-compose.yml`, then run `docker
 
 1. **Admin password**: the UI is locked until it has one. Open it, enter the setup token from
    `docker compose logs api` and choose a password (or set `SENKO_ADMIN_PASSWORD` in `.env`, which wins).
-2. **LLM Settings**: gateway URL and API key, **Fetch models**, pick a default model. Several
+2. **Acceptable Use Policy**: right after you sign in for the first time, Senko asks you to accept
+   the [Disclaimer and Acceptable Use Policy](https://github.com/themorajr/senko/blob/main/ACCEPTABLE_USE.md)
+   (authorized testing only). No run can start until it is accepted. See [Acceptable use](#acceptable-use).
+3. **LLM Settings**: gateway URL and API key, **Fetch models**, pick a default model. Several
    profiles can be saved; OpenRouter gets provider routing and reasoning settings. Tick **Small
    model** for models with a small context window: an agent that fills its context renames itself
    "&lt;task&gt; #1", writes handover notes, and its parent starts "&lt;task&gt; #2" to continue.
    **Web search** (same page) gives the agents' `web_search` tool a provider. Default: the free
    **SearXNG** service that docker compose runs next to Senko (no API key; only run workers reach it).
    Alternatives: the run's OpenRouter key (OpenRouter's web plugin), Exa or Perplexity keys, or off.
-3. **Tenants → New tenant**: one tenant per client.
-4. **Add target**: Scope, Exclude, Guard template, Run level (Low 300 / Medium 800 / High 1500 turns
+4. **Tenants → New tenant**: one tenant per client.
+5. **Add target**: Scope, Exclude, Guard template, Run level (Low 300 / Medium 800 / High 1500 turns
    per agent, X-High runs until its required Goal is met), Budget (USD), and optionally Target
    Authentication (test account, cookies, TOTP), a Whitebox source folder and a Test window.
    **Guard templates** (menu) saves a guard mode + Exclude list + rules to apply to new targets.
-5. **Start run**. With a budget, the run pauses at 90% of it and asks whether to add budget (a preset
+6. **Start run**. With a budget, the run pauses at 90% of it and asks whether to add budget (a preset
    or your own amount) or to wrap up with what is left. With no answer in 30 minutes it wraps up.
 
 ## Run modes
@@ -136,6 +139,20 @@ tool with `based_on`). A short line in the Grid log says when a tool was saved o
 - Limits: 64 KB of source, 200 tools, 120 s per run (the agent may raise it to 600 s).
 - Using the library is optional for the agents: they reuse a tool only when it clearly fits, and
   give up on adapting one after two tries.
+
+## Acceptable use
+
+Senko is for authorized security testing only. The web UI asks the operator to accept the
+[Disclaimer and Acceptable Use Policy](https://github.com/themorajr/senko/blob/main/ACCEPTABLE_USE.md)
+once; until then the API refuses to start runs, Sentinel checks and retests (HTTP 403).
+
+- The acceptance is saved with its time and client address, and each run's work folder gets a copy
+  (`aup.json`), so every run can be traced back to it.
+- When the policy changes in a way that matters, its version changes and the UI asks again.
+- The full policy is linked from the side menu (**Acceptable use**), the sign-in screen and the
+  new-target form. Exported reports end with a disclaimer section.
+- Unattended setups can set `SENKO_AUP_ACCEPTED=1` in the api environment instead. Whoever sets it
+  accepts the policy for everyone using that instance.
 
 ## Admin password
 

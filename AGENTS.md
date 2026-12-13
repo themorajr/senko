@@ -90,6 +90,11 @@ contribute to this repository.
   on the WSTG tests by keywords (finding / reviewed / not seen) and lists the findings' CWEs (Coverage tab).
   `scripts/benchmark.py run tasks.json` runs black-box tasks (URL + description + flags) through the API
   and writes JSON + Markdown; `compare before.json after.json` diffs two runs of it.
+- Acceptable use: `ACCEPTABLE_USE.md` (Disclaimer + AUP). `senko/api/terms.py`: setting `aup` (version, time,
+  client address), `GET /api/aup`, `POST /api/aup/accept`; run, Sentinel and retest starts return 403 until the
+  current `AUP_VERSION` is accepted (or `SENKO_AUP_ACCEPTED=1`); each run's workdir gets `aup.json`. UI `Aup.tsx`
+  (one-time gate after sign-in, side-menu dialog, notes on sign-in and new-target). Reports end with a Disclaimer
+  section. Raise `AUP_VERSION` when the policy changes in a way that matters.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

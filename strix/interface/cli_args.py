@@ -106,6 +106,8 @@ Examples:
   senko --target ./my-project --workspace-file ./wordlist.txt
   senko --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
 
+Authorized use only: test only systems you own or have written permission to
+test. You are responsible for how you use Senko. See ACCEPTABLE_USE.md.
         """,
     )
 

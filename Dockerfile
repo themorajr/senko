@@ -34,7 +34,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
-COPY LICENSE NOTICE README.md ./
+COPY LICENSE NOTICE README.md ACCEPTABLE_USE.md ./
 COPY strix ./strix
 COPY senko ./senko
 COPY --from=web /build/static ./senko/web/static

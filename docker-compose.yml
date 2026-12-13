@@ -68,6 +68,8 @@ services:
       SENKO_SOURCES_DIR: /sources
       # Web UI password (optional). Empty = set it on the Security page instead.
       SENKO_ADMIN_PASSWORD: ${SENKO_ADMIN_PASSWORD:-}
+      # Set to 1 to accept ACCEPTABLE_USE.md for this instance instead of in the web UI.
+      SENKO_AUP_ACCEPTED: ${SENKO_AUP_ACCEPTED:-}
       SENKO_SOURCES_LABEL: ${SENKO_SOURCES:-./sources}
       # Discord alerts link back to the web UI at this address (or set it on the
       # Notifications page), e.g. http://senko.lan:8080
