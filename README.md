@@ -60,26 +60,6 @@ failover, and cap each run in USD.
 </tr>
 </table>
 
-### Dashboards per client
-
-Open findings by severity, a heatmap of the riskiest targets, the trend over time and every
-recent run, for each tenant.
-
-<img src="docs/images/readme/dashboard.gif" alt="Tenant list, then the Acme Retail dashboard: severity bars, heatmap per target and the vulnerability trend chart" width="960">
-
-### Findings, filtered and tracked
-
-Filter by text or severity, open a finding for its proof and evidence, set its status, or ask
-the Sentinel to retest it.
-
-<img src="docs/images/readme/findings.gif" alt="Findings tab: typing a filter, toggling severities, then opening a critical SQL injection finding and setting its status" width="960">
-
-### Jump anywhere with Ctrl + K
-
-Every tenant, target and page is one search away.
-
-<img src="docs/images/readme/palette.gif" alt="Command palette: typing north jumps to a Northwind Bank target, typing llm opens LLM settings" width="960">
-
 ## 🚀 Quick start
 
 You need Docker and an LLM API key.
