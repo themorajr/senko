@@ -201,7 +201,7 @@ export default function NotificationsPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="senko-actionbar flex flex-wrap items-center gap-2">
           <Button onClick={() => run("save")} disabled={busy !== null}>
             <Save className="h-4 w-4" /> {busy === "save" ? "Saving…" : "Save"}
           </Button>

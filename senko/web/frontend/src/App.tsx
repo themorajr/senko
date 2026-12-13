@@ -127,11 +127,16 @@ export default function App() {
     if (signedIn) api.meta().then(setMeta).catch(() => undefined);
   }, [signedIn]);
 
+  // The main column scrolls (not the window): a new page, also one reached with Back, starts at the top.
+  const scrollKey = route.page === "tenant" || route.page === "target" ? `${route.page}:${route.id}` : route.page;
+  useEffect(() => {
+    document.getElementById("senko-main")?.scrollTo(0, 0);
+  }, [scrollKey]);
+
   const go = (next: Route) => {
     setRoute(next);
     const hash = toHash(next);
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
-    window.scrollTo(0, 0);
   };
   const jump = (j: Jump) => go(j.page === "tenant" ? { page: "tenant", id: j.id, tab: "dashboard" } : j);
 
@@ -153,13 +158,13 @@ export default function App() {
   if (!signedIn) return <LoginPage status={auth} onDone={setAuth} />;
 
   // A new page fades in; switching tabs inside a page animates only the tab panel.
-  const pageKey = route.page === "tenant" || route.page === "target" ? `${route.page}:${route.id}` : route.page;
+  const pageKey = scrollKey;
 
   // Forms and settings read best at a set width; everything else uses the whole screen.
   const narrow = ["new-target", "settings", "notifications", "security", "guards"].includes(route.page);
 
   return (
-    <div className="flex min-h-full">
+    <div className="flex h-dvh overflow-hidden">
       <button
         onClick={() => document.getElementById("senko-main")?.focus()}
         className="sr-only z-[60] rounded-lg bg-bolt px-3 py-2 font-display text-sm font-semibold text-black focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:px-3 focus:py-2"
@@ -168,7 +173,7 @@ export default function App() {
       </button>
       <aside
         className={cx(
-          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-[#04060a]/90 backdrop-blur md:flex",
+          "hidden h-dvh shrink-0 flex-col border-r border-line bg-[#04060a]/90 backdrop-blur md:flex",
           rail ? "w-[68px] px-2.5 py-4" : "w-60 px-3 py-4"
         )}
       >
@@ -288,8 +293,8 @@ export default function App() {
         </div>
       </aside>
 
-      <main id="senko-main" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
-        <div className="sticky top-0 z-30 flex items-center gap-2 border-b border-line bg-ink/90 px-4 py-3 backdrop-blur md:hidden">
+      <main id="senko-main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-y-auto focus:outline-none">
+        <div className="sticky top-0 z-30 flex shrink-0 items-center gap-2 border-b border-line bg-ink/90 px-4 py-3 backdrop-blur md:hidden">
           <Zap className="h-5 w-5 text-bolt" />
           <span className="font-display font-bold">Senko</span>
           <button onClick={() => setPalette(true)} aria-label="Search and jump" className="ml-1 grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:text-white">
@@ -306,13 +311,21 @@ export default function App() {
         {!auth.enabled && route.page !== "security" && (
           <button
             onClick={() => go({ page: "security" })}
-            className="flex w-full items-center gap-2 border-b border-amber-500/25 bg-amber-500/[0.07] px-4 py-2 text-left text-xs text-amber-200 hover:bg-amber-500/15 sm:px-6 lg:px-8 2xl:px-12"
+            className="flex w-full shrink-0 items-center gap-2 border-b border-amber-500/25 bg-amber-500/[0.07] px-4 py-2 text-left text-xs text-amber-200 hover:bg-amber-500/15 sm:px-6 lg:px-8 2xl:px-12"
           >
             <ShieldAlert className="h-4 w-4 shrink-0" />
             No admin password: anyone who can reach this port can use Senko. Set one on the Security page.
           </button>
         )}
-        <div key={pageKey} className={cx("senko-page px-4 py-6 sm:px-6 lg:px-8 2xl:px-12", narrow && "max-w-[1180px]")}>
+        {/* A page that marks itself .senko-fit (target run views) gets exactly the screen height and
+            scrolls inside its panels; every other page grows and scrolls this main column. */}
+        <div
+          key={pageKey}
+          className={cx(
+            "senko-page flex flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 2xl:px-12 has-[.senko-fit]:min-h-0 has-[.senko-fit]:py-4",
+            narrow && "max-w-[1180px]"
+          )}
+        >
           {route.page === "tenants" && <TenantsPage onOpen={(id) => go({ page: "tenant", id, tab: "dashboard" })} />}
           {route.page === "tenant" && (
             <TenantPage

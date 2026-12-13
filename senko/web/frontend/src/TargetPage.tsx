@@ -64,6 +64,8 @@ export default function TargetPage({
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
   const [tab, setTab] = useState<Tab>(initialTab ?? (autoStart ? "flow" : "overview"));
+  // Run views (graph, agent log, chat) take exactly the screen height and scroll inside their panels.
+  const fit = FIT_TABS.has(tab);
   const [flowRunId, setFlowRunId] = useState<string | undefined>(undefined);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [liveAgent, setLiveAgent] = useState<string | null>(null);
@@ -153,7 +155,7 @@ export default function TargetPage({
   const openRunId = (f: Finding) => (view === "all" ? f.run_id : findings?.run_id) ?? null;
 
   return (
-    <div className="space-y-6">
+    <div className={cx("flex flex-col gap-3", fit ? "senko-fit min-h-0 flex-1" : "pb-2")}>
       <PageHeader
         rail={false}
         back={{ label: `${target.tenant_name ?? "Tenant"} targets`, onClick: () => onBack(target.tenant_id) }}
@@ -219,7 +221,7 @@ export default function TargetPage({
           </>
         }
       >
-        <dl className="flex flex-wrap gap-x-10 gap-y-3 rounded-xl border border-line bg-panel/70 px-5 py-3 2xl:gap-x-14">
+        <dl className="flex flex-wrap items-center gap-x-7 gap-y-1.5 rounded-xl border border-line bg-panel/70 px-4 py-2 2xl:gap-x-10">
           <Fact label="Guard">{target.guard_template}</Fact>
           <Fact label="Level">{target.run_level}</Fact>
           <Fact label="Model" title={target.model}>
@@ -264,7 +266,7 @@ export default function TargetPage({
       </PageHeader>
       <ErrorBox message={error} />
 
-      <div className="z-20 -mx-4 bg-ink/85 px-4 backdrop-blur-md sm:-mx-6 sm:px-6 md:sticky md:top-0 lg:-mx-8 lg:px-8 2xl:-mx-12 2xl:px-12">
+      <div className="z-20 -mx-4 shrink-0 bg-ink/85 px-4 backdrop-blur-md sm:-mx-6 sm:px-6 md:sticky md:top-0 lg:-mx-8 lg:px-8 2xl:-mx-12 2xl:px-12">
       <TabBar
         active={tab}
         onPick={setTab}
@@ -293,7 +295,7 @@ export default function TargetPage({
       />
       </div>
 
-      <div key={tab} className="senko-tab space-y-6">
+      <div key={tab} className={cx("senko-tab", fit ? "flex min-h-0 flex-1 flex-col gap-3" : "space-y-6 pt-3")}>
 
       {tab === "overview" && (
         <MonitorPanel
@@ -507,8 +509,8 @@ export default function TargetPage({
       )}
 
       {tab === "flow" && flow?.ready && (
-        <Suspense fallback={<Skeleton className="h-[max(560px,calc(100vh-230px))] rounded-xl" />}>
-        <div className="space-y-3">
+        <Suspense fallback={<Skeleton className="min-h-[320px] flex-1 rounded-xl" />}>
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           <FlowLegend mission={flow.mode === "mission"} />
           <AgentFlow
             flow={flow}
@@ -769,13 +771,15 @@ export default function TargetPage({
   );
 }
 
+const FIT_TABS = new Set<Tab>(["flow", "live", "thunderline"]);
+
 function FlowHeader({ flow, picked, onLatest }: { flow: Flow | null; picked: boolean; onLatest: () => void }) {
-  if (!flow) return <Skeleton className="h-14 w-full rounded-xl" />;
+  if (!flow) return <Skeleton className="h-11 w-full shrink-0 rounded-xl" />;
   if (!flow.run_id) return <EmptyState icon={Workflow} title="No runs yet">Start a run to watch its agents and how they hand work to each other.</EmptyState>;
   const c = flow.counts ?? {};
   const live = flow.agents.filter((a) => a.status === "running" || a.status === "waiting").length;
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-panel px-4 py-2 text-sm">
       {flow.run_status && <StatusPill status={flow.run_status} />}
       <span className="font-mono text-xs text-slate-500">run {flow.run_id.slice(4)}</span>
       {flow.ready ? (
@@ -963,16 +967,16 @@ function EditTargetDrawer({
           </button>
         </div>
         <TargetFields form={form} set={set} meta={meta} profiles={profiles} problems={problems} tenantId={target.tenant_id} />
-        <div className="mt-5 space-y-3">
+        <div className="mt-5">
           <ErrorBox message={error} />
-          <div className="flex gap-2">
-            <Button onClick={save} disabled={busy}>
-              <Pencil className="h-4 w-4" /> {busy ? "Saving…" : "Save changes"}
-            </Button>
-            <Button kind="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-          </div>
+        </div>
+        <div className="senko-actionbar in-drawer mt-3 flex gap-2">
+          <Button onClick={save} disabled={busy}>
+            <Pencil className="h-4 w-4" /> {busy ? "Saving…" : "Save changes"}
+          </Button>
+          <Button kind="ghost" onClick={onClose}>
+            Cancel
+          </Button>
         </div>
       </aside>
     </div>

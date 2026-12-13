@@ -196,7 +196,7 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
   const [agentId, setAgentId] = useState<string>(""); // "" = root agent
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bottom = useRef<HTMLDivElement | null>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
   const count = chat?.messages.length ?? 0;
 
   const load = useCallback(() => {
@@ -211,7 +211,9 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
   }, [load, active]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "nearest" });
+    // Scroll only the message list (scrollIntoView would also move the page).
+    const box = scroller.current;
+    if (box) box.scrollTop = box.scrollHeight;
   }, [count]);
 
   const names = new Map(agents.map((a) => [a.id, a.name]));
@@ -239,8 +241,8 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
   };
 
   return (
-    <Card className="flex h-[max(560px,calc(100vh-200px))] flex-col p-0">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+    <Card className="flex min-h-[320px] flex-1 flex-col !p-0">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
         <Zap className="h-4 w-4 text-bolt" />
         <span className="font-semibold text-white">Thunderline</span>
         <span className="text-xs text-slate-500">
@@ -266,7 +268,7 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
             ))}
         </select>
       </div>
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+      <div ref={scroller} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
         {!count && (
           <p className="mx-auto mt-16 max-w-md text-center text-sm text-slate-500">
             {active
@@ -286,9 +288,8 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-bolt" /> The agent reads your message after its current step…
           </p>
         )}
-        <div ref={bottom} />
       </div>
-      <div className="space-y-2 border-t border-line p-3">
+      <div className="shrink-0 space-y-2 border-t border-line p-3">
         {active && (
           <div className="flex flex-wrap gap-1.5">
             {QUICK.map((q) => (

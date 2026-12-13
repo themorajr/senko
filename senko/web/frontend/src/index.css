@@ -174,3 +174,17 @@ button:not(:disabled):active, a:active, summary:active { transform: scale(0.97);
 .senko-empty > * {
   position: relative;
 }
+
+/* Save/Create buttons of a long form stay on screen: the bar sticks to the bottom of the
+   scrolling page (or drawer) until the end of its card. Margins match the card padding (p-5). */
+.senko-actionbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin: 0 -1.25rem -1.25rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--color-panel) 92%, transparent);
+  backdrop-filter: blur(8px);
+}
+.senko-actionbar.in-drawer { margin: 0 -1.5rem -1.5rem; padding: 0.75rem 1.5rem; }

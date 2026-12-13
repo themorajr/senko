@@ -331,7 +331,7 @@ export default function SkillsPage() {
         <div className="rounded-lg border border-bolt/30 bg-bolt/5 px-3 py-2 text-sm text-bolt-bright">{notice}</div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-3 bg-ink/85 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 2xl:-mx-12 2xl:px-12">
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
           <input
@@ -363,7 +363,7 @@ export default function SkillsPage() {
 
       {data && groups.length === 0 && <p className="text-sm text-slate-500">No skills match.</p>}
 
-      <div className="gap-4 3xl:columns-2">
+      <div className="gap-4 xl:columns-2 3xl:columns-3">
       {groups.map(([category, items]) => (
         <Card key={category} className="mb-4 break-inside-avoid !p-0">
           <div className="flex items-center gap-2 border-b border-line px-5 py-3">
@@ -372,7 +372,7 @@ export default function SkillsPage() {
           </div>
           <ul className="divide-y divide-line">
             {items.map((s) => (
-              <li key={s.key} className={cx("flex items-start gap-4 px-5 py-3", !s.enabled && "opacity-60")}>
+              <li key={s.key} className={cx("flex items-start gap-4 px-5 py-2.5", !s.enabled && "opacity-60")}>
                 <Toggle
                   on={s.enabled}
                   disabled={s.locked || busyKey === s.key}
@@ -395,7 +395,7 @@ export default function SkillsPage() {
                       </span>
                     )}
                   </div>
-                  {s.description && <p className="mt-0.5 line-clamp-2 text-sm text-slate-400">{s.description}</p>}
+                  {s.description && <p className="mt-0.5 line-clamp-2 text-sm text-slate-400" title={s.description}>{s.description}</p>}
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <button
