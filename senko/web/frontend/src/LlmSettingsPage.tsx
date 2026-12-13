@@ -276,7 +276,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
           <ErrorBox message={error} />
           {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
 
-          <div className="flex flex-wrap gap-2">
+          <div className="senko-actionbar flex flex-wrap gap-2">
             <Button kind="ghost" onClick={() => act("fetch")} disabled={!draft.gateway_url || busy !== null}>
               <Download className="h-4 w-4" />
               {busy === "fetch" ? "Fetching…" : "Fetch models"}
@@ -460,7 +460,7 @@ function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
 
       <ErrorBox message={error} />
       {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
-      <div className="flex flex-wrap gap-2">
+      <div className="senko-actionbar flex flex-wrap gap-2">
         <Button onClick={() => void save()} disabled={busy}>
           <Save className="h-4 w-4" /> {busy ? "Saving…" : "Save web search"}
         </Button>

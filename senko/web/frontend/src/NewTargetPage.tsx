@@ -148,7 +148,7 @@ export default function NewTargetPage({
 
           <ErrorBox message={error} />
 
-          <div className="flex flex-wrap gap-2">
+          <div className="senko-actionbar flex flex-wrap gap-2">
             <Button kind="ghost" onClick={() => submit(false)} disabled={busy}>
               <FileText className="h-4 w-4" /> Add target
             </Button>

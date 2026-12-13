@@ -54,11 +54,11 @@ export const segGroup = "inline-flex h-9 items-stretch overflow-hidden rounded-l
 export const segItem =
   "inline-flex items-center gap-1.5 px-3 font-display text-[13px] font-semibold text-slate-300 hover:bg-bolt/10 hover:text-bolt-bright active:scale-100";
 
-/** A labelled fact for a header strip (key above, value below). */
+/** A labelled fact for a one-line header strip (key, then value). */
 export function Fact({ label, children, title }: { label: ReactNode; children: ReactNode; title?: string }) {
   return (
-    <div className="min-w-0" title={title}>
-      <dt className="text-[11px] text-slate-500">{label}</dt>
+    <div className="flex min-w-0 items-baseline gap-1.5" title={title}>
+      <dt className="shrink-0 text-xs text-slate-500">{label}</dt>
       <dd className="truncate font-display text-sm font-medium text-slate-100">{children}</dd>
     </div>
   );

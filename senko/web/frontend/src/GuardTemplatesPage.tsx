@@ -178,7 +178,7 @@ export default function GuardTemplatesPage({ meta }: { meta: Meta | null }) {
 
           <ErrorBox message={error} />
           {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
-          <div className="flex flex-wrap gap-2">
+          <div className="senko-actionbar flex flex-wrap gap-2">
             <Button onClick={() => void save()} disabled={busy || !draft.name.trim()}>
               <Save className="h-4 w-4" /> {busy ? "Saving…" : selected ? "Save" : "Create template"}
             </Button>

@@ -341,7 +341,7 @@ export default function AgentFlow({
   const agent = node?.agent_id ? flow.agents.find((a) => a.id === node.agent_id) ?? null : null;
 
   return (
-    <div ref={box} className="relative h-[max(560px,calc(100vh-230px))] overflow-hidden rounded-xl border border-line bg-[#060910]">
+    <div ref={box} className="relative min-h-[320px] flex-1 overflow-hidden rounded-xl border border-line bg-[#060910]">
       <ReactFlow
         nodes={graph.nodes}
         edges={graph.edges}

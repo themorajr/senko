@@ -65,7 +65,7 @@ export default function LivePanel({
   const selected = flow.agents.find((a) => a.id === agentId) ?? rows[0]?.agent ?? null;
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [truncated, setTruncated] = useState(false);
-  const bottom = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const runId = flow.run_id;
   const active = !!flow.active;
 
@@ -92,7 +92,8 @@ export default function LivePanel({
   }, [runId, selected?.id, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "nearest" });
+    const box = scroller.current;
+    if (box) box.scrollTop = box.scrollHeight;
   }, [events.length]);
 
   if (!flow.agents.length) {
@@ -104,8 +105,8 @@ export default function LivePanel({
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[300px_1fr] 2xl:grid-cols-[360px_1fr]">
-      <div className="space-y-1 rounded-xl border border-line bg-panel p-2 lg:max-h-[max(560px,calc(100vh-200px))] lg:overflow-y-auto">
+    <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[300px_1fr] lg:grid-rows-[minmax(320px,1fr)] 2xl:grid-cols-[360px_1fr]">
+      <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border border-line bg-panel p-2 lg:max-h-none">
         {rows.map(({ agent, depth }) => (
           <button
             key={agent.id}
@@ -134,8 +135,8 @@ export default function LivePanel({
       </div>
 
       {selected && (
-        <div className="flex min-h-[520px] h-[max(560px,calc(100vh-200px))] min-w-0 flex-col rounded-xl border border-line bg-panel">
-          <div className="border-b border-line p-4">
+        <div className="flex min-h-0 min-w-0 flex-col rounded-xl border border-line bg-panel max-lg:h-[75dvh]">
+          <div className="shrink-0 border-b border-line px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-base font-semibold text-white">{selected.name}</h3>
               <span className="font-mono text-xs text-slate-500">{selected.id}</span>
@@ -144,13 +145,12 @@ export default function LivePanel({
             {selected.task && <p className="mt-1 line-clamp-3 text-sm text-slate-400">{selected.task}</p>}
             {selected.error && <p className="mt-1 text-xs text-red-300">{selected.error}</p>}
           </div>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+          <div ref={scroller} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
             {truncated && <p className="text-xs text-slate-500">Showing the latest 400 events.</p>}
             {!events.length && <p className="text-sm text-slate-500">No activity yet.</p>}
             {events.map((e) => (
               <EventRow key={`${e.seq}-${e.status ?? ""}`} event={e} />
             ))}
-            <div ref={bottom} />
           </div>
           <SteerBox
             runId={runId}
