@@ -21,7 +21,7 @@ How a run is laid out::
   the Blackboard; the sandbox stays on ``senko-runs`` only.
 - Before a run starts (v0.8.2), every IP address given as ``--target`` is checked
   against the subnets of the host's other Docker networks. A network that covers
-  the target (e.g. a leftover 192.168.0.0/20 when the lab is 192.168.10.88) makes
+  the target (e.g. a leftover 192.168.0.0/20 when the lab is 192.168.50.20) makes
   Docker route the target's traffic into that bridge, so the agents could never
   reach it: the run fails at once with the network's name instead.
 - The handle is the worker container's name, so a run survives an API restart:

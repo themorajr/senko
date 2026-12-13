@@ -215,7 +215,7 @@ def test_target_ips_takes_ip_literals_only() -> None:
         "python",
         "-n",
         "--target",
-        "http://192.168.10.88:3388/login",
+        "http://192.168.50.20:8443/login",
         "--target",
         "10.0.0.5",
         "--target",
@@ -228,21 +228,21 @@ def test_target_ips_takes_ip_literals_only() -> None:
         "[fd00::5]:80",
     ]
     assert target_ips(argv) == [
-        ipaddress.ip_address("192.168.10.88"),
+        ipaddress.ip_address("192.168.50.20"),
         ipaddress.ip_address("10.0.0.5"),
         ipaddress.ip_address("fd00::5"),
     ]
 
 
 def test_subnet_conflicts_names_the_hiding_network() -> None:
-    ips = target_ips(["--target", "http://192.168.10.88:3388"])
+    ips = target_ips(["--target", "http://192.168.50.20:8443"])
     networks = [
-        _net("perf_default", "192.168.0.0/20"),
+        _net("old_default", "192.168.0.0/20"),
         _net("senko-runs", "192.168.0.0/16"),  # the run's own network: skipped
         _net("lab-net", "192.168.128.0/20"),
     ]
     problems = subnet_conflicts(ips, networks, {"senko-runs"})
-    assert problems == ["192.168.10.88 is inside Docker network perf_default (192.168.0.0/20)"]
+    assert problems == ["192.168.50.20 is inside Docker network old_default (192.168.0.0/20)"]
 
 
 def test_subnet_conflicts_allows_a_container_target() -> None:
@@ -259,13 +259,13 @@ def test_start_refuses_a_hidden_target(tmp_path: Path) -> None:
             pass
 
     launcher, docker = _launcher(tmp_path)
-    docker.networks.list = lambda: [Net(_net("perf_default", "192.168.0.0/20"))]  # type: ignore[attr-defined]
+    docker.networks.list = lambda: [Net(_net("old_default", "192.168.0.0/20"))]  # type: ignore[attr-defined]
     spec = _spec(tmp_path)
-    spec.argv += ["--target", "http://192.168.10.88:3388"]
+    spec.argv += ["--target", "http://192.168.50.20:8443"]
     try:
         launcher.start(spec)
     except RuntimeError as exc:
-        assert "perf_default" in str(exc)
+        assert "old_default" in str(exc)
     else:
         raise AssertionError("start should refuse the target")
     assert docker.containers.run_kwargs == []
