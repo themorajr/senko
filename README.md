@@ -23,6 +23,17 @@ the browser.
 
 ---
 
+## 💡 Why Senko
+
+[Strix](https://github.com/usestrix/strix) is a capable open-source AI pentest engine, but its
+results are hard to work with. Each run's output sits in its own folder of logs and JSON files,
+following what the agents did means digging through them, and turning the findings into a report
+for a client is manual work.
+
+Senko was built to fix that. It keeps the Strix engine and adds what was missing on top: a web
+app to watch every run live, browse findings per client and target, and export a ready-to-share
+report in one click.
+
 ## ✨ What you get
 
 <table>
