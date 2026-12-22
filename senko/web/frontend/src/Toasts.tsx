@@ -8,7 +8,7 @@ type Toast = { id: string; kind: "critical" | "done" | "failed"; title: string; 
 const ENDED = new Set(["completed", "failed", "stopped"]);
 const POLL_MS = 8000;
 
-/** In-app alerts (top right): a new Critical finding, a run that finished or failed.
+/** In-app alerts (App places them bottom right): a new Critical finding, a run that finished or failed.
  *  The first poll only learns what already exists, so opening Senko does not replay history. */
 export default function Toasts({ onOpenTarget }: { onOpenTarget: (id: string, tab: "findings" | "runs") => void }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -83,7 +83,7 @@ export default function Toasts({ onOpenTarget }: { onOpenTarget: (id: string, ta
   } as const;
 
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-50 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2" role="status" aria-live="polite">
+    <div className="pointer-events-none flex w-full flex-col gap-2" role="status" aria-live="polite">
       {toasts.map((t) => {
         const st = STYLE[t.kind];
         return (

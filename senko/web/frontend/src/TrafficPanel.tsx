@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Globe, Search, ShieldAlert, X } from "lucide-react";
 import { api, type Run, type TrafficPage, type TrafficRequest } from "./api";
-import { Card, EmptyState, ErrorBox, StatusPill, cx, inputClass } from "./ui";
+import { Card, EmptyState, ErrorBox, Overlay, StatusPill, cx, inputClass } from "./ui";
 import { AttachToFinding } from "./Evidence";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
@@ -97,7 +97,7 @@ export default function TrafficPanel({
               ))}
           </>
         )}
-        {live && <span className="ml-auto text-xs text-slate-500">updates every 4 s</span>}
+        {live && <span className="ml-auto whitespace-nowrap text-xs text-slate-500">updates every 4 s</span>}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -121,7 +121,7 @@ export default function TrafficPanel({
             </option>
           ))}
         </select>
-        <select className={inputClass + " !w-36"} value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Scope">
+        <select className={inputClass + " !w-44"} value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Scope">
           <option value="">In and out of scope</option>
           <option value="in">In scope</option>
           <option value="out">Out of scope</option>
@@ -215,7 +215,7 @@ function RequestDrawer({ targetId, runId, requestId, onClose }: { targetId: stri
   }, [runId, requestId]);
 
   return (
-    <div className="senko-overlay fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <Overlay className="z-50 flex justify-end bg-black/60" onClose={onClose}>
       <aside className="h-full w-full max-w-3xl overflow-y-auto border-l border-line bg-ink p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
@@ -245,6 +245,6 @@ function RequestDrawer({ targetId, runId, requestId, onClose }: { targetId: stri
         )}
         {req?.raw && <AttachToFinding targetId={targetId} runId={runId} requestId={requestId} />}
       </aside>
-    </div>
+    </Overlay>
   );
 }

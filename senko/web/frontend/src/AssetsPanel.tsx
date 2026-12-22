@@ -39,7 +39,10 @@ export default function AssetsPanel({ targetId, live }: { targetId: string; live
     const load = () =>
       api
         .targetAssets(targetId)
-        .then(setMap)
+        .then((m) => {
+          setMap(m);
+          setError(null);
+        })
         .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
     load();
     if (!live) return;
@@ -104,8 +107,10 @@ export default function AssetsPanel({ targetId, live }: { targetId: string; live
                   </span>
                 ))}
               </span>
-              <span className="min-w-0 flex-1 truncate font-mono text-sm text-slate-200">{e.path}</span>
-              {e.params.length > 0 && <span className="truncate font-mono text-xs text-slate-500">{e.params.join(", ")}</span>}
+              <span className="min-w-0 flex-1 font-mono text-sm text-slate-200 max-md:order-last max-md:basis-full max-md:break-all md:truncate" title={e.path}>
+                {e.path}
+              </span>
+              {e.params.length > 0 && <span className="font-mono text-xs text-slate-500 max-md:order-last max-md:basis-full max-md:break-all md:truncate">{e.params.join(", ")}</span>}
               {e.findings.map((f, i) => (
                 <span key={i} className="inline-flex items-center gap-1.5" title={f.title}>
                   <SeverityBadge severity={f.severity} />

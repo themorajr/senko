@@ -10,7 +10,7 @@ import {
   type WebSearchProvider,
   type WebSearchSettings,
 } from "./api";
-import { Button, Card, Combobox, ErrorBox, Field, PageHeader, cx, inputClass } from "./ui";
+import { Button, Card, Combobox, ErrorBox, Field, PageHeader, cx, inputClass, plural } from "./ui";
 
 type Draft = LlmProfileIn & { api_key: string };
 
@@ -57,6 +57,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
   const [data, setData] = useState<LlmProfiles | null>(null);
   const [selected, setSelected] = useState<string | null>(null); // null = new profile
   const [draft, setDraft] = useState<Draft>(blank);
+  const [base, setBase] = useState<Draft>(blank); // the draft as loaded or saved: tells unsaved edits apart
   const [busy, setBusy] = useState<"save" | "fetch" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,14 +65,26 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
   const current = data?.profiles.find((p) => p.id === selected) ?? null;
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
 
+  const open = useCallback((id: string | null, next: Draft) => {
+    setSelected(id);
+    setDraft(next);
+    setBase(next);
+  }, []);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(base);
+  const switchTo = (id: string | null, next: Draft) => {
+    if (dirty && !window.confirm("Leave this profile without saving? Your changes will be lost.")) return;
+    open(id, next);
+    setNotice(null);
+    setError(null);
+  };
+
   const reload = useCallback(async (select?: string | null) => {
     const res = await api.profiles();
     setData(res);
     const id = select === undefined ? res.default_id : select;
     const found = res.profiles.find((p) => p.id === id);
-    setSelected(found ? found.id : null);
-    setDraft(found ? toDraft(found) : { ...blank, name: `Profile ${res.profiles.length + 1}` });
-  }, []);
+    open(found ? found.id : null, found ? toDraft(found) : { ...blank, name: `Profile ${res.profiles.length + 1}` });
+  }, [open]);
 
   useEffect(() => {
     reload().catch((e) => setError(String(e.message ?? e)));
@@ -88,15 +101,20 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
     setNotice(null);
     try {
       let id = selected;
-      if (id === null) id = (await api.createProfile(body())).id;
-      else await api.saveProfile(id, body());
+      if (id === null) {
+        id = (await api.createProfile(body())).id;
+        // It exists from here on: when fetching the models fails, the next click must update it, not create a second one.
+        setSelected(id);
+      } else await api.saveProfile(id, body());
+      setBase(draft);
+      setData(await api.profiles());
       if (kind === "fetch") {
         const p = await api.fetchProfileModels(id, {
           gateway_url: draft.gateway_url,
           provider: draft.provider,
           ...(draft.api_key ? { api_key: draft.api_key } : {}),
         });
-        setNotice(`Loaded ${p.models.length} models from ${host(p.gateway_url)}.`);
+        setNotice(`Loaded ${plural(p.models.length, "model")} from ${host(p.gateway_url)}.`);
       } else setNotice("Profile saved.");
       await reload(id);
     } catch (e) {
@@ -118,8 +136,13 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
 
   const makeDefault = async () => {
     if (!current) return;
-    await api.defaultProfile(current.id).catch((e) => setError(String(e.message ?? e)));
-    await reload(current.id);
+    setError(null);
+    try {
+      await api.defaultProfile(current.id);
+      setData(await api.profiles()); // only the star moves; unsaved edits in the form stay
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
   };
 
   return (
@@ -129,17 +152,12 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
         meta="Save one profile per gateway (for example a local model and a cloud provider). Each target picks a profile; the starred one is the default."
       />
 
-      <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
-        <div className="space-y-2">
+      <div className="grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)]">
+        <div className="grid content-start gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1">
           {data?.profiles.map((p) => (
             <button
               key={p.id}
-              onClick={() => {
-                setSelected(p.id);
-                setDraft(toDraft(p));
-                setNotice(null);
-                setError(null);
-              }}
+              onClick={() => p.id !== selected && switchTo(p.id, toDraft(p))}
               className={cx(
                 "w-full rounded-lg border px-3 py-2.5 text-left",
                 selected === p.id ? "border-bolt/60 bg-bolt/10" : "border-line bg-panel hover:border-bolt/40"
@@ -150,18 +168,13 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
                 <span className="truncate">{p.name}</span>
               </div>
               <p className="truncate text-xs text-slate-500">
-                {host(p.gateway_url)} · {p.models.length} models
+                {host(p.gateway_url)} · {plural(p.models.length, "model")}
               </p>
             </button>
           ))}
           <Button
             kind="ghost"
-            onClick={() => {
-              setSelected(null);
-              setDraft({ ...blank, name: `Profile ${(data?.profiles.length ?? 0) + 1}` });
-              setNotice(null);
-              setError(null);
-            }}
+            onClick={() => switchTo(null, { ...blank, name: `Profile ${(data?.profiles.length ?? 0) + 1}` })}
           >
             <Plus className="h-4 w-4" /> New profile
           </Button>
@@ -233,7 +246,7 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
               label="Default model"
               hint={
                 current?.fetched_at
-                  ? `${current.models.length} models, fetched ${new Date(current.fetched_at).toLocaleString()}. Type to filter.`
+                  ? `${plural(current.models.length, "model")}, fetched ${new Date(current.fetched_at).toLocaleString()}. Type to filter.`
                   : "Press Fetch models to load the list, or type a model id."
               }
             >
@@ -460,7 +473,8 @@ function WebSearchCard({ profiles }: { profiles: LlmProfiles | null }) {
 
       <ErrorBox message={error} />
       {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
-      <div className="senko-actionbar flex flex-wrap gap-2">
+      {/* Not senko-actionbar: two sticky bars on one page would lie on top of each other. */}
+      <div className="flex flex-wrap gap-2">
         <Button onClick={() => void save()} disabled={busy}>
           <Save className="h-4 w-4" /> {busy ? "Saving…" : "Save web search"}
         </Button>

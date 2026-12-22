@@ -141,7 +141,7 @@ export default function CoveragePanel({ runs, runId, onPickRun }: { runs: Run[];
         </Card>
       )}
       {entries.length > 0 && (
-        <div className="overflow-hidden rounded-xl border border-line">
+        <div className="overflow-x-auto rounded-xl border border-line">
           <table className="w-full text-left text-sm">
             <thead className="bg-white/[0.03] senko-eyebrow text-slate-500">
               <tr>
@@ -182,8 +182,9 @@ export default function CoveragePanel({ runs, runId, onPickRun }: { runs: Run[];
 
 function duration(seconds: number | null): string {
   if (seconds == null) return "-";
-  const h = Math.floor(seconds / 3600);
-  const m = Math.round((seconds % 3600) / 60);
+  const total = Math.round(seconds / 60); // round first, so 3599 s is "1h 0m" and never "60m"
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   return h ? `${h}h ${m}m` : `${m}m`;
 }
 

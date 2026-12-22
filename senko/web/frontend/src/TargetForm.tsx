@@ -106,10 +106,26 @@ export const emptyForm: TargetForm = {
   windowTz: localZone(),
 };
 
-/** "" / 0 / invalid -> 0 (unlimited). */
-export function parseBudget(text: string): number {
-  const n = Number(text.trim().replace(/^[$]/, ""));
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+export const BUDGET_HELP = "Write the budget as a number in USD, for example 5, 12.50 or 1,000. Use 0 for unlimited.";
+
+/** "" or 0 -> 0 (unlimited). Null when the text is not an amount: the caller must say so
+ *  and never fall back to 0, because that would lift the limit. */
+export function parseBudget(text: string): number | null {
+  let t = text.trim().replace(/^[$]\s*/, "");
+  if (!t) return 0;
+  if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(t)) t = t.replace(/,/g, "");
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return null;
+  const n = Math.round(Number(t) * 100) / 100;
+  return n === 0 && Number(t) > 0 ? null : n; // less than a cent would round to "unlimited"
+}
+
+/** What the browser can already tell is wrong, in the same shape the server reports. */
+export function formProblems(f: TargetForm): Problem[] {
+  const out: Problem[] = [];
+  if (parseBudget(f.budget) === null) out.push({ field: "budget_usd", message: BUDGET_HELP });
+  if (!f.windowStart !== !f.windowEnd)
+    out.push({ field: "test_window", message: `Set the ${f.windowStart ? "end" : "start"} time too, or press Clear to allow any time.` });
+  return out;
 }
 
 export function formatUsd(value: number | null | undefined): string {
@@ -195,7 +211,7 @@ export function draftFrom(f: TargetForm): TargetDraft {
     model: f.model,
     notes: f.notes.trim() || null,
     llm_profile_id: f.profileId || null,
-    budget_usd: parseBudget(f.budget),
+    budget_usd: parseBudget(f.budget) ?? 0, // formProblems() stops a budget that is not a number
     ...authPayload(f.auth),
     whitebox: f.whitebox,
     source_dir: f.sourceDir.trim(),
@@ -219,7 +235,7 @@ export function TargetFields({
   set,
   meta,
   profiles,
-  problems,
+  problems: saved,
   tenantId,
 }: {
   tenantId?: string;
@@ -229,6 +245,9 @@ export function TargetFields({
   profiles: LlmProfiles | null;
   problems: Problem[];
 }) {
+  // The browser's own checks show while typing; the server's come after a save.
+  const own = formProblems(form);
+  const problems = [...own, ...saved.filter((p) => !own.some((o) => o.field === p.field))];
   const levelInfo = meta?.run_levels.find((l) => l.id === form.level);
   const guardInfo = meta?.guard_templates.find((g) => g.id === form.guard);
   const profile = profileOf(profiles, form.profileId);
@@ -325,7 +344,9 @@ export function TargetFields({
         <input className={inputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Customer portal" />
       </Field>
 
-      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_170px_150px]">
+      {/* Columns follow the room this block has: it also sits in the narrow Edit target drawer. */}
+      <div className="@container">
+      <div className="grid gap-5 sm:grid-cols-2 @4xl:grid-cols-[1fr_1fr_170px_150px]">
         <Field label="Guard template" hint={applied ? `Applied "${applied}". ${guardInfo?.description ?? ""}` : guardInfo?.description} problems={problems} name="guard_template">
           <select
             className={inputClass}
@@ -464,6 +485,7 @@ export function TargetFields({
             ))}
           </select>
         </Field>
+      </div>
       </div>
 
       {levelInfo?.needs_goal && (

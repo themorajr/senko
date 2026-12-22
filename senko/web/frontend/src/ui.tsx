@@ -1,9 +1,68 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { ArrowLeft, ChevronsUpDown } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
 import type { Problem } from "./api";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
+}
+
+// Open overlays, oldest first: Escape closes only the one on top.
+const openOverlays: { close: () => void }[] = [];
+
+function onEscape(e: KeyboardEvent) {
+  // A list inside the overlay (the model picker) may have used this Escape already.
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  openOverlays.at(-1)?.close();
+}
+
+/** "1 model", "2 models". */
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The dark layer behind every drawer and dialog. It renders into <body>, so it always
+ *  covers the whole screen: inside a page, that page's own animation, scroll position or
+ *  stacking order could move it. Escape and a click on the dark area call `onClose`. */
+export function Overlay({
+  onClose,
+  className,
+  closeOnBackdrop = true,
+  children,
+}: {
+  onClose: () => void;
+  className?: string;
+  closeOnBackdrop?: boolean;
+  children: ReactNode;
+}) {
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const entry = { close: () => close.current() };
+    if (!openOverlays.length) window.addEventListener("keydown", onEscape);
+    openOverlays.push(entry);
+    return () => {
+      openOverlays.splice(openOverlays.indexOf(entry), 1);
+      if (!openOverlays.length) window.removeEventListener("keydown", onEscape);
+    };
+  }, []);
+  // Only a press that also started on the dark area closes: dragging a text selection out does not.
+  const pressed = useRef(false);
+  return createPortal(
+    <div
+      className={cx("senko-overlay fixed inset-0", className)}
+      onMouseDown={(e) => {
+        pressed.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        e.stopPropagation(); // React bubbles through the portal to the page underneath
+        if (closeOnBackdrop && pressed.current && e.target === e.currentTarget) onClose();
+      }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
 }
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
@@ -226,13 +285,22 @@ export function Combobox({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(-1); // -1 = nothing picked out: Enter keeps the value
+  const list = useRef<HTMLUListElement>(null);
   const q = (query ?? "").toLowerCase().trim();
   const shown = useMemo(() => {
     const words = q.split(/\s+/).filter(Boolean);
     return options.filter((o) => words.every((w) => o.toLowerCase().includes(w))).slice(0, 300);
   }, [options, q]);
 
+  useEffect(() => {
+    if (open) list.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [open, active]);
+
+  const show = () => {
+    if (!open) setActive(shown.indexOf(value));
+    setOpen(true);
+  };
   const pick = (v: string) => {
     onChange(v);
     setQuery(null);
@@ -247,9 +315,10 @@ export function Combobox({
         disabled={disabled}
         placeholder={placeholder ?? (options.length ? `Type to search ${options.length} models` : "")}
         onFocus={(e) => {
-          setOpen(true);
+          show();
           e.target.select();
         }}
+        onClick={show}
         onChange={(e) => {
           setQuery(e.target.value);
           setOpen(true);
@@ -263,8 +332,8 @@ export function Combobox({
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
-            setOpen(true);
-            setActive((a) => Math.min(a + 1, shown.length - 1));
+            if (open) setActive((a) => Math.min(a + 1, shown.length - 1));
+            else show();
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setActive((a) => Math.max(a - 1, 0));
@@ -272,7 +341,9 @@ export function Combobox({
             e.preventDefault();
             if (open && shown[active]) pick(shown[active]);
             else if (query?.trim() && allowCustom) pick(query.trim());
-          } else if (e.key === "Escape") {
+            else setOpen(false);
+          } else if (e.key === "Escape" && open) {
+            e.preventDefault(); // closes the list, not the drawer around it
             setQuery(null);
             setOpen(false);
           }
@@ -280,14 +351,14 @@ export function Combobox({
       />
       <ChevronsUpDown className="pointer-events-none absolute right-2.5 top-2.5 h-4 w-4 text-slate-500" />
       {open && !disabled && (
-        <ul className="absolute z-40 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-line bg-ink py-1 shadow-xl">
+        <ul ref={list} className="absolute z-40 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-line bg-ink py-1 shadow-xl">
           {shown.map((o, i) => (
             <li key={o}>
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(o)}
-                onMouseEnter={() => setActive(i)}
+                onMouseMove={() => setActive(i)}
                 className={cx(
                   "block w-full truncate px-3 py-1.5 text-left font-mono text-xs",
                   i === active ? "bg-bolt/15 text-bolt-bright" : o === value ? "text-white" : "text-slate-300"
@@ -360,7 +431,9 @@ export function TabBar<T extends string>({
         : more.left
           ? "[mask-image:linear-gradient(to_right,transparent,black_48px)]"
           : "";
+  const scroll = (dir: -1 | 1) => bar.current?.scrollBy({ left: dir * bar.current.clientWidth * 0.6, behavior: "smooth" });
   return (
+    <div className="relative">
     <div
       ref={bar}
       role="tablist"
@@ -390,6 +463,27 @@ export function TabBar<T extends string>({
           style={{ transform: `translateX(${line.left}px)`, width: line.width }}
         />
       )}
+    </div>
+    {/* Mouse users have no sideways scroll: an arrow at each end that hides tabs. */}
+    {(["left", "right"] as const).map(
+      (side) =>
+        more[side] && (
+          <button
+            key={side}
+            type="button"
+            tabIndex={-1}
+            aria-hidden
+            title={side === "left" ? "Show earlier tabs" : "Show more tabs"}
+            onClick={() => scroll(side === "left" ? -1 : 1)}
+            className={cx(
+              "absolute top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-ink text-slate-300 hover:border-bolt/60 hover:text-bolt-bright",
+              side === "left" ? "left-0" : "right-0"
+            )}
+          >
+            {side === "left" ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
+        ),
+    )}
     </div>
   );
 }

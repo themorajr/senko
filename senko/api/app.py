@@ -1879,7 +1879,9 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             "model": parsed["model"] or llm_settings().get("default_model") or "",
             "bulk": len(parsed["scope"]) > 1,
         }
-        return {"target": draft, "problems": validate_target(draft)}
+        # The headings the text really filled in: the form keeps its other fields.
+        given = [key for key, value in parsed.items() if value]
+        return {"target": draft, "problems": validate_target(draft), "given": given}
 
     # -- tenants ----------------------------------------------------------------
 

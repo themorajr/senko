@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, Scale, ShieldCheck, X, Zap } from "lucide-react";
 import { api, ApiError, type AupStatus } from "./api";
-import { Button, ErrorBox, cx } from "./ui";
+import { Button, ErrorBox, Overlay, cx } from "./ui";
 
 /** The full policy (ACCEPTABLE_USE.md in the repository). */
 export const AUP_URL = "https://github.com/themorajr/senko/blob/main/ACCEPTABLE_USE.md";
@@ -121,14 +121,11 @@ export function AupDialog({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<AupStatus | null>(null);
   useEffect(() => {
     api.aup().then(setStatus).catch(() => undefined);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   const when = status?.accepted_at ? new Date(status.accepted_at).toLocaleString() : null;
   return (
-    <div className="senko-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+    <Overlay className="z-50 flex items-center justify-center bg-black/70 p-4" onClose={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -161,7 +158,7 @@ export function AupDialog({ onClose }: { onClose: () => void }) {
           <FullTextLink className="text-sm" />
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }
 

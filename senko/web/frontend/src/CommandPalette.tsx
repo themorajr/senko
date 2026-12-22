@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Bell, BookOpen, Building2, CornerDownLeft, Crosshair, Search, Settings, Shield, ShieldCheck } from "lucide-react";
 import { api, type Target, type Tenant } from "./api";
-import { cx } from "./ui";
+import { Overlay, cx } from "./ui";
 
 /** Where a palette entry leads. App.tsx turns it into a route. */
 export type Jump =
@@ -56,7 +56,7 @@ export default function CommandPalette({ open, onClose, onJump }: { open: boolea
         group: "Targets",
         icon: Crosshair,
         jump: { page: "target", id: t.id } as Jump,
-        live: t.active,
+        live: t.active && !t.paused,
       })),
       ...(data?.tenants ?? []).map((t) => ({
         key: `n:${t.id}`,
@@ -65,7 +65,7 @@ export default function CommandPalette({ open, onClose, onJump }: { open: boolea
         group: "Tenants",
         icon: Building2,
         jump: { page: "tenant", id: t.id } as Jump,
-        live: t.active_runs > 0,
+        live: t.active_runs > t.paused_runs,
       })),
       ...PAGES,
     ];
@@ -87,7 +87,7 @@ export default function CommandPalette({ open, onClose, onJump }: { open: boolea
 
   let lastGroup = "";
   return (
-    <div className="senko-overlay fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[12vh] backdrop-blur-sm" onClick={onClose}>
+    <Overlay className="z-[60] flex items-start justify-center bg-black/60 p-4 pt-[12vh] backdrop-blur-sm" onClose={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -114,7 +114,7 @@ export default function CommandPalette({ open, onClose, onJump }: { open: boolea
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 pick(items[active]);
-              } else if (e.key === "Escape") onClose();
+              }
             }}
             placeholder="Jump to a target, tenant or page"
             aria-label="Search targets, tenants and pages"
@@ -165,6 +165,6 @@ export default function CommandPalette({ open, onClose, onJump }: { open: boolea
           </span>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

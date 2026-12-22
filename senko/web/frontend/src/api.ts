@@ -500,6 +500,8 @@ export interface Tenant {
   target_count: number;
   run_count: number;
   active_runs: number;
+  /** How many of the active runs are paused. */
+  paused_runs: number;
   severity: SeverityCounts;
   finding_count: number;
   last_activity: string | null;
@@ -512,6 +514,8 @@ export interface Target extends Omit<TargetDraft, "auth"> {
   created_at: string;
   run_count: number;
   active: boolean;
+  /** Active, but every active run is paused: nothing is working right now. */
+  paused: boolean;
   last_run: RunBrief | null;
   severity: SeverityCounts;
   finding_count: number;
@@ -795,7 +799,7 @@ export const api = {
   runLog: (runId: string, after = 0) => call<RunLog>("GET", `/api/runs/${runId}/log?after=${after}`),
   updateTarget: (id: string, body: TargetDraft) => call<Target>("PUT", `/api/targets/${id}`, body),
   parseInstruction: (text: string) =>
-    call<{ target: TargetDraft; problems: Problem[] }>("POST", "/api/instructions/parse", { text }),
+    call<{ target: TargetDraft; problems: Problem[]; given: string[] }>("POST", "/api/instructions/parse", { text }),
   tenants: () => call<Tenant[]>("GET", "/api/tenants"),
   tenant: (id: string) => call<Tenant>("GET", `/api/tenants/${id}`),
   createTenant: (body: { name: string; contact?: string | null; notes?: string | null }) =>

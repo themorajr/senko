@@ -105,7 +105,7 @@ export default function LivePanel({
   }
 
   return (
-    <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[300px_1fr] lg:grid-rows-[minmax(320px,1fr)] 2xl:grid-cols-[360px_1fr]">
+    <div className="grid flex-1 content-start gap-4 lg:min-h-0 lg:content-normal lg:grid-cols-[300px_1fr] lg:grid-rows-[minmax(320px,1fr)] 2xl:grid-cols-[360px_1fr]">
       <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border border-line bg-panel p-2 lg:max-h-none">
         {rows.map(({ agent, depth }) => (
           <button

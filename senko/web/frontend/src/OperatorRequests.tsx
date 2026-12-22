@@ -3,7 +3,7 @@ import { BellRing, KeyRound, X } from "lucide-react";
 import { api, type InputRequest } from "./api";
 import { AnswerForm, useCountdown } from "./Thunderline";
 import { roleStyle } from "./roles";
-import { cx } from "./ui";
+import { Overlay, cx } from "./ui";
 
 function beep() {
   try {
@@ -26,7 +26,7 @@ function Toast({ request, onOpen }: { request: InputRequest; onOpen: () => void 
   return (
     <button
       onClick={onOpen}
-      className="flex w-80 items-center gap-3 rounded-xl border border-amber-400/50 bg-[#0b0f14] px-4 py-3 text-left shadow-[0_0_24px_rgba(245,197,66,0.25)] hover:border-amber-300"
+      className="pointer-events-auto flex w-full items-center gap-3 rounded-xl border border-amber-400/50 bg-[#0b0f14] px-4 py-3 text-left shadow-[0_0_24px_rgba(245,197,66,0.25)] hover:border-amber-300"
     >
       <BellRing className="h-5 w-5 shrink-0 animate-pulse text-amber-300" />
       <span className="min-w-0 flex-1">
@@ -44,12 +44,13 @@ function Toast({ request, onOpen }: { request: InputRequest; onOpen: () => void 
 
 /**
  * App-wide watcher for agents waiting on the operator (OTP, CAPTCHA...).
- * Shows a toast per open request and a popup with a countdown for the newest one.
+ * The first request opens a popup with a countdown. The others, and one the operator hid,
+ * wait as a toast: a new request never replaces the popup somebody is typing in.
  */
 export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targetId: string) => void }) {
   const [requests, setRequests] = useState<InputRequest[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const drafts = useRef(new Map<string, string>()); // answers typed but not sent yet
   const [answered, setAnswered] = useState<string | null>(null);
   const seen = useRef<Set<string>>(new Set());
 
@@ -65,7 +66,7 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
           fresh.forEach((r) => seen.current.add(r.id));
           if (fresh.length) {
             beep();
-            setOpenId(fresh[0].id);
+            setOpenId((cur) => (items.some((r) => r.id === cur) ? cur : fresh[0].id));
           }
         })
         .catch(() => undefined);
@@ -83,25 +84,25 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
   }, [requests.length]);
 
   const open = requests.find((r) => r.id === openId) ?? null;
-  const toasts = requests.filter((r) => r.id !== openId && !hidden.has(r.id));
+  const toasts = requests.filter((r) => r.id !== openId);
 
   return (
     <>
       {answered && (
-        <div className="fixed bottom-4 right-4 z-50 rounded-xl border border-emerald-400/40 bg-[#0b0f14] px-4 py-3 text-sm text-emerald-200">
+        <div className="rounded-xl border border-emerald-400/40 bg-[#0b0f14] px-4 py-3 text-sm text-emerald-200">
           Sent. The run continues with your answer.
         </div>
       )}
       {toasts.length > 0 && !answered && (
-        <div className="fixed bottom-4 right-4 z-40 space-y-2">
+        <div className="w-full space-y-2">
           {toasts.map((r) => (
             <Toast key={r.id} request={r} onOpen={() => setOpenId(r.id)} />
           ))}
         </div>
       )}
       {open && open.run_id && (
-        <div className="senko-overlay fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
-          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-amber-400/50 bg-[#0b0f14] p-6 shadow-[0_0_40px_rgba(245,197,66,0.2)]">
+        <Overlay className="z-[65] grid place-items-center bg-black/70 p-4 backdrop-blur-sm" closeOnBackdrop={false} onClose={() => setOpenId(null)}>
+          <div role="dialog" aria-modal="true" className="w-full max-w-lg space-y-4 rounded-2xl border border-amber-400/50 bg-[#0b0f14] p-6 shadow-[0_0_40px_rgba(245,197,66,0.2)]">
             <div className="flex items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-amber-400/15 text-amber-300">
                 <KeyRound className="h-5 w-5" />
@@ -118,12 +119,9 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
               </div>
               <button
                 className="text-slate-500 hover:text-white"
-                onClick={() => {
-                  setHidden((h) => new Set(h).add(open.id));
-                  setOpenId(null);
-                }}
+                onClick={() => setOpenId(null)}
                 aria-label="Hide"
-                title="Hide (the agent keeps waiting until the timer ends)"
+                title="Hide (the agent keeps waiting; a card at the bottom right opens this again)"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -133,6 +131,8 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
               key={open.id}
               runId={open.run_id}
               request={open}
+              draft={drafts.current.get(open.id)}
+              onDraft={(text) => drafts.current.set(open.id, text)}
               onDone={() => {
                 setRequests((rs) => rs.filter((r) => r.id !== open.id));
                 setOpenId(null);
@@ -141,12 +141,18 @@ export default function OperatorRequests({ onOpenTarget }: { onOpenTarget: (targ
               }}
             />
             {open.target_id && (
-              <button className="text-xs text-bolt hover:underline" onClick={() => onOpenTarget(open.target_id!)}>
+              <button
+                className="text-xs text-bolt hover:underline"
+                onClick={() => {
+                  setOpenId(null);
+                  onOpenTarget(open.target_id!);
+                }}
+              >
                 Open the target's Thunderline
               </button>
             )}
           </div>
-        </div>
+        </Overlay>
       )}
     </>
   );

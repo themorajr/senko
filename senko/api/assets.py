@@ -13,6 +13,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from senko.api.findings import finding_key
 from strix.core.scope_guard import ScopeGuard
 
 
@@ -21,6 +22,7 @@ _METHOD = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
 _PATH = re.compile(r"(?<![\w:/])(/[\w\-./~%{}:@!$&'()*+,;=]*)")
 _PARAMS = re.compile(r"^\s*([\w\-\[\]]+(?:\s*,\s*[\w\-\[\]]+)*)\s+(?:on|in|at)\s+", re.IGNORECASE)
 MAX_IGNORED_SAMPLES = 20
+DECIDED = ("verified", "false_positive")
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 
 
@@ -55,6 +57,8 @@ class _Map:
         self.hosts: dict[str, dict[str, Any]] = {}
         self.ignored: list[str] = []
         self.ignored_count = 0
+        self.accounts: dict[str, set[str]] = {}
+        self.by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     def host(self, name: str) -> dict[str, Any]:
         return self.hosts.setdefault(
@@ -117,7 +121,10 @@ def _fact_into(amap: _Map, fact: dict[str, Any]) -> None:
     if kind in ("account", "credential"):
         default = amap.default_host()
         if default:
-            amap.host(default)["accounts"] += 1
+            # Every run records the same test account again: count each one once.
+            seen = amap.accounts.setdefault(default, set())
+            seen.add(" ".join(value.lower().split()))
+            amap.host(default)["accounts"] = len(seen)
         return
     if kind not in ("tech", "service", "host"):
         return
@@ -141,13 +148,22 @@ def _finding_into(amap: _Map, finding: dict[str, Any]) -> None:
         _add_unique(ep["methods"], str(finding["method"]).upper())
     if finding.get("parameter"):
         _add_unique(ep["params"], str(finding["parameter"]))
-    ep["findings"].append(
-        {
-            "title": finding.get("title"),
-            "severity": finding.get("severity") or "info",
-            "status": finding.get("status"),
-        }
-    )
+    # Runs come newest first and often find the same thing again: keep the newest one,
+    # but let a Sentinel's verdict from an older run stand over an unchecked repeat.
+    status = finding.get("status")
+    key = (*where, finding_key(finding))
+    known = amap.by_key.get(key)
+    if known is not None:
+        if status in DECIDED and known["status"] not in DECIDED:
+            known["status"] = status
+        return
+    entry = {
+        "title": finding.get("title"),
+        "severity": finding.get("severity") or "info",
+        "status": status,
+    }
+    amap.by_key[key] = entry
+    ep["findings"].append(entry)
 
 
 def _rank(finding: dict[str, Any]) -> int:

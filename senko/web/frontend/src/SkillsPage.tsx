@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Eye, Lock, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { api, ApiError, type Problem, type Skill, type SkillList } from "./api";
-import { Button, Card, Combobox, ErrorBox, Field, PageHeader, Toggle, cx, inputClass } from "./ui";
+import { Button, Card, Combobox, ErrorBox, Field, Overlay, PageHeader, Toggle, cx, inputClass } from "./ui";
 
 type Filter = "all" | "enabled" | "disabled" | "custom";
 
@@ -48,7 +48,7 @@ function SkillViewer({ skillKey, onClose }: { skillKey: string; onClose: () => v
     api.skill(skillKey).then(setSkill).catch((e: Error) => setError(e.message));
   }, [skillKey]);
   return (
-    <div className="senko-overlay fixed inset-0 z-40 flex justify-end bg-black/60" onClick={onClose}>
+    <Overlay className="z-50 flex justify-end bg-black/60" onClose={onClose}>
       <div
         className="flex h-full w-full max-w-3xl flex-col border-l border-line bg-panel"
         onClick={(e) => e.stopPropagation()}
@@ -72,7 +72,7 @@ function SkillViewer({ skillKey, onClose }: { skillKey: string; onClose: () => v
           )}
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }
 
@@ -331,7 +331,7 @@ export default function SkillsPage() {
         <div className="rounded-lg border border-bolt/30 bg-bolt/5 px-3 py-2 text-sm text-bolt-bright">{notice}</div>
       )}
 
-      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-3 bg-ink/85 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 2xl:-mx-12 2xl:px-12">
+      <div className="sticky top-0 z-20 max-md:top-[61px] -mx-4 flex flex-wrap items-center gap-3 bg-ink/85 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 2xl:-mx-12 2xl:px-12">
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
           <input

@@ -191,7 +191,7 @@ export function SeverityStrip({ counts, className }: { counts: SeverityCounts; c
   );
 }
 
-/** Open findings over time: the per-day reports summed up, stacked by severity
+/** Findings reported over time: the per-day reports summed up, stacked by severity
  *  (Critical at the bottom). Hover a day for its numbers. */
 export function TrendArea({ days, height = 200 }: { days: Day[]; height?: number }) {
   const box = useRef<HTMLDivElement>(null);
@@ -232,7 +232,7 @@ export function TrendArea({ days, height = 200 }: { days: Day[]; height?: number
         {active ? (
           <>
             <span className="text-slate-200">{new Date(active.date).toLocaleDateString()}</span>
-            <span>{total(active)} open</span>
+            <span>{total(active)} reported</span>
             {SEVERITIES.filter((s) => active[s]).map((s) => (
               <span key={s} className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-sm" style={{ background: SEV_COLOR[s] }} /> {SEV_LABEL[s]} {active[s]}
@@ -241,12 +241,12 @@ export function TrendArea({ days, height = 200 }: { days: Day[]; height?: number
           </>
         ) : (
           <span>
-            {total(cum[cum.length - 1])} open now. Hover the chart for any day.
+            {total(cum[cum.length - 1])} reported in the last {days.length} days. Hover the chart for any day.
           </span>
         )}
       </div>
       <div ref={box} className="relative" style={{ height }} onMouseLeave={() => setHover(null)}>
-        <svg width={width} height={height} className="block overflow-visible" role="img" aria-label="Open findings over time by severity">
+        <svg width={width} height={height} className="block overflow-visible" role="img" aria-label="Findings reported over time by severity">
           {[0.5, 1].map((f) => (
             <line key={f} x1={0} x2={width} y1={y(max * f)} y2={y(max * f)} stroke="rgba(255,255,255,0.05)" strokeDasharray="3 4" />
           ))}
@@ -276,6 +276,8 @@ export function TrendArea({ days, height = 200 }: { days: Day[]; height?: number
   );
 }
 
+const SEV_SHORT: Record<Severity, string> = { critical: "Crit", high: "High", medium: "Med", low: "Low", info: "Info" };
+
 /** Targets x severity: each cell's blue deepens with its count of open findings.
  *  The number is always printed, so the colour is never the only cue. */
 export function SeverityHeatmap({
@@ -293,15 +295,17 @@ export function SeverityHeatmap({
     return a.name.localeCompare(b.name);
   });
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-separate border-spacing-[3px] text-sm">
+    <div className="@container overflow-x-auto">
+      <table className="w-full min-w-[430px] border-separate border-spacing-[3px] text-sm">
         <thead>
           <tr>
             <th className="w-[38%] pb-1 text-left text-[11px] font-medium text-slate-500">Target</th>
             {SEVERITIES.map((s) => (
-              <th key={s} className="pb-1 text-[11px] font-medium text-slate-400">
+              <th key={s} title={SEV_LABEL[s]} className="pb-1 text-[11px] font-medium text-slate-400">
                 <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full" style={{ background: SEV_COLOR[s] }} /> {SEV_LABEL[s]}
+                  <span className="h-2 w-2 rounded-full" style={{ background: SEV_COLOR[s] }} />
+                  <span className="hidden @xl:inline">{SEV_LABEL[s]}</span>
+                  <span className="@xl:hidden">{SEV_SHORT[s]}</span>
                 </span>
               </th>
             ))}
@@ -311,8 +315,8 @@ export function SeverityHeatmap({
         <tbody>
           {sorted.map((r) => (
             <tr key={r.id} className="group cursor-pointer" onClick={() => onOpen?.(r.id)}>
-              <td className="truncate pr-2 text-slate-300 group-hover:text-white">
-                <span className="inline-flex max-w-full items-center gap-2">
+              <td className="max-w-0 pr-2 text-slate-300 group-hover:text-white" title={r.name}>
+                <span className="flex min-w-0 items-center gap-2">
                   {r.active && <span className="senko-live shrink-0" title="Running" />}
                   <span className="truncate">{r.name}</span>
                 </span>

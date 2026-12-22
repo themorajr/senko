@@ -5,7 +5,7 @@ import { api, ApiError, importScan, type Board, type BoardArtifact, type BoardDe
 import { SeverityBadge } from "./charts";
 import GridFindings, { sentinelBusy } from "./GridFindings";
 import QueuePanel from "./QueuePanel";
-import { Button, Card, ErrorBox, StatusPill, cx, inputClass } from "./ui";
+import { Button, Card, ErrorBox, Overlay, StatusPill, cx, inputClass } from "./ui";
 
 // The Blackboard of a blackboard-mode run: what Main and the Planner decided (7B),
 // tasks with their handoffs, facts, findings and the raw worker logs (7A).
@@ -496,7 +496,7 @@ function ArtifactDrawer({ runId, artifact, onClose }: { runId: string; artifact:
     api.boardArtifact(runId, artifact.id).then(setContent).catch((e) => setError(String(e.message ?? e)));
   }, [runId, artifact.id]);
   return (
-    <div className="senko-overlay fixed inset-0 z-40 flex justify-end bg-black/60" onClick={onClose}>
+    <Overlay className="z-50 flex justify-end bg-black/60" onClose={onClose}>
       <div className={cx("flex h-full w-full max-w-4xl flex-col border-l border-line bg-ink")} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-line px-5 py-3">
           <FileText className="h-4 w-4 text-bolt" />
@@ -511,7 +511,7 @@ function ArtifactDrawer({ runId, artifact, onClose }: { runId: string; artifact:
           {content ? (content.truncated ? "… (start cut)\n" : "") + content.content : "Loading…"}
         </pre>
       </div>
-    </div>
+    </Overlay>
   );
 }
 

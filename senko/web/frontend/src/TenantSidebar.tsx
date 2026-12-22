@@ -2,16 +2,16 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Building2, LayoutDashboard, Plus, Search } from "lucide-react";
 import { api, SEVERITIES, type Target, type Tenant } from "./api";
 import { SEV_COLOR, SEV_LABEL } from "./charts";
-import { cx } from "./ui";
+import { cx, plural } from "./ui";
 
 /** Where a target stands right now, for the dot next to its name. */
 function targetState(t: Target): { label: string; dot: string; live?: boolean } {
+  if (t.paused) return { label: "Paused", dot: "bg-violet-400" };
   if (t.active) return { label: "Running", dot: "", live: true };
   const s = t.last_run?.status;
   if (!s) return { label: "Never scanned", dot: "bg-slate-600" };
   if (s === "completed") return { label: "Last run completed", dot: "bg-emerald-400" };
   if (s === "failed") return { label: "Last run failed", dot: "bg-red-400" };
-  if (s === "paused") return { label: "Paused", dot: "bg-violet-400" };
   return { label: `Last run ${s}`, dot: "bg-slate-400" };
 }
 
@@ -78,7 +78,8 @@ export default function TenantSidebar({
   const shown = (targets ?? [])
     .filter((t) => !words.length || words.every((w) => `${t.name} ${t.scope.join(" ")}`.toLowerCase().includes(w)))
     .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
-  const running = (targets ?? []).filter((t) => t.active).length;
+  const running = (targets ?? []).filter((t) => t.active && !t.paused).length;
+  const paused = (targets ?? []).filter((t) => t.paused).length;
 
   if (rail) {
     return (
@@ -153,9 +154,10 @@ export default function TenantSidebar({
             <p className="line-clamp-2 font-display text-[15px] font-semibold leading-snug text-white [overflow-wrap:anywhere]" title={tenant?.name}>
               {tenant?.name ?? "…"}
             </p>
-            <p className="truncate text-[11px] text-slate-500">
-              {targets ? `${targets.length} targets` : "…"}
+            <p className="text-[11px] leading-snug text-slate-500">
+              {targets ? plural(targets.length, "target") : "…"}
               {running > 0 && <span className="text-bolt-bright">, {running} running</span>}
+              {paused > 0 && <span className="text-violet-300">, {paused} paused</span>}
             </p>
           </div>
         </div>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollText, X } from "lucide-react";
 import { api, type LogEvent, type Run, type RunLog } from "./api";
 import { EventRow } from "./LivePanel";
-import { ErrorBox, StatusPill, inputClass } from "./ui";
+import { ErrorBox, Overlay, StatusPill, inputClass } from "./ui";
 
 const KEEP = 1500;
 
@@ -49,7 +49,7 @@ export default function RunLogDrawer({ run, onClose }: { run: Run; onClose: () =
   }, [shown.length, follow]);
 
   return (
-    <div className="senko-overlay fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <Overlay className="z-50 flex justify-end bg-black/60" onClose={onClose}>
       <aside className="flex h-full w-full max-w-3xl flex-col border-l border-line bg-ink" onClick={(e) => e.stopPropagation()}>
         <header className="space-y-3 border-b border-line p-5">
           <div className="flex items-center gap-3">
@@ -107,6 +107,6 @@ export default function RunLogDrawer({ run, onClose }: { run: Run; onClose: () =
           <div ref={bottom} />
         </div>
       </aside>
-    </div>
+    </Overlay>
   );
 }
