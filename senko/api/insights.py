@@ -66,6 +66,12 @@ def _parse_day(value: Any) -> date | None:
             return None
 
 
+def _paused(runs: list[dict[str, Any]]) -> bool:
+    """True when the target has active runs and every one of them is paused."""
+    active = [r["status"] for r in runs if r["status"] in ACTIVE]
+    return bool(active) and all(status == "paused" for status in active)
+
+
 def target_summary(target: dict[str, Any], runs: list[dict[str, Any]]) -> dict[str, Any]:
     latest = runs[0] if runs else None
     current = current_run(runs)
@@ -74,6 +80,7 @@ def target_summary(target: dict[str, Any], runs: list[dict[str, Any]]) -> dict[s
         **target,
         "run_count": len(runs),
         "active": any(r["status"] in ACTIVE for r in runs),
+        "paused": _paused(runs),
         "last_run": _run_brief(latest) if latest else None,
         "severity": severity_counts(findings),
         "finding_count": len(open_findings(findings)),
@@ -100,6 +107,7 @@ def tenant_summary(
         "target_count": len(targets),
         "run_count": len(runs),
         "active_runs": sum(r["status"] in ACTIVE for r in runs),
+        "paused_runs": sum(r["status"] == "paused" for r in runs),
         "severity": totals,
         "finding_count": sum(totals.values()),
         "last_activity": max((r["created_at"] for r in runs), default=None),

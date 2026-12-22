@@ -115,8 +115,9 @@ body {
 
 @keyframes senko-toast { from { opacity: 0; transform: translateX(24px) scale(0.98); } to { opacity: 1; transform: none; } }
 .senko-toast { animation: senko-toast 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.senko-page { animation: senko-enter 260ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.senko-tab { animation: senko-enter 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+/* Not `both`: a kept end state would make the page the frame of every fixed layer inside it. */
+.senko-page { animation: senko-enter 260ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+.senko-tab { animation: senko-enter 200ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
 .senko-overlay { animation: senko-fade 160ms ease-out both; }
 .senko-overlay.justify-end > * { animation: senko-drawer 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .senko-overlay:not(.justify-end) > * { animation: senko-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -187,4 +188,5 @@ button:not(:disabled):active, a:active, summary:active { transform: scale(0.97);
   background: color-mix(in srgb, var(--color-panel) 92%, transparent);
   backdrop-filter: blur(8px);
 }
-.senko-actionbar.in-drawer { margin: 0 -1.5rem -1.5rem; padding: 0.75rem 1.5rem; }
+/* The drawer pads its content: sit below that padding, or the form shows through under the bar. */
+.senko-actionbar.in-drawer { bottom: -1.5rem; margin: 0 -1.5rem -1.5rem; padding: 0.75rem 1.5rem; }

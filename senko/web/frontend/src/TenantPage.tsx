@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Download, FileText, LayoutDashboard, Plus, Target as TargetIcon, Trash2 } from "lucide-react";
 import { api, SEVERITIES, type Dashboard, type Target, type Tenant } from "./api";
 import { Legend, SEV_COLOR, SeverityBadge, SeverityBars, SeverityChips, SeverityHeatmap, StatTile, Timeline, TrendArea } from "./charts";
-import { Button, Card, EmptyState, ErrorBox, PageHeader, StatusPill, TabBar, cx, inputClass, segGroup, segItem, Skeleton } from "./ui";
+import { Button, Card, EmptyState, ErrorBox, PageHeader, StatusPill, TabBar, cx, inputClass, plural, segGroup, segItem, Skeleton } from "./ui";
 
 export type TenantTab = "dashboard" | "targets";
 
@@ -23,9 +23,20 @@ export default function TenantPage({
 }) {
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null); // clears itself when the next poll works
 
   useEffect(() => {
-    api.tenant(tenantId).then(setTenant).catch((e) => setError(String(e.message ?? e)));
+    const load = () =>
+      api
+        .tenant(tenantId)
+        .then((t) => {
+          setTenant(t);
+          setLoadError(null);
+        })
+        .catch((e) => setLoadError(String(e.message ?? e)));
+    void load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
   }, [tenantId]);
 
   const remove = async () => {
@@ -117,7 +128,13 @@ function DashboardTab({
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    api.dashboard(tenantId, days).then(setDash).catch((e) => setError(String(e.message ?? e)));
+    api
+      .dashboard(tenantId, days)
+      .then((d) => {
+        setDash(d);
+        setError(null);
+      })
+      .catch((e) => setError(String(e.message ?? e)));
     api.targets(tenantId).then(setHeat).catch(() => undefined);
   }, [tenantId, days]);
 
@@ -156,6 +173,7 @@ function DashboardTab({
       </EmptyState>
     );
   }
+  const working = t.active_runs - t.paused_runs;
   const severe = dash.severity.critical + dash.severity.high;
 
   return (
@@ -167,7 +185,11 @@ function DashboardTab({
         <StatTile
           label="Runs"
           value={t.run_count}
-          sub={t.active_runs ? `${t.active_runs} running now` : `${dash.run_status.completed ?? 0} completed`}
+          sub={
+            t.active_runs
+              ? [working && `${working} running now`, t.paused_runs && `${t.paused_runs} paused`].filter(Boolean).join(", ")
+              : `${dash.run_status.completed ?? 0} completed`
+          }
         />
       </div>
 
@@ -184,7 +206,7 @@ function DashboardTab({
             </div>
           </div>
           <SeverityHeatmap
-            rows={(heat ?? []).map((x) => ({ id: x.id, name: x.name, severity: x.severity, active: x.active }))}
+            rows={(heat ?? []).map((x) => ({ id: x.id, name: x.name, severity: x.severity, active: x.active && !x.paused }))}
             onOpen={onOpenTarget}
           />
         </Card>
@@ -279,15 +301,21 @@ function TargetsTab({ tenantId, onOpenTarget }: { tenantId: string; onOpenTarget
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const load = () => api.targets(tenantId).then(setTargets).catch((e) => setError(String(e.message ?? e)));
+    const load = () =>
+      api
+        .targets(tenantId)
+        .then((ts) => {
+          setTargets(ts);
+          setError(null);
+        })
+        .catch((e) => setError(String(e.message ?? e)));
     void load();
     const timer = setInterval(load, 5000);
     return () => clearInterval(timer);
   }, [tenantId]);
 
-  const shown = (targets ?? []).filter(
-    (t) => !query || t.name.toLowerCase().includes(query.toLowerCase()) || t.scope.some((s) => s.includes(query))
-  );
+  const words = query.trim().toLowerCase();
+  const shown = (targets ?? []).filter((t) => [t.name, ...t.scope, t.source_dir ?? ""].some((s) => s.toLowerCase().includes(words)));
   const worst = (t: Target) => SEVERITIES.findIndex((s) => t.severity[s] > 0);
 
   return (
@@ -300,12 +328,16 @@ function TargetsTab({ tenantId, onOpenTarget }: { tenantId: string; onOpenTarget
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <span className="ml-auto text-xs text-slate-500">
-          {shown.length} of {targets?.length ?? 0} targets
-        </span>
+        {targets && (
+          <span className="ml-auto text-xs text-slate-500">
+            {words ? `${shown.length} of ${plural(targets.length, "target")}` : plural(targets.length, "target")}
+          </span>
+        )}
       </div>
-      {targets && targets.length === 0 && <EmptyState icon={TargetIcon} title="No targets yet">Use New target to add the first one.</EmptyState>}
-      <div className="overflow-hidden rounded-xl border border-line">
+      {targets && targets.length === 0 && <EmptyState icon={TargetIcon} title="No targets yet">Use Add target to add the first one.</EmptyState>}
+      {!targets && !error && <Skeleton className="h-40 w-full rounded-xl" />}
+      {!!targets?.length && !shown.length && <EmptyState compact title="No target matches">Try another name or host.</EmptyState>}
+      <div className={cx("overflow-hidden rounded-xl border border-line", !shown.length && "hidden")}>
         {shown.map((t) => (
           <button
             key={t.id}
@@ -328,7 +360,11 @@ function TargetsTab({ tenantId, onOpenTarget }: { tenantId: string; onOpenTarget
               {t.whitebox && " · whitebox"}
             </span>
             <span className="hidden md:block">
-              {t.active ? (
+              {t.paused ? (
+                <span className="inline-flex items-center gap-2 text-xs text-violet-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-violet-400" /> paused
+                </span>
+              ) : t.active ? (
                 <span className="inline-flex items-center gap-2 text-xs text-bolt-bright">
                   <span className="senko-live" /> running
                 </span>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, BookOpen, Building2, LogOut, Scale, PanelLeftClose, PanelLeftOpen, Search, Settings, Shield, ShieldAlert, ShieldCheck, Zap } from "lucide-react";
+import { Bell, BookOpen, Building2, LogOut, Menu, Scale, PanelLeftClose, PanelLeftOpen, Search, Settings, Shield, ShieldAlert, ShieldCheck, X, Zap } from "lucide-react";
 import { api, LOGIN_EVENT, type AupStatus, type AuthStatus, type Meta } from "./api";
 import { AupDialog, AupGate } from "./Aup";
 import SecurityPage, { LoginPage } from "./SecurityPage";
@@ -15,7 +15,7 @@ import SkillsPage from "./SkillsPage";
 import TargetPage, { type Tab as TargetTab } from "./TargetPage";
 import TenantPage, { type TenantTab } from "./TenantPage";
 import TenantsPage from "./TenantsPage";
-import { cx } from "./ui";
+import { Overlay, cx } from "./ui";
 
 type Route =
   | { page: "tenants" }
@@ -74,6 +74,9 @@ export default function App() {
     localStorage.setItem(RAIL_KEY, on ? "1" : "0");
   };
   const [palette, setPalette] = useState(false);
+  // The side menu as a drawer on a phone. Any navigation closes it.
+  const [menu, setMenu] = useState(false);
+  useEffect(() => setMenu(false), [route]);
   // Inside a client (its dashboard, a new target or one of its targets) the side menu
   // turns into that client's folder. A target page only knows its id, so look up its tenant.
   const [targetTenant, setTargetTenant] = useState<Record<string, string>>({});
@@ -102,14 +105,25 @@ export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const signedIn = !!auth && auth.authenticated;
+  // The server did not answer the first question ("am I signed in?"): say so and ask again.
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (auth) return;
+    let alive = true;
+    const ask = () =>
+      api
+        .authStatus()
+        .then((a) => alive && setAuth(a))
+        .catch(() => alive && setOffline(true));
+    void ask();
+    const timer = setInterval(ask, 3000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [auth]);
 
   useEffect(() => {
-    api
-      .authStatus()
-      .then(setAuth)
-      .catch(() =>
-        setAuth({ enabled: false, authenticated: true, env_managed: false, set_at: null, session_hours: 12, min_length: 10, setup_required: false, open_allowed: true }),
-      );
     const onLogin = () =>
       api
         .authStatus()
@@ -167,8 +181,63 @@ export default function App() {
     ],
   ];
   const groupNames = ["Work", "Engine", "System"];
+  const navGroups = (iconsOnly: boolean) =>
+    nav.map((group, gi) => (
+      <div key={gi} className="space-y-0.5">
+        {iconsOnly ? (
+          gi > 0 && <div className="mx-2 mb-2 border-t border-line" />
+        ) : (
+          <p className="px-3 pb-1 text-[11px] font-medium text-slate-600">{groupNames[gi]}</p>
+        )}
+        {group.map((item) => (
+          <button
+            key={item.id}
+            onClick={() => go({ page: item.id })}
+            title={iconsOnly ? item.label : undefined}
+            aria-label={iconsOnly ? item.label : undefined}
+            aria-current={item.active ? "page" : undefined}
+            className={cx(
+              "relative flex w-full items-center gap-2.5 rounded-lg py-2 font-display text-[14px] font-medium",
+              iconsOnly ? "justify-center px-0" : "px-3",
+              item.active ? "bg-bolt/10 text-bolt-bright" : "text-slate-400 hover:bg-white/[0.04] hover:text-white"
+            )}
+          >
+            {item.active && <span aria-hidden className="absolute -left-3 top-1.5 bottom-1.5 w-[3px] rounded-r bg-bolt shadow-[0_0_10px_rgba(31,182,255,0.9)]" />}
+            <item.icon className="h-[18px] w-[18px] shrink-0" />
+            {!iconsOnly && item.label}
+          </button>
+        ))}
+      </div>
+    ));
+  const tenantFolder = (iconsOnly: boolean) =>
+    folderTenant && (
+      <TenantSidebar
+        key={folderTenant}
+        tenantId={folderTenant}
+        rail={iconsOnly}
+        activeTargetId={routeTargetId}
+        activeView={route.page === "tenant" ? route.tab : route.page === "new-target" ? "new-target" : "target"}
+        onBack={() => go({ page: "tenants" })}
+        onDashboard={(tab) => go({ page: "tenant", id: folderTenant, tab })}
+        onOpenTarget={(id) => go({ page: "target", id })}
+        onNewTarget={() => go({ page: "new-target", tenantId: folderTenant })}
+      />
+    );
 
-  if (!auth) return <div className="senko-backdrop min-h-full" />;
+  if (!auth)
+    return (
+      <div className="senko-backdrop grid min-h-dvh place-items-center p-4">
+        {offline && (
+          <div role="alert" className="w-full max-w-md rounded-xl border border-line-strong bg-panel p-6">
+            <h1 className="text-lg text-white">Senko's server does not answer</h1>
+            <p className="mt-2 text-sm text-slate-400">
+              It may still be starting. This page tries again every few seconds and opens by itself. If it stays like this, check
+              that the api container is up.
+            </p>
+          </div>
+        )}
+      </div>
+    );
   if (!signedIn) return <LoginPage status={auth} onDone={setAuth} />;
   if (!aupChecked) return <div className="senko-backdrop min-h-full" />;
   if (aup && !aup.accepted) return <AupGate status={aup} onAccepted={setAup} />;
@@ -222,47 +291,11 @@ export default function App() {
           )}
         </button>
         {folderTenant ? (
-          <TenantSidebar
-            key={folderTenant}
-            tenantId={folderTenant}
-            rail={rail}
-            activeTargetId={routeTargetId}
-            activeView={route.page === "tenant" ? route.tab : route.page === "new-target" ? "new-target" : "target"}
-            onBack={() => go({ page: "tenants" })}
-            onDashboard={(tab) => go({ page: "tenant", id: folderTenant, tab })}
-            onOpenTarget={(id) => go({ page: "target", id })}
-            onNewTarget={() => go({ page: "new-target", tenantId: folderTenant })}
-          />
+          tenantFolder(rail)
         ) : (
           <nav className="flex-1 space-y-5 overflow-y-auto" aria-label="Main">
-          {nav.map((group, gi) => (
-            <div key={gi} className="space-y-0.5">
-              {rail ? (
-                gi > 0 && <div className="mx-2 mb-2 border-t border-line" />
-              ) : (
-                <p className="px-3 pb-1 text-[11px] font-medium text-slate-600">{groupNames[gi]}</p>
-              )}
-              {group.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => go({ page: item.id })}
-                  title={rail ? item.label : undefined}
-                  aria-label={rail ? item.label : undefined}
-                  aria-current={item.active ? "page" : undefined}
-                  className={cx(
-                    "relative flex w-full items-center gap-2.5 rounded-lg py-2 font-display text-[14px] font-medium",
-                    rail ? "justify-center px-0" : "px-3",
-                    item.active ? "bg-bolt/10 text-bolt-bright" : "text-slate-400 hover:bg-white/[0.04] hover:text-white"
-                  )}
-                >
-                  {item.active && <span aria-hidden className="absolute -left-3 top-1.5 bottom-1.5 w-[3px] rounded-r bg-bolt shadow-[0_0_10px_rgba(31,182,255,0.9)]" />}
-                  <item.icon className="h-[18px] w-[18px] shrink-0" />
-                  {!rail && item.label}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
+            {navGroups(rail)}
+          </nav>
         )}
         {folderTenant && (
           <div className={cx("mt-3 flex border-t border-line pt-3", rail ? "flex-col items-center gap-1" : "items-center justify-between px-1")} aria-label="Settings">
@@ -321,18 +354,19 @@ export default function App() {
 
       <main id="senko-main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-y-auto focus:outline-none">
         <div className="sticky top-0 z-30 flex shrink-0 items-center gap-2 border-b border-line bg-ink/90 px-4 py-3 backdrop-blur md:hidden">
+          <button
+            onClick={() => setMenu(true)}
+            aria-label="Open the menu"
+            aria-expanded={menu}
+            className="-ml-1.5 grid h-9 w-9 place-items-center rounded-lg text-slate-300 hover:text-white"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
           <Zap className="h-5 w-5 text-bolt" />
           <span className="font-display font-bold">Senko</span>
-          <button onClick={() => setPalette(true)} aria-label="Search and jump" className="ml-1 grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:text-white">
+          <button onClick={() => setPalette(true)} aria-label="Search and jump" className="ml-auto grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:text-white">
             <Search className="h-4 w-4" />
           </button>
-          <div className="ml-auto flex min-w-0 gap-3 overflow-x-auto whitespace-nowrap text-sm [scrollbar-width:none]">
-            {nav.flat().map((item) => (
-              <button key={item.id} onClick={() => go({ page: item.id })} className={item.active ? "text-bolt-bright" : "text-slate-300"}>
-                {item.id === "settings" ? "Settings" : item.label}
-              </button>
-            ))}
-          </div>
         </div>
         {!auth.enabled && route.page !== "security" && (
           <button
@@ -348,7 +382,7 @@ export default function App() {
         <div
           key={pageKey}
           className={cx(
-            "senko-page flex flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 2xl:px-12 has-[.senko-fit]:min-h-0 has-[.senko-fit]:py-4",
+            "senko-page flex flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8 2xl:px-12 has-[.senko-fit]:py-4 lg:has-[.senko-fit]:min-h-0",
             narrow && "max-w-[1180px]"
           )}
         >
@@ -376,10 +410,11 @@ export default function App() {
           {route.page === "target" && (
             <TargetPage
               meta={meta}
-              key={route.id + (route.tab ?? "")}
+              key={route.id}
               targetId={route.id}
               autoStart={route.autoStart === true}
-              initialTab={route.tab}
+              tab={route.tab ?? (route.autoStart ? "flow" : "overview")}
+              onTab={(tab) => go({ page: "target", id: route.id, tab })}
               onBack={(tenantId) => go(tenantId ? { page: "tenant", id: tenantId, tab: "targets" } : { page: "tenants" })}
             />
           )}
@@ -390,10 +425,46 @@ export default function App() {
           {route.page === "security" && <SecurityPage status={auth} onChange={setAuth} />}
         </div>
       </main>
-      <Toasts onOpenTarget={(id, tab) => go({ page: "target", id, tab })} />
+      {menu && (
+        <Overlay className="z-50 flex bg-black/60 md:hidden" onClose={() => setMenu(false)}>
+          <div role="dialog" aria-modal="true" aria-label="Menu" className="flex h-full w-72 max-w-[85vw] flex-col gap-5 overflow-y-auto border-r border-line bg-[#04060a] px-3 py-4">
+            <div className="flex items-center gap-2.5 px-2.5">
+              <Zap className="h-5 w-5 text-bolt" />
+              <span className="font-display font-bold">Senko</span>
+              <button onClick={() => setMenu(false)} aria-label="Close the menu" className="ml-auto rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {folderTenant && <div className="flex max-h-[60dvh] shrink-0 flex-col">{tenantFolder(false)}</div>}
+            <nav className="space-y-5" aria-label="Main">
+              {navGroups(false)}
+            </nav>
+            <div className="space-y-1 border-t border-line pt-3">
+              {auth.enabled && (
+                <button onClick={() => api.logout().then(setAuth)} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-400 hover:text-white">
+                  <LogOut className="h-4 w-4" /> Sign out
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setMenu(false);
+                  setAupOpen(true);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-400 hover:text-white"
+              >
+                <Scale className="h-4 w-4" /> Acceptable use
+              </button>
+            </div>
+          </div>
+        </Overlay>
+      )}
       {aupOpen && <AupDialog onClose={() => setAupOpen(false)} />}
       <CommandPalette open={palette} onClose={() => setPalette(false)} onJump={jump} />
-      <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
+      {/* Bottom right and a little up: clear of the page's own buttons (top right) and of Send (bottom). */}
+      <div className="pointer-events-none fixed bottom-24 right-4 z-[55] flex w-[360px] max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+        <Toasts onOpenTarget={(id, tab) => go({ page: "target", id, tab })} />
+        <OperatorRequests onOpenTarget={(id) => go({ page: "target", id, tab: "thunderline" })} />
+      </div>
     </div>
   );
 }

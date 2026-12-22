@@ -41,13 +41,22 @@ export function AnswerForm({
   request,
   onDone,
   compact,
+  draft,
+  onDraft,
 }: {
   runId: string;
   request: InputRequest;
   onDone: (status: string) => void;
   compact?: boolean;
+  /** Text typed before the form was hidden, and where to keep it. */
+  draft?: string;
+  onDraft?: (text: string) => void;
 }) {
-  const [value, setValue] = useState("");
+  const [value, setText] = useState(draft ?? "");
+  const setValue = (text: string) => {
+    setText(text);
+    onDraft?.(text);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const left = useCountdown(request);
@@ -241,7 +250,7 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
   };
 
   return (
-    <Card className="flex min-h-[320px] flex-1 flex-col !p-0">
+    <Card className="flex min-h-[320px] flex-1 flex-col !p-0 max-lg:h-[80dvh] max-lg:flex-none">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
         <Zap className="h-4 w-4 text-bolt" />
         <span className="font-semibold text-white">Thunderline</span>
@@ -291,13 +300,13 @@ export default function ThunderlinePanel({ runId, agents, active, board }: { run
       </div>
       <div className="shrink-0 space-y-2 border-t border-line p-3">
         {active && (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex gap-1.5 max-md:overflow-x-auto max-md:pb-1 md:flex-wrap">
             {QUICK.map((q) => (
               <button
                 key={q}
                 disabled={busy}
                 onClick={() => void send(q)}
-                className="rounded-full border border-line px-2.5 py-1 text-xs text-slate-300 hover:border-bolt hover:text-bolt-bright disabled:opacity-40"
+                className="shrink-0 rounded-full border border-line px-2.5 py-1 text-xs text-slate-300 hover:border-bolt hover:text-bolt-bright disabled:opacity-40"
               >
                 {q}
               </button>

@@ -46,8 +46,8 @@ export default function ToolsPanel({ targetId, live }: { targetId: string; live:
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3 text-sm text-slate-400">
-        <Wrench className="h-4 w-4 text-bolt" />
+      <div className="flex items-start gap-3 text-sm text-slate-400">
+        <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-bolt" />
         <span>
           Scripts the agents saved to reuse. One library for every target: tools from other targets show where they were
           made, and any mission can run them (inside its sandbox, under its own scope).
@@ -65,8 +65,8 @@ export default function ToolsPanel({ targetId, live }: { targetId: string; live:
           {query ? "Try another word." : "Strikers save a script here when it worked and could help again; the next agents pick it up with list_tools."}
         </EmptyState>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-line">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto rounded-xl border border-line">
+          <table className="w-full min-w-[680px] text-sm">
             <thead className="bg-panel text-left senko-eyebrow text-slate-500">
               <tr>
                 <th className="px-3 py-2">Tool</th>

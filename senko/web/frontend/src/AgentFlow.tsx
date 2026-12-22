@@ -341,7 +341,7 @@ export default function AgentFlow({
   const agent = node?.agent_id ? flow.agents.find((a) => a.id === node.agent_id) ?? null : null;
 
   return (
-    <div ref={box} className="relative min-h-[320px] flex-1 overflow-hidden rounded-xl border border-line bg-[#060910]">
+    <div ref={box} className="relative min-h-[320px] flex-1 overflow-hidden max-lg:min-h-[70dvh] rounded-xl border border-line bg-[#060910]">
       <ReactFlow
         nodes={graph.nodes}
         edges={graph.edges}
@@ -387,6 +387,7 @@ export default function AgentFlow({
         <Background color="#16202e" gap={24} size={1.2} />
         <Controls showInteractive={false} />
         <MiniMap
+          className="max-md:!hidden"
           pannable
           zoomable
           maskColor="rgba(5,7,10,0.7)"
@@ -428,7 +429,7 @@ function NodeDetail({
   const style = NODE_STYLE[node.type];
   const isAgent = node.type === "goal" || node.type === "intent";
   return (
-    <aside className="absolute right-3 top-3 bottom-3 z-10 flex w-[360px] flex-col overflow-hidden rounded-xl border border-line bg-ink/95 shadow-2xl backdrop-blur">
+    <aside className="absolute right-3 top-3 bottom-3 z-10 flex w-[360px] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-line bg-ink/95 shadow-2xl backdrop-blur">
       <div className="flex items-start gap-2 border-b border-line p-4">
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 senko-eyebrow" style={{ color: style.color }}>

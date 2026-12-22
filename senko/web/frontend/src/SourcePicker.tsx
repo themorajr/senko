@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { api, uploadSource, type SourceListing } from "./api";
-import { Button, ErrorBox, cx } from "./ui";
+import { Button, ErrorBox, Overlay, cx } from "./ui";
 
 /** Browse dialog: pick a folder under the server's sources folder. */
 /** Folders that are rebuilt from the code (dependencies, caches): not uploaded. */
@@ -112,7 +112,7 @@ export function SourcePicker({
   const dirs = (listing?.dirs ?? []).filter((d) => showHidden || !d.hidden);
 
   return (
-    <div className="senko-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+    <Overlay className="z-[60] flex items-center justify-center bg-black/70 p-4" onClose={onClose}>
       <div
         className="flex max-h-[80vh] w-full max-w-xl flex-col rounded-xl border border-line bg-panel shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -264,6 +264,6 @@ export function SourcePicker({
           </div>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

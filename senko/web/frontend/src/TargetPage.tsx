@@ -3,7 +3,8 @@ import { Activity, ArrowLeftRight, Gauge, Bug, ClipboardList, Clock, Download, F
 import { api, ApiError, SEVERITIES, type Finding, type Severity, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
-import { TargetFields, draftFrom, formFrom, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
+import { BUDGET_HELP, TargetFields, draftFrom, formFrom, formProblems, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
+import { needsAnswer, pauseText } from "./runState";
 // React Flow + dagre are the biggest part of the bundle: load them when the Agent flow tab opens.
 const AgentFlow = lazy(() => import("./AgentFlow"));
 const FlowLegend = lazy(() => import("./AgentFlow").then((m) => ({ default: m.FlowLegend })));
@@ -20,14 +21,9 @@ import ToolsPanel from "./ToolsPanel";
 import { CLOSED_STATUSES, StatusBadge, StatusEditor } from "./FindingStatus";
 import { TERMS, roleStyle } from "./roles";
 import { SEV_COLOR, SEV_LABEL, SeverityBadge, SeverityChips } from "./charts";
-import { Button, Card, EmptyState, ErrorBox, Fact, PageHeader, PageSkeleton, Skeleton, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
+import { Button, Card, EmptyState, ErrorBox, Fact, Overlay, PageHeader, PageSkeleton, Skeleton, StatusPill, TabBar, cx, inputClass, segGroup, segItem } from "./ui";
 
 const ACTIVE = new Set(["queued", "running", "stopping", "pausing", "paused"]);
-const PAUSE_REASONS: Record<string, string> = {
-  operator: "paused by you",
-  window: "waiting for the test window",
-  extend: "waiting for your answer: extend or finish",
-};
 
 export type Tab = "overview" | "findings" | "assets" | "coverage" | "board" | "flow" | "live" | "thunderline" | "traffic" | "tools" | "runs";
 
@@ -46,13 +42,16 @@ export default function TargetPage({
   meta,
   targetId,
   autoStart,
-  initialTab,
+  tab,
+  onTab: setTab,
   onBack,
 }: {
   meta: Meta | null;
   targetId: string;
   autoStart: boolean;
-  initialTab?: Tab;
+  /** The open tab lives in the page address, so refresh, Back and links keep it. */
+  tab: Tab;
+  onTab: (tab: Tab) => void;
   onBack: (tenantId: string | null) => void;
 }) {
   const [target, setTarget] = useState<Target | null>(null);
@@ -60,11 +59,12 @@ export default function TargetPage({
   const [runId, setRunId] = useState<string | undefined>(undefined);
   const [open, setOpen] = useState<Finding | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null); // clears itself when the next poll works
   const [runBudget, setRunBudget] = useState(""); // "" = the target's budget
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
-  const [tab, setTab] = useState<Tab>(initialTab ?? (autoStart ? "flow" : "overview"));
-  // Run views (graph, agent log, chat) take exactly the screen height and scroll inside their panels.
+  // Run views (graph, agent log, chat) take exactly the screen height and scroll inside their panels
+  // on a wide screen. Below lg there is no room for that: the page scrolls and the panels get their own height.
   const fit = FIT_TABS.has(tab);
   const [flowRunId, setFlowRunId] = useState<string | undefined>(undefined);
   const [flow, setFlow] = useState<Flow | null>(null);
@@ -90,28 +90,42 @@ export default function TargetPage({
 
   const watching = tab === "flow" || tab === "live" || tab === "thunderline";
   const flowActive = !!flow?.active;
+  // The latest run is over, but a newer one is active: keep polling until it shows.
+  const newerRun = !flowRunId && !!target?.active;
   useEffect(() => {
     if (!watching) return;
     loadFlow();
-    if (!flowActive && flow?.run_id) return;
+    if (!flowActive && flow?.run_id && !newerRun) return;
     const timer = setInterval(loadFlow, 2500);
     return () => clearInterval(timer);
-  }, [watching, loadFlow, flowActive, flow?.run_id]);
+  }, [watching, loadFlow, flowActive, flow?.run_id, newerRun]);
 
   const load = useCallback(() => {
-    api.target(targetId).then(setTarget).catch((e) => setError(String(e.message ?? e)));
+    api
+      .target(targetId)
+      .then((t) => {
+        setTarget(t);
+        setLoadError(null);
+      })
+      .catch((e) => setLoadError(String(e.message ?? e)));
     api.targetFindings(targetId, runId).then(setFindings).catch(() => undefined);
     if (view === "all") api.targetRegister(targetId).then((r) => setRegisterRows(r.findings)).catch(() => undefined);
   }, [targetId, runId, view]);
 
   const start = useCallback(async () => {
+    const budget = runBudget.trim() ? parseBudget(runBudget) : undefined;
+    if (budget === null) {
+      setError(BUDGET_HELP);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await api.startRun(targetId, runBudget.trim() ? parseBudget(runBudget) : undefined, runMode);
+      await api.startRun(targetId, budget, runMode);
       setRunBudget("");
       setRunId(undefined);
       setFlowRunId(undefined);
+      setFlow(null);
       setBoardRunId(undefined);
       setCoverageRunId(undefined);
       setTrafficRunId(undefined);
@@ -122,7 +136,7 @@ export default function TargetPage({
     } finally {
       setBusy(false);
     }
-  }, [targetId, load, runBudget, runMode]);
+  }, [targetId, load, runBudget, runMode, setTab]);
 
   useEffect(() => {
     load();
@@ -137,8 +151,9 @@ export default function TargetPage({
     }
   }, [autoStart, started, start]);
 
-  if (!target) return error ? <ErrorBox message={error} /> : <PageSkeleton blocks={4} />;
+  if (!target) return loadError ? <ErrorBox message={loadError} /> : <PageSkeleton blocks={4} />;
   const running = target.active;
+  const working = target.active && !target.paused;
   const closed = (f: Finding) => CLOSED_STATUSES.has(f.status ?? "open") || f.verification === "false_positive";
   const allRows = (view === "all" ? registerRows : findings?.findings) ?? [];
   const sevCount = (s: Severity) => allRows.filter((f) => f.severity === s).length;
@@ -155,15 +170,22 @@ export default function TargetPage({
   const openRunId = (f: Finding) => (view === "all" ? f.run_id : findings?.run_id) ?? null;
 
   return (
-    <div className={cx("flex flex-col gap-3", fit ? "senko-fit min-h-0 flex-1" : "pb-2")}>
+    <div className={cx("flex flex-col gap-3", fit ? "senko-fit flex-1 lg:min-h-0" : "pb-2")}>
       <PageHeader
         rail={false}
         back={{ label: `${target.tenant_name ?? "Tenant"} targets`, onClick: () => onBack(target.tenant_id) }}
         title={
-          <span className="inline-flex items-center gap-3">
-            {target.name}
-            {running && (
-              <span className="inline-flex items-center gap-2 rounded-full border border-bolt/40 bg-bolt/10 px-2.5 py-0.5 font-sans text-xs font-medium text-bolt-bright">
+          <span className="flex items-center gap-3">
+            <span className="min-w-0 truncate" title={target.name}>
+              {target.name}
+            </span>
+            {target.paused && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-500/10 px-2.5 py-0.5 font-sans text-xs font-medium text-violet-300">
+                <Pause className="h-3 w-3" /> Paused
+              </span>
+            )}
+            {working && (
+              <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-bolt/40 bg-bolt/10 px-2.5 py-0.5 font-sans text-xs font-medium text-bolt-bright">
                 <span className="senko-live" /> Running
               </span>
             )}
@@ -179,8 +201,15 @@ export default function TargetPage({
             disabled={running || busy}
             onClick={async () => {
               if (!window.confirm(`Delete ${target.name} and its run history?`)) return;
-              await api.deleteTarget(target.id).catch((e) => setError(String(e.message ?? e)));
-              onBack(target.tenant_id);
+              setBusy(true);
+              setError(null);
+              try {
+                await api.deleteTarget(target.id);
+                onBack(target.tenant_id);
+              } catch (e) {
+                setError(`The target was not deleted: ${e instanceof ApiError ? e.message : String(e)}`);
+                setBusy(false);
+              }
             }}
           >
             <Trash2 className="h-4 w-4" /> Delete
@@ -264,7 +293,7 @@ export default function TargetPage({
           {target.bulk && <Fact label="Mode">Bulk</Fact>}
         </dl>
       </PageHeader>
-      <ErrorBox message={error} />
+      <ErrorBox message={error ?? loadError} />
 
       <div className="z-20 -mx-4 shrink-0 bg-ink/85 px-4 backdrop-blur-md sm:-mx-6 sm:px-6 md:sticky md:top-0 lg:-mx-8 lg:px-8 2xl:-mx-12 2xl:px-12">
       <TabBar
@@ -288,14 +317,14 @@ export default function TargetPage({
           id,
           label,
           icon: Icon,
-          extra: (id === "overview" || id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && running && (
+          extra: (id === "overview" || id === "flow" || id === "live" || id === "thunderline" || id === "board" || id === "coverage" || id === "traffic") && working && (
             <span className="senko-live ml-0.5" title="Live: updates while the run works" />
           ),
         }))}
       />
       </div>
 
-      <div key={tab} className={cx("senko-tab", fit ? "flex min-h-0 flex-1 flex-col gap-3" : "space-y-6 pt-3")}>
+      <div key={tab} className={cx("senko-tab", fit ? "flex flex-1 flex-col gap-3 lg:min-h-0" : "space-y-6 pt-3")}>
 
       {tab === "overview" && (
         <MonitorPanel
@@ -510,7 +539,7 @@ export default function TargetPage({
 
       {tab === "flow" && flow?.ready && (
         <Suspense fallback={<Skeleton className="min-h-[320px] flex-1 rounded-xl" />}>
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex flex-1 flex-col gap-3 lg:min-h-0">
           <FlowLegend mission={flow.mode === "mission"} />
           <AgentFlow
             flow={flow}
@@ -521,8 +550,9 @@ export default function TargetPage({
             onOpenFinding={(fid) => {
               const n = flow.nodes.find((x) => x.finding_id === fid);
               if (!n || !flow.run_id) return;
+              const shownRun = flow.run_id;
               setFlowFinding({
-                runId: flow.run_id,
+                runId: shownRun,
                 finding: {
                   id: fid,
                   title: n.label,
@@ -534,6 +564,14 @@ export default function TargetPage({
                   timestamp: n.at ?? null,
                 },
               });
+              // The graph node has only the basics: fetch the real finding for its status, evidence and Retest.
+              api
+                .targetFindings(targetId, shownRun)
+                .then((r) => {
+                  const real = r.findings.find((f) => f.id === fid);
+                  if (real) setFlowFinding((cur) => (cur?.runId === shownRun && cur.finding.id === fid ? { runId: shownRun, finding: real } : cur));
+                })
+                .catch(() => undefined);
             }}
           />
         </div>
@@ -681,7 +719,7 @@ export default function TargetPage({
                       <Pause className="h-3.5 w-3.5" /> Pause
                     </Button>
                   )}
-                  {r.status === "paused" && r.pause_reason !== "extend" && (
+                  {r.status === "paused" && !needsAnswer(r) && (
                     <Button
                       size="sm"
                       kind="ghost"
@@ -703,7 +741,7 @@ export default function TargetPage({
                 </div>
                 {r.status === "paused" && (
                   <p className="mt-2 text-xs text-violet-300">
-                    Paused: {PAUSE_REASONS[r.pause_reason ?? ""] ?? "paused"}
+                    Paused: {pauseText(r)}
                     {r.pause_reason === "window" && target.test_window?.start
                       ? ` (${target.test_window.start}-${target.test_window.end} ${target.test_window.tz})`
                       : ""}
@@ -765,7 +803,16 @@ export default function TargetPage({
         />
       )}
       {flowFinding && (
-        <FindingDrawer runId={flowFinding.runId} finding={flowFinding.finding} onClose={() => setFlowFinding(null)} />
+        <FindingDrawer
+          runId={flowFinding.runId}
+          targetId={target.id}
+          finding={flowFinding.finding}
+          onClose={() => setFlowFinding(null)}
+          onStatus={(finding) => {
+            setFlowFinding({ runId: flowFinding.runId, finding });
+            load();
+          }}
+        />
       )}
     </div>
   );
@@ -785,7 +832,7 @@ function FlowHeader({ flow, picked, onLatest }: { flow: Flow | null; picked: boo
       {flow.ready ? (
         <>
           <span className="text-slate-300">
-            <b className="text-white">{flow.agents.length}</b> agents{live > 0 && <span className="text-bolt-bright"> ({live} working)</span>}
+            <b className="text-white">{flow.agents.length}</b> agents{live > 0 && flow.run_status !== "paused" && <span className="text-bolt-bright"> ({live} working)</span>}
           </span>
           <span className="text-slate-300"><b className="text-white">{c.fact ?? 0}</b> facts</span>
           <span className="text-slate-300"><b className="text-white">{c.vuln ?? 0}</b> vulns</span>
@@ -815,6 +862,13 @@ const SECTIONS: [string, string][] = [
   ["confidence_rationale", "Why this confidence"],
   ["remediation_steps", "Remediation"],
 ];
+
+/** A stored time in the reader's own format and zone (as is when it cannot be read). */
+function when(at: string | null | undefined): string | null {
+  if (!at) return null;
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? at : d.toLocaleString();
+}
 
 function FindingDrawer({
   runId,
@@ -849,14 +903,14 @@ function FindingDrawer({
     ["CVE", text("cve")],
     ["Confidence", text("confidence")],
     ["Fix effort", text("fix_effort")],
-    ["Reported", finding.timestamp],
-    ["First seen", finding.first_seen],
-    ["Last seen", finding.last_seen],
+    ["Reported", when(finding.timestamp)],
+    ["First seen", when(finding.first_seen)],
+    ["Last seen", when(finding.last_seen)],
     ["By agent", text("agent_name")],
   ].filter(([, v]) => v != null && v !== "");
 
   return (
-    <div className="senko-overlay fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <Overlay className="z-50 flex justify-end bg-black/60" onClose={onClose}>
       <aside
         className="h-full w-full max-w-2xl overflow-y-auto border-l border-line bg-ink p-6"
         onClick={(e) => e.stopPropagation()}
@@ -870,7 +924,7 @@ function FindingDrawer({
             <X className="h-5 w-5" />
           </button>
         </div>
-        {targetId && onStatus && <StatusEditor key={finding.fkey} targetId={targetId} finding={finding} onSaved={onStatus} />}
+        {targetId && onStatus && finding.fkey && <StatusEditor key={finding.fkey} targetId={targetId} finding={finding} onSaved={onStatus} />}
         <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
           {meta.map(([k, v]) => (
             <div key={String(k)}>
@@ -902,7 +956,7 @@ function FindingDrawer({
           })}
         </div>
       </aside>
-    </div>
+    </Overlay>
   );
 }
 
@@ -918,11 +972,19 @@ function EditTargetDrawer({
   onSaved: () => void;
 }) {
   const [form, setForm] = useState<TargetForm>(() => formFrom(target, true, target.auth));
+  const [touched, setTouched] = useState(false);
   const [profiles, setProfiles] = useState<LlmProfiles | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const set = (patch: Partial<TargetForm>) => setForm((f) => ({ ...f, ...patch }));
+  const set = (patch: Partial<TargetForm>) => {
+    setTouched(true);
+    setForm((f) => ({ ...f, ...patch }));
+  };
+  // Escape, the X and a click outside: easy to hit by accident, so ask before dropping edits.
+  const leave = () => {
+    if (!touched || window.confirm("Close without saving? Your changes to this target will be lost.")) onClose();
+  };
 
   useEffect(() => {
     api
@@ -936,6 +998,10 @@ function EditTargetDrawer({
   }, []);
 
   const save = async () => {
+    if (formProblems(form).length) {
+      setError("Fix the fields marked in red first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setProblems([]);
@@ -953,7 +1019,7 @@ function EditTargetDrawer({
   };
 
   return (
-    <div className="senko-overlay fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <Overlay className="z-50 flex justify-end bg-black/60" onClose={leave}>
       <aside className="h-full w-full max-w-3xl overflow-y-auto border-l border-line bg-ink p-6" onClick={(e) => e.stopPropagation()}>
         <div className="mb-5 flex items-start gap-3">
           <div className="min-w-0 flex-1">
@@ -962,7 +1028,7 @@ function EditTargetDrawer({
               {target.active ? "A run is in progress: it keeps its old settings. Changes apply from the next run." : "Changes apply from the next run."}
             </p>
           </div>
-          <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close">
+          <button onClick={leave} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -979,6 +1045,6 @@ function EditTargetDrawer({
           </Button>
         </div>
       </aside>
-    </div>
+    </Overlay>
   );
 }

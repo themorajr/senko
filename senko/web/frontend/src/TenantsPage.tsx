@@ -104,9 +104,14 @@ export default function TenantsPage({ onOpen }: { onOpen: (id: string) => void }
                   {t.last_activity && <> · active {new Date(t.last_activity).toLocaleDateString()}</>}
                 </p>
               </div>
-              {t.active_runs > 0 && (
+              {t.active_runs > 0 && t.active_runs === t.paused_runs && (
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-xs text-violet-300">
+                  {t.paused_runs} paused
+                </span>
+              )}
+              {t.active_runs > t.paused_runs && (
                 <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bolt/40 bg-bolt/10 px-2 py-0.5 text-xs text-bolt-bright">
-                  <span className="senko-live" /> {t.active_runs} running
+                  <span className="senko-live" /> {t.active_runs - t.paused_runs} running
                 </span>
               )}
             </div>

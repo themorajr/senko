@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Loader2, ShieldCheck, X } from "lucide-react
 import { api, ApiError, type Board, type BoardFinding } from "./api";
 import { SeverityBadge } from "./charts";
 import { roleStyle } from "./roles";
-import { formatUsd, parseBudget } from "./TargetForm";
+import { BUDGET_HELP, formatUsd, parseBudget } from "./TargetForm";
 import { Button, StatusPill, cx } from "./ui";
 
 // Grid findings with on-demand Sentinels (v0.9.0a): the operator picks suspected
@@ -100,9 +100,13 @@ export default function GridFindings({ runId, board, onChanged }: { runId: strin
   const inRun = board.mode === "mission";
 
   const send = async (ids: string[]) => {
+    const usd = budget.trim() ? parseBudget(budget) : undefined;
+    if (usd === null) {
+      setError(BUDGET_HELP);
+      return;
+    }
     setBusy(true);
     setError(null);
-    const usd = budget.trim() ? parseBudget(budget) : undefined;
     try {
       for (const id of ids) await api.verifyFinding(runId, id, usd);
       setPicked(new Set());

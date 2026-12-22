@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FileText, Rocket, Scale, Wand2 } from "lucide-react";
 import { api, ApiError, type LlmProfiles, type Meta, type Problem } from "./api";
-import { TargetFields, draftFrom, emptyForm, formFrom, profileOf, type TargetForm } from "./TargetForm";
+import { TargetFields, draftFrom, emptyForm, formFrom, formProblems, profileOf, type TargetForm } from "./TargetForm";
 import { Button, Card, ErrorBox, Field, PageHeader, inputClass } from "./ui";
 import { AUP_URL } from "./Aup";
 
@@ -61,8 +61,20 @@ export default function NewTargetPage({
     try {
       const res = await api.parseInstruction(text);
       setForm((f) => {
+        // Take over only what the text says; everything else in the form stays as it was.
         const next = formFrom(res.target, false);
-        return { ...next, name: f.name, profileId: f.profileId, model: res.target.model || f.model, auth: f.auth };
+        const given = new Set(res.given);
+        return {
+          ...f,
+          ...(given.has("scope") && { scope: next.scope, bulk: next.bulk }),
+          ...(given.has("exclude") && { exclude: next.exclude }),
+          ...(given.has("guard_template") && { guard: next.guard }),
+          ...(given.has("run_level") && { level: next.level }),
+          ...(given.has("goal") && { goal: next.goal }),
+          ...(given.has("model") && { model: next.model }),
+          ...(given.has("budget_usd") && { budget: next.budget }),
+          ...(given.has("notes") && { notes: next.notes }),
+        };
       });
       setProblems(res.problems);
       setMode("form");
@@ -74,6 +86,10 @@ export default function NewTargetPage({
   };
 
   const submit = async (startNow: boolean) => {
+    if (formProblems(form).length) {
+      setError("Fix the fields marked in red first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setProblems([]);

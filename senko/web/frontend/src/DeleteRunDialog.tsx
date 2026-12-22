@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Trash2, X } from "lucide-react";
 import { api, ApiError, type Run } from "./api";
-import { Button, cx } from "./ui";
+import { Button, Overlay, cx } from "./ui";
 
 // Delete a run (v0.9.0b). Permanent, so it takes three human steps: type the run's
 // name, solve a small sum from the server, then click Delete twice (the second
@@ -29,11 +29,6 @@ export default function DeleteRunDialog({ run, onClose, onDeleted }: { run: Run;
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
   };
   useEffect(fresh, [run.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const nameOk = !!check && name.trim() === check.confirm_name;
   const answerOk = answer.trim() !== "";
@@ -59,7 +54,7 @@ export default function DeleteRunDialog({ run, onClose, onDeleted }: { run: Run;
   };
 
   return (
-    <div className="senko-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+    <Overlay className="z-50 flex items-center justify-center bg-black/70 p-4" onClose={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -128,6 +123,6 @@ export default function DeleteRunDialog({ run, onClose, onDeleted }: { run: Run;
           </Button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

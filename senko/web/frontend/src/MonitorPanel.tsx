@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, AlertTriangle, Bug, Clock, Cpu, Gauge, ListChecks, MessageSquareWarning, ScrollText, Timer, Workflow, Wrench } from "lucide-react";
-import { api, SEVERITIES, type Board, type Coverage, type Finding, type Flow, type InputRequest, type Run, type Severity, type Target } from "./api";
+import { api, SEVERITIES, type Board, type Coverage, type CoverageOutcome, type Finding, type Flow, type InputRequest, type Run, type Severity, type Target } from "./api";
+import { CoverageBar, OUTCOME_STYLE } from "./CoveragePanel";
 import { SEV_COLOR, SeverityBadge, SeverityStrip } from "./charts";
 import { roleStyle, TERMS } from "./roles";
+import { pauseText } from "./runState";
 import { formatUsd } from "./TargetForm";
 import { Button, Card, EmptyState, Skeleton, StatusPill, cx } from "./ui";
 
@@ -75,7 +77,7 @@ function Kpi({
     </>
   );
   const cls = cx(
-    "relative overflow-hidden rounded-xl border bg-panel px-4 py-3.5 text-left",
+    "relative flex flex-col items-stretch justify-start overflow-hidden rounded-xl border bg-panel px-4 py-3.5 text-left",
     tone === "alert" ? "border-[#ff4d6d]/40" : tone === "bolt" ? "border-bolt/35" : "border-line",
   );
   return onClick ? (
@@ -163,7 +165,9 @@ export default function MonitorPanel({
   const started = run.started_at ?? run.created_at;
   const elapsed = (run.ended_at ? new Date(run.ended_at).getTime() : now) - new Date(started).getTime();
   const agents = flow?.agents ?? [];
-  const working = agents.filter((a) => a.status === "running" || a.status === "waiting");
+  const paused = run.status === "paused"; // the agents keep their last status, but none of them works
+  const working = paused ? [] : agents.filter((a) => a.status === "running" || a.status === "waiting");
+  const idle = (status: string) => paused && (status === "running" || status === "waiting");
   const toolCalls = agents.reduce((n, a) => n + (a.tool_calls ?? 0), 0);
   const sev: SevCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const f of findings ?? []) sev[f.severity] = (sev[f.severity] ?? 0) + 1;
@@ -194,16 +198,16 @@ export default function MonitorPanel({
       <section
         className={cx(
           "relative overflow-hidden rounded-xl border bg-panel px-5 py-4",
-          live ? "border-bolt/35" : "border-line",
+          paused ? "border-violet-500/40" : live ? "border-bolt/35" : "border-line",
         )}
         aria-label="Run status"
       >
-        {live && <span aria-hidden className="senko-rail absolute inset-x-0 top-0 h-[2px]" />}
+        {live && !paused && <span aria-hidden className="senko-rail absolute inset-x-0 top-0 h-[2px]" />}
         <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
           <div className="flex items-center gap-3">
-            <span className={cx("h-2.5 w-2.5 rounded-full", live ? "bg-bolt senko-live" : run.status === "failed" ? "bg-red-500" : "bg-emerald-400")} />
+            <span className={cx("h-2.5 w-2.5 rounded-full", paused ? "bg-violet-400" : live ? "bg-bolt senko-live" : run.status === "failed" ? "bg-red-500" : "bg-emerald-400")} />
             <div>
-              <p className="senko-eyebrow text-slate-500">{live ? "Monitoring live run" : "Latest run"}</p>
+              <p className="senko-eyebrow text-slate-500">{paused ? "Paused run" : live ? "Monitoring live run" : "Latest run"}</p>
               <p className="flex items-center gap-2 font-display text-lg font-semibold text-white">
                 {run.mode === "mission" ? "Mission" : run.mode === "blackboard" ? "Blackboard" : "Classic"} run
                 <StatusPill status={run.status} />
@@ -231,10 +235,10 @@ export default function MonitorPanel({
             {budget ? <Meter value={cost} max={budget} /> : <div className="mt-2 h-1.5 rounded-full bg-white/[0.06]" />}
           </div>
           <div className="ml-auto flex flex-wrap gap-2">
-            {run.pause_reason && run.status === "paused" && (
+            {paused && (
               <span className="inline-flex items-center gap-1 self-center text-xs text-violet-300">
                 <Clock className="h-3.5 w-3.5" />
-                {run.pause_reason === "window" ? "Paused: outside test window" : run.pause_reason === "extend" ? "Paused: Main asks for more turns" : "Paused by operator"}
+                Paused: {pauseText(run)}
               </span>
             )}
             <Button size="sm" kind="ghost" onClick={() => onOpenLog(run)}>
@@ -247,7 +251,8 @@ export default function MonitorPanel({
         </div>
         {run.error && (
           <p className="mt-3 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/[0.07] px-3 py-2 text-sm text-red-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {run.error}
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="max-h-48 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{run.error}</span>
           </p>
         )}
       </section>
@@ -296,7 +301,7 @@ export default function MonitorPanel({
           value={flow ? `${working.length}/${agents.length}` : "…"}
           tone={working.length ? "bolt" : "plain"}
           onClick={() => onTab("live")}
-          sub={live ? (working.length ? "live now" : "between turns") : "run ended"}
+          sub={paused ? "paused" : live ? (working.length ? "live now" : "between turns") : "run ended"}
         />
         <Kpi icon={Wrench} label="Tool calls" value={flow ? toolCalls.toLocaleString() : "…"} sub={`max turns ${run.max_turns}`} />
         <Kpi
@@ -333,7 +338,14 @@ export default function MonitorPanel({
             </EmptyState>
           ) : (
             <div className="-mx-1 overflow-x-auto">
-              <table className="w-full min-w-[640px] text-sm">
+              <table className="w-full min-w-[520px] table-fixed text-sm">
+                <colgroup>
+                  <col className="w-[42%]" />
+                  <col />
+                  <col className="w-[52px]" />
+                  <col className="w-[52px]" />
+                  <col className="w-[84px]" />
+                </colgroup>
                 <thead className="senko-eyebrow text-left text-slate-500">
                   <tr>
                     <th className="px-1 pb-2 font-medium">Agent</th>
@@ -350,20 +362,25 @@ export default function MonitorPanel({
                       <tr key={a.id} className={cx(a.status !== "running" && a.status !== "waiting" && "opacity-70")}>
                         <td className="px-1 py-2 align-top">
                           <div className="flex items-center gap-2">
-                            <span className={cx("h-2 w-2 shrink-0 rounded-full", AGENT_DOT[a.status] ?? "bg-slate-500")} title={a.status} />
-                            <span className="truncate font-medium text-slate-100">{a.name}</span>
+                            <span
+                              className={cx("h-2 w-2 shrink-0 rounded-full", idle(a.status) ? "bg-violet-400" : AGENT_DOT[a.status] ?? "bg-slate-500")}
+                              title={idle(a.status) ? "paused" : a.status}
+                            />
+                            <span className="min-w-0 truncate font-medium text-slate-100" title={a.name}>
+                              {a.name}
+                            </span>
                             {role && (
-                              <span className="rounded border px-1.5 text-[10px] uppercase tracking-wide" style={{ color: role.hex, borderColor: `${role.hex}55` }}>
+                              <span className="shrink-0 rounded border px-1.5 text-[10px] uppercase tracking-wide" style={{ color: role.hex, borderColor: `${role.hex}55` }}>
                                 {role.label}
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="max-w-0 px-1 py-2 align-top">
-                          {a.current_tool ? (
-                            <span className="font-mono text-[12px] text-bolt-bright">{a.current_tool}</span>
+                        <td className="px-1 py-2 align-top">
+                          {a.current_tool && !paused ? (
+                            <span className="block truncate font-mono text-[12px] text-bolt-bright">{a.current_tool}</span>
                           ) : (
-                            <span className="text-xs text-slate-500">{a.status}</span>
+                            <span className="text-xs text-slate-500">{idle(a.status) ? "paused" : a.status}</span>
                           )}
                           {(a.last_message || a.task) && <p className="truncate text-xs text-slate-400">{a.last_message || a.task}</p>}
                         </td>
@@ -492,27 +509,17 @@ export default function MonitorPanel({
             </div>
             {coverage?.ready && coverage.total ? (
               <>
-                <div className="mt-3 flex h-2 gap-[2px] overflow-hidden rounded-full bg-white/[0.05]">
-                  {(
-                    [
-                      ["vulnerable", "#ff4d6d"],
-                      ["not_vulnerable", "#34d399"],
-                      ["blocked", "#a78bfa"],
-                      ["inconclusive", "#f5c542"],
-                      ["not_tested", "#475569"],
-                    ] as const
-                  ).map(([k, c]) =>
-                    coverage.outcomes[k as keyof typeof coverage.outcomes] ? (
-                      <div key={k} title={k.replace("_", " ")} style={{ flex: coverage.outcomes[k as keyof typeof coverage.outcomes], background: c }} />
-                    ) : null,
-                  )}
+                <div className="mt-3">
+                  <CoverageBar coverage={coverage} compact />
                 </div>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
-                  {Object.entries(coverage.outcomes)
+                  {(Object.keys(OUTCOME_STYLE) as CoverageOutcome[])
+                    .map((k) => [k, coverage.outcomes[k] ?? 0] as const)
                     .filter(([, n]) => n)
                     .map(([k, n]) => (
-                      <span key={k}>
-                        {k.replace("_", " ")} <span className="font-mono text-slate-200">{n}</span>
+                      <span key={k} className="inline-flex items-center gap-1.5" title={OUTCOME_STYLE[k].hint}>
+                        <span className="h-2 w-2 rounded-sm" style={{ background: OUTCOME_STYLE[k].color }} />
+                        {OUTCOME_STYLE[k].label} <span className="font-mono text-slate-200">{n}</span>
                       </span>
                     ))}
                 </div>
