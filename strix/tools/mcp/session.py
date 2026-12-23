@@ -100,7 +100,7 @@ def _retry_delay(attempt: int, retry_after: float | None) -> float:
     if retry_after is not None:
         return retry_after
     base = min(8.0, 0.5 * (2 ** (attempt - 1)))
-    return base + _JITTER.uniform(0.0, base * 0.1)  # type: ignore[no-any-return]
+    return base + _JITTER.uniform(0.0, base * 0.1)
 
 
 def _call_semaphore(name: str, limit: int) -> asyncio.Semaphore:

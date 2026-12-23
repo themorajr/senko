@@ -301,7 +301,7 @@ def wrap_main_model(main: Model, label: str, build: Callable[[dict[str, Any]], M
         for item in backups:
             try:
                 model = build(item)
-            except Exception:  # noqa: BLE001 - a broken backup is skipped, not fatal
+            except Exception:  # a broken backup is skipped, not fatal
                 logger.warning("LLM failover: backup %s unusable", item.get("label"), exc_info=True)
                 continue
             endpoints.append(

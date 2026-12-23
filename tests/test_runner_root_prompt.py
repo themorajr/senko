@@ -430,7 +430,7 @@ def test_requested_skills_follow_the_shared_prefix() -> None:
     xss = render_system_prompt(skills=["xss"], include_scope=False)
     sqli = render_system_prompt(skills=["sql_injection"], include_scope=False)
 
-    shared = os.path.commonprefix([xss, sqli])
+    shared = os.path.commonprefix([xss, sqli])  # noqa: RUF071 - plain strings, not paths
     assert "</available_skills>" in shared
     assert shared.count("<cache_point>") == 1
     assert "<xss>" in xss.split("<cache_point>")[1]

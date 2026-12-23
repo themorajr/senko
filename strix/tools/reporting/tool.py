@@ -12,7 +12,7 @@ import json
 import logging
 import re
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from agents import RunContextWrapper, function_tool
 
@@ -245,7 +245,7 @@ async def _verify_http_exchange_ids(
 
     try:
         existing_ids = await existing_request_ids(ctx, request_ids)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning(
             "Could not verify HTTP exchange IDs against the current Caido project",
             exc_info=True,
@@ -2431,7 +2431,7 @@ def _severity_counts(reports: list[dict[str, Any]]) -> dict[str, int]:
 
 async def _run_report_reader(fn: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
     try:
-        return await asyncio.to_thread(fn, *args, **kwargs)
+        return cast("dict[str, Any]", await asyncio.to_thread(fn, *args, **kwargs))
     except (ImportError, AttributeError) as e:
         logger.exception("report reader failed")
         return {"success": False, "error": f"Failed to read reports: {e!s}"}

@@ -115,7 +115,7 @@ def _fetch_latest_version() -> str | None:
             response.raise_for_status()
             version = response.json().get("info", {}).get("version")
         return str(version) if version else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("update check failed", exc_info=True)
         return None
 
@@ -134,7 +134,7 @@ def _fetch_asset_digest(version: str, filename: str) -> str | None:
                 digest = asset.get("digest") or ""
                 if digest.startswith("sha256:"):
                     return digest.removeprefix("sha256:")
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("release asset digest lookup failed", exc_info=True)
     return None
 
@@ -416,7 +416,7 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
 
     try:
         _download_and_replace(latest, target, console)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.debug("self-update failed", exc_info=True)
         console.print(f"[bold red]Update failed:[/] {e}")
         console.print(

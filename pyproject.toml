@@ -231,6 +231,8 @@ ignore = [
     "COM812", # Missing trailing comma (handled by formatter)
     "ISC001", # Single line implicit string concatenation (handled by formatter)
     "PLR0913", # Too many arguments to function call
+    "PLR0917", # Too many positional parameters (same call as PLR0913)
+    "ISC004", # Unparenthesized implicit concatenation in a collection (all reviewed as intended)
     "TRY003",  # Avoid specifying long messages outside the exception class
     "EM101",   # Exception must not use a string literal
     "EM102",   # Exception must not use an f-string literal
@@ -357,6 +359,8 @@ known-third-party = ["pydantic"]
 max-args = 8
 
 [tool.ruff.format]
+# Code samples in docs and skills are written for the reader, not for the formatter.
+exclude = ["*.md"]
 quote-style = "double"
 indent-style = "space"
 skip-magic-trailing-comma = false
