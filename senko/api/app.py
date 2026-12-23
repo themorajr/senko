@@ -198,6 +198,7 @@ from senko.api.window import in_window, normalize_window
 from senko.api.wstg import run_wstg
 from strix.core.operator_inbox import MAX_ANSWER_CHARS, MAX_MESSAGE_CHARS
 from strix.core.paths import runtime_state_dir
+from strix.core.safe_json import dumps_bytes
 from strix.core.scope_guard import TEMPLATES
 from strix.interface.viewer.transcript import (
     build_run_state,
@@ -615,6 +616,13 @@ class WorkerHandoffIn(BaseModel):
     tried: list[str] = Field(default=[], max_length=60)
     next_steps: list[str] = Field(default=[], max_length=60)
     blocker: str | None = Field(default=None, max_length=4000)
+
+
+class CleanJSONResponse(JSONResponse):
+    """JSON for text a model or a target wrote: a broken character must not fail the page."""
+
+    def render(self, content: Any) -> bytes:
+        return dumps_bytes(content)
 
 
 def run_cost(summary: dict[str, Any]) -> float | None:
@@ -1376,7 +1384,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             notifier.close()
             store.close()
 
-    app = FastAPI(title="Senko API", version="0.9.0i", lifespan=lifespan)
+    app = FastAPI(
+        title="Senko API",
+        version="0.9.0i",
+        lifespan=lifespan,
+        default_response_class=CleanJSONResponse,
+    )
     app.state.store = store
     app.state.missions = missions
     app.state.sync_runs = sync_runs

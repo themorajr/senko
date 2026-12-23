@@ -47,7 +47,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+
+from strix.core.safe_url import is_readable, port_of, split_url
 
 
 logger = logging.getLogger(__name__)
@@ -352,7 +353,7 @@ class ScopeGuard:
                 return "a fast nmap timing is too loud for this target (noise profile: Quiet)"
         return None
 
-    def _check_text(self, text: str) -> tuple[str | None, set[str]]:
+    def _check_text(self, text: str) -> tuple[str | None, set[str]]:  # noqa: PLR0911
         loud = self._too_loud(text)
         if loud:
             return loud, set()
@@ -373,6 +374,9 @@ class ScopeGuard:
         candidates.update(h for h in bare if h.rsplit(".", 1)[-1] not in _FILE_SUFFIXES)
         if self.template == "off" or not self.scope:
             return None, candidates
+        unreadable = next((u for u in urls if not is_readable(u)), None)
+        if unreadable:
+            return f"the host of {unreadable} cannot be read; write it out plainly", set()
         for host in sorted(candidates):
             if not self._in_scope(host):
                 return (
@@ -468,7 +472,7 @@ def parse_rule(value: object) -> _Rule | None:  # noqa: PLR0911
     if not text or text.startswith("#"):
         return None
     if "://" in text:
-        parts = urlsplit(text)
+        parts = split_url(text)
         host = canonical_host(parts.hostname or "")
         if not host:
             return None
@@ -495,15 +499,15 @@ def _rule_text(rule: _Rule) -> str:
 
 
 def _normalize_url(url: str) -> str:
-    parts = urlsplit(url.strip())
+    parts = split_url(url.strip())
     host = canonical_host(parts.hostname or "")
-    port = f":{parts.port}" if parts.port else ""
+    port = f":{port_of(parts)}" if port_of(parts) else ""
     return f"{parts.scheme.lower()}://{host}{port}{parts.path or '/'}"
 
 
 def _url_host(url: str) -> str | None:
     try:
-        host = urlsplit(url).hostname
+        host = split_url(url).hostname
     except ValueError:
         return None
     return canonical_host(host) or None if host else None

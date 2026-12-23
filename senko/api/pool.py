@@ -27,9 +27,9 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from senko.api.board import ROLES, _clip, _strings, now
+from strix.core.safe_url import split_url
 
 
 if TYPE_CHECKING:
@@ -75,7 +75,7 @@ def task_host(host: Any, objective: Any = "") -> str:
         text = match.group(0) if match else ""
     if not text:
         return ""
-    parts = urlsplit(text if "://" in text else f"//{text}")
+    parts = split_url(text if "://" in text else f"//{text}")
     return (parts.hostname or "").lower()[:200]
 
 

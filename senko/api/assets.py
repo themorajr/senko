@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import urlsplit
 
 from senko.api.findings import finding_key
+from strix.core.safe_url import split_url
 from strix.core.scope_guard import ScopeGuard
 
 
@@ -44,7 +44,7 @@ def _base_url(target: dict[str, Any]) -> str | None:
             continue
         if "://" not in text:
             text = f"http://{text}"
-        parts = urlsplit(text)
+        parts = split_url(text)
         if parts.hostname:
             return f"{parts.scheme}://{parts.netloc}"
     return None
@@ -78,7 +78,7 @@ class _Map:
         if not self.guard.allows_url(url):
             self.ignore(url)
             return None
-        parts = urlsplit(url)
+        parts = split_url(url)
         return (parts.netloc.lower(), parts.path or "/")
 
     def ignore(self, value: str) -> None:
@@ -93,7 +93,7 @@ class _Map:
         )
 
     def default_host(self) -> str | None:
-        return urlsplit(self.base).netloc.lower() if self.base else None
+        return split_url(self.base).netloc.lower() if self.base else None
 
 
 def _add_unique(items: list[str], value: str, limit: int = 30) -> None:
