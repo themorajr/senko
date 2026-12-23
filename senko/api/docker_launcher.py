@@ -57,6 +57,7 @@ import itertools
 import logging
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -254,7 +255,9 @@ class DockerLauncher:
 
     def check_targets(self, spec: RunSpec) -> None:
         """Fail early when another Docker network hides a target IP (see module doc)."""
-        ips = target_ips(spec.argv)
+        self.check_addresses(target_ips(spec.argv))
+
+    def check_addresses(self, ips: list[IPAddress]) -> None:
         if not ips:
             return
         try:
@@ -445,6 +448,60 @@ class DockerLauncher:
                 container.remove(force=True)
             raise
         return container
+
+    def run_check(
+        self,
+        argv: list[str],
+        env: dict[str, str],
+        *,
+        sandbox: bool,
+        timeout: int,
+    ) -> str:
+        """Run a short connection test where a scan runs and return what it printed.
+
+        ``sandbox``: in the tool sandbox image, on the sandbox's network only (how the
+        agents reach a target). Else in the worker image, on the worker's networks (how
+        the engine reaches the LLM). The container gets no data volume and no Docker
+        socket, and is removed afterwards.
+        """
+        image = self.sandbox_image if sandbox else self.worker_image
+        with self._lock:
+            self._ensure_network()
+        kwargs: dict[str, Any] = {
+            "image": image,
+            "name": f"senko-check-{secrets.token_hex(6)}",
+            "entrypoint": [],
+            "command": argv,
+            "environment": env,
+            "labels": {"senko": "check"},
+            "network": self.network,
+            "extra_hosts": {"host.docker.internal": "host-gateway"},
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges"],
+            "mem_limit": "2g",
+            "pids_limit": 512,
+            "init": True,
+        }
+        from docker.errors import ImageNotFound  # noqa: PLC0415
+
+        try:
+            container = self.client.containers.create(**kwargs)
+        except ImageNotFound as exc:
+            msg = (
+                f"Image {image} not found, so a scan could not start either. Build the "
+                "images with: docker compose --profile build build"
+            )
+            raise RuntimeError(msg) from exc
+        try:
+            if not sandbox and self.control_network:
+                self.client.networks.get(self.control_network).connect(container)
+            container.start()
+            container.wait(timeout=timeout)
+            output: bytes = container.logs(stdout=True, stderr=True)
+        finally:
+            with contextlib.suppress(Exception):
+                container.remove(force=True)
+        return output.decode("utf-8", "replace")
 
     def poll(self, handle: str) -> int | None:
         if handle in self._exit_codes:

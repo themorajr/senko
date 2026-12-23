@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Code2, FolderOpen, KeyRound, Target, TriangleAlert } from "lucide-react";
 import { api, NOISE_LEVELS, type NoiseLevel, type AuthPublic, type AuthSecret, type GuardTemplate, type LlmProfiles, type LlmSettings, type Meta, type OtpMode, type Problem, type TargetDraft } from "./api";
+import { TargetConnection } from "./ConnectionTest";
 import { SourcePicker } from "./SourcePicker";
 import { TERMS, roleStyle } from "./roles";
 import { Button, Combobox, Field, cx, inputClass, toLines } from "./ui";
@@ -324,6 +325,7 @@ export function TargetFields({
               </span>
             </div>
           )}
+          <TargetConnection targets={form.bulk ? [...new Set(toLines(form.scope))] : [form.scope.trim()].filter(Boolean)} exclude={toLines(form.exclude)} />
         </div>
         <Field label="Exclude" hint="Never touched. A URL with a path excludes that path." problems={problems} name="exclude">
           <textarea

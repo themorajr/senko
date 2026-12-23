@@ -312,6 +312,10 @@ class ScopeGuard:
         )
         return in_scope and not self._excluded(host) and not self._excluded_url([url])
 
+    def excludes_url(self, url: str) -> bool:
+        """Senko connection test: is this URL on the Exclude list?"""
+        return bool(self._excluded(_url_host(url) or "") or self._excluded_url([url]))
+
     def _excluded(self, host: str) -> str | None:
         ip = _as_ip(host)
         for rule in self.exclude:
