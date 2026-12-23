@@ -1,10 +1,14 @@
 version: 2
 
+# The public repo is frozen between releases: a limit of 0 stops routine version
+# updates. Security updates are not affected (they need Dependabot alerts turned on).
+
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
     groups:
@@ -16,6 +20,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
     groups:
@@ -28,6 +33,7 @@ updates:
     directory: /strix/interface/tui
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
     groups:
@@ -40,6 +46,7 @@ updates:
     directory: /senko/web/frontend
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
     groups:
@@ -52,6 +59,7 @@ updates:
     directory: /strix/interface/viewer/frontend
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
     groups:
