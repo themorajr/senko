@@ -95,6 +95,12 @@ contribute to this repository.
   current `AUP_VERSION` is accepted (or `SENKO_AUP_ACCEPTED=1`); each run's workdir gets `aup.json`. UI `Aup.tsx`
   (one-time gate after sign-in, side-menu dialog, notes on sign-in and new-target). Reports end with a Disclaimer
   section. Raise `AUP_VERSION` when the policy changes in a way that matters.
+- Test connection buttons: `senko/api/conntest.py`. `POST /api/llm/ping` (LLM settings; unsaved form values, a
+  stored key only for its own gateway) runs `strix/llm/ping.py`, the engine's model route, in the worker image.
+  `POST /api/targets/test` (target form) runs `senko/api/target_probe.py` (standard library only, sent as
+  `python3 -c`) in the sandbox image on the sandbox network: DNS, port, page, browser picture; no LLM. Both use
+  `DockerLauncher.run_check` (throwaway container, no volumes, no socket) or a child process without Docker.
+  UI `ConnectionTest.tsx`.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

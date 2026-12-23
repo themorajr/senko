@@ -4,6 +4,9 @@ Endpoints (all JSON, under ``/api``):
 
 - ``GET/PUT  /settings/llm``              gateway URL, API key, provider, thinking level
 - ``POST     /settings/llm/fetch-models`` load the model list from the gateway
+- ``POST     /llm/ping``                  Test connection: one tiny request to the model
+- ``POST     /targets/test``              Test connection: reach a target from the scan's
+  network, with a picture of the page (no LLM)
 - ``GET      /meta``                       guard templates, run levels, thinking levels
 - ``POST     /instructions/parse``         split free text into Scope/Exclude/... and validate
 - ``GET/POST /tenants``, ``GET/PUT/DELETE /tenants/{id}``, ``GET /tenants/{id}/dashboard``
@@ -74,6 +77,7 @@ from senko.api.auth import (
 from senko.api.board import ROLES, Board
 from senko.api.board_flow import build_board_flow, split_agent_id
 from senko.api.channel import pending_requests, queue_item, read_chat, read_requests
+from senko.api.conntest import CheckError, ping_llm, probe_target, target_problem
 from senko.api.coverage import compare_row, read_coverage
 from senko.api.database import database_url
 from senko.api.db import compact_findings, new_id, now, open_store
@@ -239,6 +243,17 @@ class FetchModelsIn(BaseModel):
     gateway_url: str | None = None
     api_key: str | None = None
     provider: Literal["openai", "openrouter", "anthropic"] | None = None
+
+
+class LlmPingIn(LlmSettingsIn):
+    """The profile form as it is now: nothing is saved."""
+
+    profile_id: str | None = Field(default=None, description="Whose stored key to use")
+
+
+class TargetTestIn(BaseModel):
+    target: str = Field(min_length=1, max_length=2000)
+    exclude: list[str] = Field(default=[], max_length=1000)
 
 
 class InstructionIn(BaseModel):
@@ -1761,6 +1776,26 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
     def fetch_profile(profile_id: str, body: FetchModelsIn) -> dict[str, Any]:
         return public_settings(fetch_into(profile_or_404(profile_id), body))
 
+    @app.post("/api/llm/ping")
+    def ping_profile(body: LlmPingIn) -> dict[str, Any]:
+        """Ping - Pong: one tiny request to the model with the form's values."""
+        current = profile_or_404(body.profile_id) if body.profile_id else dict(DEFAULT_SETTINGS)
+        model = body.default_model.strip()
+        if not model:
+            raise HTTPException(
+                status_code=422,
+                detail=[{"field": "default_model", "message": "Choose a default model first."}],
+            )
+        settings = {
+            **current,
+            **body.model_dump(exclude={"profile_id"}),
+            "api_key": _key_for(current, body.gateway_url, body.api_key),
+        }
+        try:
+            return ping_llm(runner, settings, model)
+        except CheckError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     @app.post("/api/llm/profiles/{profile_id}/default")
     def default_profile(profile_id: str) -> dict[str, Any]:
         profile_or_404(profile_id)
@@ -2014,6 +2049,20 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             return check_source(target.get("source_dir"), src_root)
         except SourceError as exc:
             raise HTTPException(status_code=422, detail=f"Whitebox: {exc}") from exc
+
+    @app.post("/api/targets/test")
+    def test_target(body: TargetTestIn) -> dict[str, Any]:
+        """Can a scan reach this target? Works before the target is saved; uses no LLM."""
+        _require_aup()
+        target = body.target.strip()
+        exclude = [item.strip() for item in body.exclude if item.strip()]
+        problem = target_problem(target, exclude)
+        if problem:
+            raise HTTPException(status_code=422, detail=[{"field": "scope", "message": problem}])
+        try:
+            return probe_target(runner, target, exclude)
+        except CheckError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.post("/api/tenants/{tenant_id}/targets", status_code=201)
     def create_target(tenant_id: str, body: TargetIn) -> dict[str, Any]:

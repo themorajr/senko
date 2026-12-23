@@ -137,6 +137,40 @@ export interface LlmSettings {
   small_model?: boolean;
 }
 
+/** Test connection on an LLM profile: one "ping" to the model, sent as a run would send it. */
+export interface LlmPing {
+  ok: boolean;
+  model: string;
+  reply?: string;
+  ms?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  message?: string;
+  detail?: string;
+  status?: number | null;
+}
+
+/** Test connection on a target: what a scan would find there. No LLM is used. */
+export interface TargetTest {
+  target: string;
+  level: "ok" | "warn" | "fail";
+  message: string;
+  state: "page" | "open" | "unreachable";
+  /** "sandbox" = from the scan sandbox's network; "server" = from the Senko server itself. */
+  from: "sandbox" | "server";
+  url?: string;
+  final_url?: string;
+  addresses?: string[];
+  title?: string;
+  server?: string;
+  ms?: number;
+  tls?: string;
+  detail?: string;
+  /** JPEG, base64. */
+  image?: string;
+  image_error?: string;
+}
+
 export type WebSearchProvider = "searxng" | "auto" | "openrouter" | "exa" | "perplexity" | "off";
 
 export interface WebSearchSettings {
@@ -796,6 +830,8 @@ export const api = {
   defaultProfile: (id: string) => call<LlmProfiles>("POST", `/api/llm/profiles/${id}/default`),
   fetchProfileModels: (id: string, body: { gateway_url?: string; api_key?: string; provider?: string }) =>
     call<LlmSettings>("POST", `/api/llm/profiles/${id}/fetch-models`, body),
+  pingLlm: (body: Omit<LlmProfileIn, "name"> & { profile_id?: string }) => call<LlmPing>("POST", "/api/llm/ping", body),
+  testTarget: (target: string, exclude: string[]) => call<TargetTest>("POST", "/api/targets/test", { target, exclude }),
   runLog: (runId: string, after = 0) => call<RunLog>("GET", `/api/runs/${runId}/log?after=${after}`),
   updateTarget: (id: string, body: TargetDraft) => call<Target>("PUT", `/api/targets/${id}`, body),
   parseInstruction: (text: string) =>

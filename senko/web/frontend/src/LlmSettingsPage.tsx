@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import { Download, Globe, KeyRound, Plus, Save, Star, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, Globe, KeyRound, Plug, Plus, Save, Star, Trash2 } from "lucide-react";
 import {
   api,
   ApiError,
+  type LlmPing,
   type LlmProfileIn,
   type LlmProfiles,
   type LlmSettings,
@@ -10,6 +11,7 @@ import {
   type WebSearchProvider,
   type WebSearchSettings,
 } from "./api";
+import { PingResult, errorText } from "./ConnectionTest";
 import { Button, Card, Combobox, ErrorBox, Field, PageHeader, cx, inputClass, plural } from "./ui";
 
 type Draft = LlmProfileIn & { api_key: string };
@@ -61,6 +63,22 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
   const [busy, setBusy] = useState<"save" | "fetch" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [ping, setPing] = useState<LlmPing | null>(null);
+  const [pinging, setPinging] = useState(false);
+  const pingTurn = useRef(0);
+
+  // A ping only speaks for the values it was sent with.
+  useEffect(() => {
+    pingTurn.current += 1;
+    setPing(null);
+    setPinging(false);
+  }, [draft, selected]);
+
+  // The buttons stay in view at the bottom while the outcome sits at the end of the form: bring it into view.
+  const outcome = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error || notice || pinging || ping) outcome.current?.scrollIntoView({ block: "nearest" });
+  }, [error, notice, pinging, ping]);
 
   const current = data?.profiles.find((p) => p.id === selected) ?? null;
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -121,6 +139,24 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
       setError(e instanceof ApiError ? e.problems.map((p) => p.message).join(" ") || e.message : String(e));
     } finally {
       setBusy(null);
+    }
+  };
+
+  /** Sends "ping" with the values in the form; nothing is saved. */
+  const test = async () => {
+    const mine = ++pingTurn.current;
+    setPinging(true);
+    setPing(null);
+    setError(null);
+    setNotice(null);
+    try {
+      const { name: _name, ...rest } = body();
+      const result = await api.pingLlm({ ...rest, ...(selected ? { profile_id: selected } : {}) });
+      if (pingTurn.current === mine) setPing(result);
+    } catch (e) {
+      if (pingTurn.current === mine) setError(errorText(e));
+    } finally {
+      if (pingTurn.current === mine) setPinging(false);
     }
   };
 
@@ -286,13 +322,30 @@ export default function LlmSettingsPage({ meta }: { meta: Meta | null }) {
             </span>
           </label>
 
-          <ErrorBox message={error} />
-          {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
+          <div ref={outcome} className="scroll-mb-20 space-y-3 empty:hidden">
+            <ErrorBox message={error} />
+            {notice && <p className="text-sm text-bolt-bright">{notice}</p>}
+            {pinging && (
+              <p role="status" className="text-sm text-slate-400">
+                Sending ping to {draft.default_model}…
+              </p>
+            )}
+            {ping && <PingResult result={ping} />}
+          </div>
 
           <div className="senko-actionbar flex flex-wrap gap-2">
             <Button kind="ghost" onClick={() => act("fetch")} disabled={!draft.gateway_url || busy !== null}>
               <Download className="h-4 w-4" />
               {busy === "fetch" ? "Fetching…" : "Fetch models"}
+            </Button>
+            <Button
+              kind="ghost"
+              onClick={() => void test()}
+              disabled={!draft.gateway_url || !draft.default_model.trim() || pinging || busy !== null}
+              title={draft.default_model.trim() ? "Sends one short message to the model with the values above. Uses a few tokens." : "Choose a default model first"}
+            >
+              <Plug className="h-4 w-4" />
+              {pinging ? "Testing…" : "Test connection"}
             </Button>
             <Button onClick={() => act("save")} disabled={busy !== null}>
               <Save className="h-4 w-4" />
