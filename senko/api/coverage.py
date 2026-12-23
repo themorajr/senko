@@ -16,9 +16,9 @@ import json
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from senko.api.insights import open_findings, severity_counts
+from strix.core.safe_url import split_url
 
 
 if TYPE_CHECKING:
@@ -111,7 +111,7 @@ def _endpoint_key(text: str) -> str | None:
     if not match:
         return None
     value = match.group(1).rstrip(".,;:)")
-    path = urlsplit(value).path if value.startswith(("http://", "https://")) else value
+    path = split_url(value).path if value.startswith(("http://", "https://")) else value
     return path.split("?")[0].split("#")[0].rstrip("/") or "/"
 
 

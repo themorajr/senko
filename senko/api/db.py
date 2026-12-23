@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from senko.api.auth import load_auth, public_auth
 from senko.api.database import Database, safe_url
 from senko.api.secretbox import SECRET_SETTINGS, SecretBox, SecretError
+from strix.core.safe_json import loads_clean
 
 
 if TYPE_CHECKING:
@@ -861,7 +862,7 @@ class Store:
     @staticmethod
     def _run(row: dict[str, Any]) -> dict[str, Any]:
         data = dict(row)
-        data["findings"] = json.loads(data["findings"] or "[]")
+        data["findings"] = loads_clean(data["findings"] or "[]")
         data["mode"] = data.get("mode") or "strix"
         return data
 

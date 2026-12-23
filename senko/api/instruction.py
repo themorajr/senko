@@ -20,9 +20,9 @@ from __future__ import annotations
 import ipaddress
 import re
 from typing import Any
-from urllib.parse import urlsplit
 
 from senko.api.levels import RUN_LEVELS
+from strix.core.safe_url import split_url
 from strix.core.scope_guard import TEMPLATES
 
 
@@ -99,8 +99,14 @@ def classify_target(value: str) -> str | None:
     """Return the target kind, or None when it is not a valid target."""
     text = value.strip()
     if "://" in text:
-        parts = urlsplit(text)
-        return "url" if parts.scheme in ("http", "https") and parts.hostname else None
+        parts = split_url(text)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return None
+        try:
+            parts.port  # noqa: B018 - raises when the port is not a number from 0 to 65535
+        except ValueError:
+            return None
+        return "url"
     try:
         net = ipaddress.ip_network(text, strict=False)
     except ValueError:

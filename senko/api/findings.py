@@ -22,9 +22,9 @@ import hashlib
 import io
 import re
 from typing import Any
-from urllib.parse import urlsplit
 
 from senko.api.board import norm_endpoint, vuln_class
+from strix.core.safe_url import split_url
 
 
 STATUSES = ("open", "retest", "fixed", "accepted_risk", "false_positive")
@@ -45,7 +45,7 @@ def _path(endpoint: Any) -> str:
     if not text:
         return ""
     if "://" in text:
-        text = urlsplit(text).path or "/"
+        text = split_url(text).path or "/"
     text = text.split("?", 1)[0].split("#", 1)[0]
     return text.rstrip("/").lower() or "/"
 
@@ -148,6 +148,14 @@ def annotate_runs(
     return runs
 
 
+def _score(value: Any) -> float:
+    try:
+        score = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return score if 0 <= score <= 10 else 0.0  # also drops NaN, which breaks sorting
+
+
 def register(runs: list[dict[str, Any]], active: tuple[str, ...]) -> list[dict[str, Any]]:
     """Every distinct finding of one target over all its runs (runs newest first).
 
@@ -198,7 +206,7 @@ def register(runs: list[dict[str, Any]], active: tuple[str, ...]) -> list[dict[s
         key=lambda f: (
             is_closed(f),
             _SEVERITY_RANK.get(str(f.get("severity") or "info"), 9),
-            -(float(f.get("cvss") or 0)),
+            -_score(f.get("cvss")),
         ),
     )
 

@@ -26,9 +26,9 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from senko.api.db import new_id
+from strix.core.safe_url import split_url
 
 
 if TYPE_CHECKING:
@@ -118,7 +118,7 @@ def norm_endpoint(value: Any) -> str:
     text = str(value or "").strip()
     if not text:
         return ""
-    parts = urlsplit(text if "://" in text else f"//{text}" if "." in text.split("/")[0] else text)
+    parts = split_url(text if "://" in text else f"//{text}" if "." in text.split("/")[0] else text)
     host = (parts.hostname or "").lower()
     path = parts.path or ""
     segments = ["{id}" if _ID_SEGMENT.match(s) else s.lower() for s in path.split("/") if s]

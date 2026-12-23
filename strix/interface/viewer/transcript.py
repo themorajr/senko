@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import TYPE_CHECKING, Any
 
 from strix.core.paths import run_record_path
+from strix.core.safe_json import loads_clean
 from strix.interface.tui.approval_history import read_approval_history
 from strix.interface.tui.live_view import TuiLiveView
 
@@ -94,8 +94,8 @@ def read_report_markdown(run_dir: Path) -> str:
 
 def _load_json(path: Path, *, default: Any) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return loads_clean(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return default
 
 
