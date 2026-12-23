@@ -180,7 +180,7 @@ async def command_files(
             if not limit:
                 continue
             data = await _file_prefix(session, path, limit if size > limit else limit + 1)
-        except Exception:  # noqa: BLE001 - unavailable context must not prevent judging.
+        except Exception:  # unavailable context must not prevent judging.
             logger.debug("Could not read an approval script", exc_info=True)
             continue
         if not isinstance(data, bytes):

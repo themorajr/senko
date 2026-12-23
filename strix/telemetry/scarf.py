@@ -49,7 +49,7 @@ def _send(event: str, properties: dict[str, Any]) -> bool:
             url = f"{url}?{query}"
         with requests.post(url, timeout=SEND_TIMEOUT):
             pass
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("scarf send failed for event %s", event, exc_info=True)
         return False
     else:

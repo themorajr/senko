@@ -913,7 +913,7 @@ def _observe_sdk_shared_http_client() -> None:
         from agents.models.openai_provider import shared_http_client
 
         observe_http_client(shared_http_client())
-    except Exception:  # noqa: BLE001 - a missing hook degrades to inferred status/no id
+    except Exception:  # a missing hook degrades to inferred status/no id
         logger.warning("could not observe the SDK's shared HTTP client", exc_info=True)
 
 

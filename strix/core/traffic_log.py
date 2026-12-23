@@ -222,7 +222,7 @@ async def watch_traffic(scan_id: str, run_dir: Path, *, interval: float = POLL_S
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - never let the recorder stop the scan
+        except Exception:  # never let the recorder stop the scan
             logger.debug("traffic poll failed", exc_info=True)
             client = None
 

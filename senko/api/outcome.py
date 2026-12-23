@@ -46,7 +46,7 @@ def activity(run_dir: Path | None, stamp: str) -> dict[str, int]:
             return _CACHE[key]
     try:
         state = build_run_state(run_dir)
-    except Exception:  # noqa: BLE001 - a run dir we cannot read just has no numbers
+    except Exception:  # a run dir we cannot read just has no numbers
         logger.warning("cannot read the events of %s", run_dir, exc_info=True)
         return empty
     tools = [e for e in state.get("events", []) if e.get("type") == "tool"]

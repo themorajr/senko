@@ -265,7 +265,7 @@ class DockerLauncher:
             for net in self.client.networks.list():
                 net.reload()  # the list omits attached containers
                 networks.append(net.attrs)
-        except Exception:  # noqa: BLE001 - a check only: never block a run on it
+        except Exception:  # a check only: never block a run on it
             logger.warning("could not list Docker networks to check the targets", exc_info=True)
             return
         problems = subnet_conflicts(ips, networks, {self.network})
@@ -293,7 +293,7 @@ class DockerLauncher:
             leftovers = self.client.containers.list(
                 all=True, filters={"label": f"{SANDBOX_RUN_LABEL}={run_id}"}
             )
-        except Exception:  # noqa: BLE001 - cleanup is best effort
+        except Exception:  # cleanup is best effort
             logger.warning("could not list sandboxes of run %s", run_id, exc_info=True)
             return
         for box in leftovers:
@@ -306,7 +306,7 @@ class DockerLauncher:
             return None
         try:
             me = self.client.containers.get(socket.gethostname())
-        except Exception:  # noqa: BLE001 - not found / no permission: caller explains
+        except Exception:  # not found / no permission: caller explains
             logger.warning("could not inspect the API container", exc_info=True)
             return []
         mounts: list[dict[str, Any]] = me.attrs.get("Mounts") or []

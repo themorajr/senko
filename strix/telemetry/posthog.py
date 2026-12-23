@@ -48,7 +48,7 @@ def _send(event: str, properties: dict[str, Any]) -> bool:
         }
         with requests.post(f"{_POSTHOG_HOST}/capture/", json=payload, timeout=SEND_TIMEOUT):
             pass
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("posthog send failed for event %s", event, exc_info=True)
         return False
     else:

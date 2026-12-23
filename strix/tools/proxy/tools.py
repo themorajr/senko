@@ -72,7 +72,7 @@ async def _ctx_client(ctx: RunContextWrapper) -> Client | None:
     if isinstance(client, CaidoBootstrapHandle):
         try:
             return await client.get()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("Caido bootstrap failed; proxy tools unavailable", exc_info=True)
             return None
     return client
