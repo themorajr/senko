@@ -225,14 +225,16 @@ export function ComparePanel({ targetId, refreshKey }: { targetId: string; refre
   const shown = useMemo(() => (rows ?? []).filter((r) => !onlyCompleted || r.status === "completed"), [rows, onlyCompleted]);
   const best = useMemo(() => {
     const out: Partial<Record<keyof CompareRow, number>> = {};
-    if (shown.length < 2) return out;
+    // A changed-files run does less work, so it does not compete with full runs.
+    const full = shown.filter((r) => r.source_scope !== "changed");
+    if (full.length < 2) return out;
     for (const c of COLS) {
-      const values = shown.map((r) => r[c.key]).filter((v): v is number => typeof v === "number");
+      const values = full.map((r) => r[c.key]).filter((v): v is number => typeof v === "number");
       if (values.length >= 2) out[c.key] = c.better === "low" ? Math.min(...values) : Math.max(...values);
     }
     return out;
   }, [shown]);
-  const modes = (["mission", "strix"] as RunMode[]).filter((m) => shown.some((r) => r.mode === m));
+  const modes = (["mission", "strix"] as RunMode[]).filter((m) => shown.some((r) => r.mode === m && r.source_scope !== "changed"));
 
   if (!rows?.length) return null;
   return (
@@ -270,13 +272,16 @@ export function ComparePanel({ targetId, refreshKey }: { targetId: string; refre
                     {r.id.slice(4, 12)}
                     {r.status !== "completed" && <span className="ml-1 text-slate-500">({r.status})</span>}
                   </td>
-                  <td className="px-2 py-1.5 text-xs text-slate-300">{MODE_NAMES[r.mode] ?? r.mode}</td>
+                  <td className="px-2 py-1.5 text-xs text-slate-300">
+                    {MODE_NAMES[r.mode] ?? r.mode}
+                    {r.source_scope === "changed" && <span className="text-slate-500"> · changed files</span>}
+                  </td>
                   {COLS.map((c) => (
                     <td
                       key={c.key}
                       className={cx(
                         "px-2 py-1.5 text-right font-mono text-xs",
-                        best[c.key] != null && r[c.key] === best[c.key] ? "font-semibold text-emerald-300" : "text-slate-200"
+                        r.source_scope !== "changed" && best[c.key] != null && r[c.key] === best[c.key] ? "font-semibold text-emerald-300" : "text-slate-200"
                       )}
                     >
                       {c.show(r)}
@@ -289,7 +294,7 @@ export function ComparePanel({ targetId, refreshKey }: { targetId: string; refre
               ))}
               {modes.length > 1 &&
                 modes.map((m) => {
-                  const group = shown.filter((r) => r.mode === m);
+                  const group = shown.filter((r) => r.mode === m && r.source_scope !== "changed");
                   return (
                     <tr key={`avg-${m}`} className="border-t border-line bg-white/[0.02] text-xs text-slate-400">
                       <td className="px-2 py-1.5" colSpan={2}>

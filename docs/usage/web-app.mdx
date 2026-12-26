@@ -38,6 +38,17 @@ Put any of these in a `.env` file next to `docker-compose.yml`, then run `docker
 - **Whitebox [Source-Code Scanning]:** tick it on a target and pick the folder with **Browse**, or
   upload a ZIP or folder (stored as `sources/<client>/<name>`). Leave **Target** empty for a code-only
   scan. Each run mounts only that folder, read-only unless you untick **Read-only**.
+- **Whitebox, changed files only:** after a full source run has completed, pick **Changed files**
+  next to **Start run**. Senko compares the folder with the files that run was given (by content, so
+  uploaded ZIPs work too) and the agents review only the added, modified and deleted files and what
+  those changes can affect. Earlier findings are kept and are not reported again; use **Retest now**
+  to close one that is fixed. Runs that were stopped, cut off by a limit or aimed at a goal (X-High)
+  are not used for the comparison. `node_modules`, virtual environments, caches and `.git` are not
+  compared. Run a full review from time to time: no single run finds everything.
+- **Whitebox skills:** `variant_search` looks for the same root cause in the rest of the code after a
+  finding is confirmed. `security_fix_history` checks past security fixes in the git history for gaps
+  and for the same mistake elsewhere (it needs the `.git` folder in the source). Both can be switched
+  off on the **Skills** page.
 - **Without Docker:** `uv sync && uv run senko serve` runs the UI on `127.0.0.1:8080` with a SQLite
   database in `./senko-data`, and starts runs as local processes (`SENKO_LAUNCHER=docker` uses
   containers instead).

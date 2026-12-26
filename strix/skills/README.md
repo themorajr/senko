@@ -51,6 +51,8 @@ Notable source-aware skills:
 - `argument_injection` (vulnerabilities): shell-free CLI option smuggling, secondary argument-file parsing, and platform-specific argv transformation boundaries
 - `electron_desktop_apps` (technologies): Electron renderer-to-native trust boundaries, preload/IPC exposure, and navigation analysis
 - `frontend_api_discovery` (reconnaissance): recover a single-page app's hidden API surface from JS chunks, source maps and live traffic, including screens behind client-side login gates
+- `variant_search` (custom): from one confirmed finding to every other place in the source with the same root cause
+- `security_fix_history` (custom): past security fixes in the target's git history, checked for gaps and for the same mistake elsewhere
 - `patch_diff_nday` (custom): recover an N-day from a vendor fix by diffing the vulnerable and fixed releases
 - `third_party_code_review` (custom): review rule before running any downloaded exploit, PoC, repository or package
 

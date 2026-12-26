@@ -101,6 +101,14 @@ contribute to this repository.
   `python3 -c`) in the sandbox image on the sandbox network: DNS, port, page, browser picture; no LLM. Both use
   `DockerLauncher.run_check` (throwaway container, no volumes, no socket) or a child process without Docker.
   UI `ConnectionTest.tsx`.
+- Changed-files whitebox runs (v0.9.1, schema v21: `runs.source_scope`, `runs.baseline_run_id`):
+  `senko/api/source_changes.py`. Every classic / mission whitebox run saves `source_manifest.json` (content hash per
+  file) in its workdir; `POST /api/targets/{id}/runs` with `source_scope: "changed"` compares with the newest completed
+  run (`GET /api/targets/{id}/source-changes` = preview), adds a "Review scope: changed files only" section to
+  `instruction.md` and the mission charter, and puts the full list in the sandbox (`--workspace-file`,
+  `/workspace/senko/source_changes.json`). Such a run does not repeat known findings, so `insights.current_run` adds the
+  kept ones (each with its own `run_id`) and `findings.register` never reads its silence as "not reproduced".
+  Skills `custom/variant_search` and `custom/security_fix_history` are named by `coordination/source_aware_whitebox`.
 - Display names (STEP 7E): `senko/api/names.py` + `senko/web/frontend/src/roles.ts` map the internal
   roles main/planner/worker/verifier, board and handoff to Nexus/Cortex/Striker/Sentinel, Grid and
   Relay. Only UI, logs and reports use them; keep internal names in code, the DB and engine prompts' tool calls.

@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from senko.api.findings import is_closed
+from senko.api.findings import finding_key, is_closed
 
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -32,17 +32,50 @@ def severity_counts(findings: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
+def with_kept_findings(run: dict[str, Any], runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """A changed-files run together with the findings of the runs that it builds on.
+
+    Such a run reviews only the changed files and does not report known findings again,
+    so its own list is not the target's posture. Kept findings carry the ``run_id`` they
+    came from. ``runs``: the target's runs, newest first.
+    """
+    if run.get("source_scope") != "changed":
+        return run
+    baseline = run.get("baseline_run_id")
+    findings = list(run["findings"])
+    seen = {f.get("fkey") or finding_key(f) for f in findings}
+    older = runs[runs.index(run) + 1 :]
+    for earlier in older:
+        if earlier["status"] in ACTIVE:
+            continue
+        for finding in earlier["findings"]:
+            key = finding.get("fkey") or finding_key(finding)
+            if key not in seen:
+                seen.add(key)
+                findings.append({**finding, "run_id": earlier["id"]})
+        if earlier["id"] == baseline:
+            if earlier.get("source_scope") != "changed":
+                break
+            baseline = earlier.get("baseline_run_id")
+    return {**run, "findings": findings}
+
+
 def current_run(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The run that reflects a target's current posture.
 
     Runs come newest first. The newest finished run wins, unless a newer
-    active run has already reported more findings.
+    active run has already reported more findings. A changed-files run comes with the
+    findings it keeps from earlier runs.
     """
     # On-demand Sentinel runs (mode "verify") check one finding of an earlier run;
     # their results land in that run, so they never stand for the target's posture.
     runs = [r for r in runs if r.get("mode") != "verify"]
     finished = next((r for r in runs if r["status"] not in ACTIVE), None)
     active = next((r for r in runs if r["status"] in ACTIVE), None)
+    if finished is not None:
+        finished = with_kept_findings(finished, runs)
+    if active is not None:
+        active = with_kept_findings(active, runs)
     if active is None:
         return finished
     if finished is None:

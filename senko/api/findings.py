@@ -156,6 +156,10 @@ def _score(value: Any) -> float:
     return score if 0 <= score <= 10 else 0.0  # also drops NaN, which breaks sorting
 
 
+def _reported(run: dict[str, Any], fkey: str) -> bool:
+    return any((f.get("fkey") or finding_key(f)) == fkey for f in run["findings"])
+
+
 def register(runs: list[dict[str, Any]], active: tuple[str, ...]) -> list[dict[str, Any]]:
     """Every distinct finding of one target over all its runs (runs newest first).
 
@@ -194,11 +198,13 @@ def register(runs: list[dict[str, Any]], active: tuple[str, ...]) -> list[dict[s
         if entry.get("status") != "retest" or not entry.get("status_at"):
             continue
         later = [r for r in finished if str(r["ended_at"]) > str(entry["status_at"])]
+        # A changed-files run is told not to report known findings again: silence proves nothing.
+        later = [
+            r for r in later if r.get("source_scope") != "changed" or _reported(r, entry["fkey"])
+        ]
         if later:
             newest = later[0]
-            found = any(
-                (f.get("fkey") or finding_key(f)) == entry["fkey"] for f in newest["findings"]
-            )
+            found = _reported(newest, entry["fkey"])
             entry["retest_result"] = "reproduced" if found else "not_reproduced"
             entry["retest_run_id"] = newest["id"]
     return sorted(

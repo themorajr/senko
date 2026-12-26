@@ -464,6 +464,7 @@ export interface WstgCoverage {
 export interface CompareRow {
   id: string;
   mode: RunMode;
+  source_scope?: SourceScope;
   status: string;
   model: string;
   started_at: string | null;
@@ -512,6 +513,24 @@ export interface Run {
   mode?: RunMode | "verify";
   parent_run_id?: string;
   verify_finding_id?: string;
+  /** Whitebox: "changed" = the run reviews only the files that changed since baseline_run_id. */
+  source_scope?: SourceScope;
+  baseline_run_id?: string;
+}
+
+export type SourceScope = "full" | "changed";
+
+/** What a changed-files run of a whitebox target would review now. */
+export interface SourceChanges {
+  available: boolean;
+  /** Why it is not available. */
+  reason: string;
+  baseline_run_id?: string;
+  baseline_run_name?: string | null;
+  baseline_at?: string | null;
+  added?: number;
+  modified?: number;
+  deleted?: number;
 }
 
 export interface RunBrief {
@@ -860,8 +879,9 @@ export const api = {
     ),
   finding: (runId: string, findingId: string) =>
     call<Record<string, unknown>>("GET", `/api/runs/${runId}/findings/${encodeURIComponent(findingId)}`),
-  startRun: (targetId: string, budgetUsd?: number, mode: RunMode = "strix") =>
-    call<Run>("POST", `/api/targets/${targetId}/runs`, { mode, ...(budgetUsd === undefined ? {} : { budget_usd: budgetUsd }) }),
+  startRun: (targetId: string, budgetUsd?: number, mode: RunMode = "strix", sourceScope: SourceScope = "full") =>
+    call<Run>("POST", `/api/targets/${targetId}/runs`, { mode, source_scope: sourceScope, ...(budgetUsd === undefined ? {} : { budget_usd: budgetUsd }) }),
+  sourceChanges: (targetId: string) => call<SourceChanges>("GET", `/api/targets/${targetId}/source-changes`),
   board: (runId: string) => call<Board>("GET", `/api/runs/${runId}/board`),
   /** v0.9.0h: a Sentinel retests one finding after a fix; its result sets the status. */
   retestFinding: (targetId: string, fkey: string) =>
