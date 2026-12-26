@@ -11,6 +11,7 @@ Endpoints (all JSON, under ``/api``):
 - ``POST     /instructions/parse``         split free text into Scope/Exclude/... and validate
 - ``GET/POST /tenants``, ``GET/PUT/DELETE /tenants/{id}``, ``GET /tenants/{id}/dashboard``
 - ``GET/POST /tenants/{id}/targets``, ``GET/DELETE /targets/{id}``, ``GET /targets/{id}/findings``
+- ``GET      /targets/{id}/source-changes``  files a changed-files whitebox run would review
 - ``GET/POST /targets/{id}/runs``, ``GET /runs``, ``GET /runs/{id}``, ``POST /runs/{id}/stop``
 - ``GET      /runs/{id}/data/{kind}``      live run data (summary, transcript, findings, report)
 - ``GET      /runs/{id}/findings/{fid}``   one finding in full
@@ -108,6 +109,7 @@ from senko.api.llm import (
     routing_slugs,
 )
 from senko.api.mission import (
+    CHARTER_FILE,
     DECISION_SECONDS,
     EXTEND_OPTION,
     FINISH_OPTION,
@@ -159,6 +161,21 @@ from senko.api.skills import (
     validate_custom,
 )
 from senko.api.skills import engine_env as skills_env
+from senko.api.source_changes import (
+    CHANGED,
+    CHANGES_FILE,
+    FULL,
+    MANIFEST_FILE,
+    SANDBOX_PATH,
+    Changes,
+    change_record,
+    compare,
+    hash_files,
+    manifest_text,
+    read_manifest,
+    read_record,
+    scope_section,
+)
 from senko.api.sources import (
     ROOT_ENV,
     SourceError,
@@ -216,7 +233,7 @@ from strix.tools.blackboard.sentinel import RETEST_ENV, VERIFY_ENV
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from senko.api.runs import Launcher
+    from senko.api.runs import Launcher, RunSpec
 
 
 logger = logging.getLogger(__name__)
@@ -331,6 +348,9 @@ NEXUS = ROLE_LABELS["main"]  # Main's display name (STEP 7E)
 BUDGET_STEPS = (25, 50, 75)
 BUDGET_ASK_AT = 90
 BUDGET_ASK_MODES = ("strix", "mission")
+# Runs that review a whitebox target's whole source, or only its changed files.
+SOURCE_REVIEW_MODES = ("strix", "mission")
+NO_CHANGES = "no source file changed since the last completed run"
 BUDGET_DECISION_SECONDS = 1800
 BUDGET_MAX_ADD = 10_000.0
 WRAP_OPTION = "Wrap up now with the remaining budget"
@@ -446,6 +466,8 @@ class RunStartIn(BaseModel):
     # "blackboard": tasks on a shared board, one Strix worker per task (STEP 7A);
     # "mission": one Strix session, Main -> one Planner -> a few workers (STEP 7B-2).
     mode: Literal["mission", "strix", "blackboard"] = "strix"
+    # Whitebox: "changed" = only the files that changed since the last completed run.
+    source_scope: Literal["full", "changed"] = "full"
 
 
 class AupIn(BaseModel):
@@ -1386,7 +1408,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
 
     app = FastAPI(
         title="Senko API",
-        version="0.9.0i",
+        version="0.9.1",
         lifespan=lifespan,
         default_response_class=CleanJSONResponse,
     )
@@ -2136,7 +2158,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         run = next((r for r in runs if r["id"] == run_id), None) if run_id else current_run(runs)
         if run is None:
             return {"run_id": None, "findings": []}
-        rows = [{**f, "run_id": run["id"]} for f in run["findings"]]
+        # Findings kept from earlier runs (changed-files runs) name their own run.
+        rows = [{"run_id": run["id"], **f} for f in run["findings"]]
         _sentinel_links(rows, runs)
         _evidence_counts(rows, target_id, proofs)
         return {"run_id": run["id"], "run_status": run["status"], "findings": rows}
@@ -2380,13 +2403,15 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             )
         if any(r["status"] in _ACTIVE for r in store.list_runs(target_id=target_id)):
             raise HTTPException(status_code=409, detail="this target already has a run in progress")
-        whitebox_source(target)  # a broken whitebox folder fails here, before the run exists
+        source = whitebox_source(target)  # a broken folder fails here, before the run exists
         mode = body.mode if body else "strix"
         if mode == "blackboard" and os.environ.get(LEGACY_BLACKBOARD_ENV, "").strip() != "1":
             raise HTTPException(
                 status_code=409,
                 detail="Blackboard mode is retired for new runs; use Mission (team) instead",
             )
+        source_scope = body.source_scope if body else FULL
+        baseline_id = _baseline_id(target, source, mode) if source_scope == CHANGED else ""
         run = store.create_run(
             target_id,
             max_turns=max_turns_for(target["run_level"]),
@@ -2394,6 +2419,8 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             llm_profile=llm["name"],
             budget_usd=budget,
             mode=mode,
+            source_scope=source_scope,
+            baseline_run_id=baseline_id,
         )
         if mode == "mission":
             # v0.9.0d: the run keeps the spawn mode it started with, also on resume.
@@ -2423,6 +2450,109 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             raise HTTPException(status_code=500, detail="the run could not start") from exc
         return store.get_run(run["id"]) or run
 
+    def _source_baseline(target: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]] | None:
+        """The newest run that a changed-files run can compare with, and its file hashes.
+
+        Only a run that finished by itself counts: a stopped, failed or budget-cut run
+        may not have looked at everything it was given.
+        """
+        for run in store.list_runs(target_id=target["id"]):
+            if run["mode"] not in SOURCE_REVIEW_MODES or run["status"] != "completed":
+                continue
+            if _budget_wrapped(run["id"]) or _cut_short(run["id"]):
+                continue
+            files = read_manifest(data / "runs" / run["id"])
+            if files is not None:
+                return run, files
+        return None
+
+    def _cut_short(run_id: str) -> bool:
+        """The run hit its turn or budget limit and the operator chose to finish there."""
+        return any(
+            d["kind"] == "extend" and d.get("answer") == FINISH_OPTION
+            for d in board.decisions(run_id)
+        )
+
+    def _changes_since_baseline(
+        target: dict[str, Any], source: Path | None
+    ) -> tuple[dict[str, Any], Changes]:
+        if source is None:
+            raise HTTPException(status_code=422, detail="this target has no source code folder")
+        found = _source_baseline(target)
+        if found is None:
+            raise HTTPException(
+                status_code=409,
+                detail="no completed run to compare with yet; start a full source run first",
+            )
+        run, files = found
+        try:
+            return run, compare(files, hash_files(source))
+        except SourceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    def _baseline_id(target: dict[str, Any], source: Path | None, mode: str) -> str:
+        """The run that a new changed-files run compares with; refuses an empty review."""
+        if mode not in SOURCE_REVIEW_MODES:
+            raise HTTPException(status_code=422, detail="use Mission or Classic for this")
+        run, changes = _changes_since_baseline(target, source)
+        if not changes.total:
+            raise HTTPException(status_code=409, detail=NO_CHANGES)
+        return str(run["id"])
+
+    @app.get("/api/targets/{target_id}/source-changes")
+    def source_changes(target_id: str) -> dict[str, Any]:
+        """What a changed-files run would review (reads the whole source folder)."""
+        target = _target_or_404(target_id)
+        try:
+            run, changes = _changes_since_baseline(target, whitebox_source(target))
+        except HTTPException as exc:
+            return {"available": False, "reason": str(exc.detail)}
+        return {
+            "available": changes.total > 0,
+            "reason": "" if changes.total else NO_CHANGES,
+            "baseline_run_id": run["id"],
+            "baseline_run_name": run.get("run_name"),
+            "baseline_at": run.get("started_at"),
+            **changes.counts(),
+        }
+
+    def _add_source_review(
+        run: dict[str, Any], target: dict[str, Any], source: Path, spec: RunSpec
+    ) -> None:
+        """Save the hashes a first start works on; narrow a changed-files run to the changes."""
+        wanted = run.get("source_scope") == CHANGED
+        try:
+            files = hash_files(source)
+        except SourceError:
+            if wanted:
+                raise
+            # Only later changed-files runs need the hashes.
+            logger.warning("run %s cannot be a baseline", run["id"], exc_info=True)
+            return
+        goal_run = bool(RUN_LEVELS[target["run_level"]]["needs_goal"])
+        spec.files[MANIFEST_FILE] = manifest_text(files, goal_run=goal_run)
+        if not wanted:
+            return
+        baseline = store.get_run(run["baseline_run_id"])
+        old = read_manifest(data / "runs" / run["baseline_run_id"])
+        if baseline is None or old is None:
+            raise SourceError("The run to compare with was deleted. Start a full source run.")
+        findings = [
+            f for f in register(runs_of(target_id=target["id"]), _ACTIVE) if not is_closed(f)
+        ]
+        leads = [
+            e
+            for e in read_coverage(find_run_dir(data / "runs" / baseline["id"]))["entries"]
+            if e["open"]
+        ]
+        record = redact(
+            change_record(compare(old, files), baseline, findings, leads),
+            secret_values(store.get_target_auth(target["id"])),
+        )
+        spec.files[CHANGES_FILE] = json.dumps(record, indent=2, ensure_ascii=False)
+        spec.files["instruction.md"] += "\n".join(scope_section(record)) + "\n"
+        spec.argv += ["--workspace-file", f"{spec.workdir / CHANGES_FILE}:{SANDBOX_PATH}"]
+
     def _failover_env(target: dict[str, Any], model: str) -> dict[str, str]:
         """Backup LLM profiles of the target, for the engine's failover (v0.9.0h)."""
         backups = [get_profile(pid) for pid in target.get("llm_fallbacks") or []]
@@ -2438,6 +2568,7 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         workdir = data / "runs" / run["id"]
         run_dir = find_run_dir(workdir)
         resume = run_dir.name if run_dir is not None and (run_dir / "run.json").is_file() else None
+        source = whitebox_source(target)
         spec = build_run_spec(
             target,
             run,
@@ -2445,10 +2576,12 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
             data,
             store.get_tenant(target["tenant_id"]),
             auth=auth,
-            source_path=whitebox_source(target),
+            source_path=source,
             resume=resume,
             worker=run["mode"] == VERIFY_MODE,
         )
+        if source is not None and not resume and run["mode"] in SOURCE_REVIEW_MODES:
+            _add_source_review(run, target, source, spec)
         save_redactions(spec.workdir, secret_values(auth))
         spec.files[terms.RUN_FILE] = json.dumps(terms.run_record(store), indent=2)
         spec.env.update(skills_env(data, disabled_skills()))
@@ -2460,6 +2593,13 @@ def create_app(  # noqa: PLR0915 - one closure per route keeps state local
         if run["mode"] == "mission":
             spec.env[BRIEF_DIR_ENV] = str(spec.workdir / BRIEF_DIR)
             missions.start_session(run, target, spec)
+            if run.get("source_scope") == CHANGED:
+                # Every agent of the mission reads the charter, on a resumed run too.
+                text = spec.files.get(CHANGES_FILE)
+                record = json.loads(text) if text else read_record(workdir)
+                if record:
+                    section = scope_section(record, files=40, rows=15)
+                    spec.files[CHARTER_FILE] += "\n" + "\n".join(section) + "\n"
         elif run["mode"] == VERIFY_MODE:
             _verify_session(run, spec)
         handle = runner.start(spec)

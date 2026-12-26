@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Activity, ArrowLeftRight, Gauge, Bug, ClipboardList, Clock, Download, FileText, History, KeyRound, ListChecks, Network, Pause, Pencil, Play, ScrollText, Search, Square, Trash2, Workflow, Wrench, X, Zap } from "lucide-react";
-import { api, ApiError, SEVERITIES, type Finding, type Severity, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type Target } from "./api";
+import { api, ApiError, SEVERITIES, type Finding, type Severity, type Flow, type LlmProfiles, type Meta, type Problem, type Run, type RunMode, type SourceChanges, type SourceScope, type Target } from "./api";
 import BoardPanel from "./BoardPanel";
 import RunLogDrawer from "./RunLog";
 import { BUDGET_HELP, TargetFields, draftFrom, formFrom, formProblems, formatUsd, parseBudget, type TargetForm } from "./TargetForm";
@@ -34,6 +34,10 @@ const MODE_LABELS: Record<RunMode, string> = {
 };
 
 // STEP 7D: Blackboard mode is retired for new runs; old blackboard runs stay viewable.
+function changedCount(c: SourceChanges): number {
+  return (c.modified ?? 0) + (c.added ?? 0) + (c.deleted ?? 0);
+}
+
 function storedMode(value: string | null): RunMode {
   return value === "strix" || value === "mission" ? value : "mission";
 }
@@ -61,6 +65,8 @@ export default function TargetPage({
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null); // clears itself when the next poll works
   const [runBudget, setRunBudget] = useState(""); // "" = the target's budget
+  const [changes, setChanges] = useState<SourceChanges | null>(null); // whitebox: since the last completed run
+  const [sourceScope, setSourceScope] = useState<SourceScope>("full");
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
   // Run views (graph, agent log, chat) take exactly the screen height and scroll inside their panels
@@ -112,6 +118,31 @@ export default function TargetPage({
     if (view === "all") api.targetRegister(targetId).then((r) => setRegisterRows(r.findings)).catch(() => undefined);
   }, [targetId, runId, view]);
 
+  // Senko reads the whole source folder for this, so ask when something can have changed, not on every poll.
+  const whitebox = !!target?.whitebox;
+  const sourceDir = target?.source_dir;
+  const idle = !!target && !target.active;
+  useEffect(() => {
+    setChanges(null);
+    if (!whitebox || !idle) return;
+    let stop = false;
+    const check = () =>
+      api
+        .sourceChanges(targetId)
+        .then((c) => {
+          if (stop) return;
+          setChanges(c);
+          if (!c.available) setSourceScope("full");
+        })
+        .catch(() => undefined);
+    void check();
+    window.addEventListener("focus", check); // back from the editor: the files may have changed
+    return () => {
+      stop = true;
+      window.removeEventListener("focus", check);
+    };
+  }, [targetId, whitebox, sourceDir, idle]);
+
   const start = useCallback(async () => {
     const budget = runBudget.trim() ? parseBudget(runBudget) : undefined;
     if (budget === null) {
@@ -121,7 +152,8 @@ export default function TargetPage({
     setBusy(true);
     setError(null);
     try {
-      await api.startRun(targetId, budget, runMode);
+      await api.startRun(targetId, budget, runMode, whitebox ? sourceScope : "full");
+      setSourceScope("full");
       setRunBudget("");
       setRunId(undefined);
       setFlowRunId(undefined);
@@ -136,7 +168,7 @@ export default function TargetPage({
     } finally {
       setBusy(false);
     }
-  }, [targetId, load, runBudget, runMode, setTab]);
+  }, [targetId, load, runBudget, runMode, whitebox, sourceScope, setTab]);
 
   useEffect(() => {
     load();
@@ -167,7 +199,8 @@ export default function TargetPage({
       SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
       (b.cvss ?? 0) - (a.cvss ?? 0)
   );
-  const openRunId = (f: Finding) => (view === "all" ? f.run_id : findings?.run_id) ?? null;
+  // A changed-files run also lists the findings it keeps from earlier runs: those open in their own run.
+  const openRunId = (f: Finding) => f.run_id ?? findings?.run_id ?? null;
 
   return (
     <div className={cx("flex flex-col gap-3", fit ? "senko-fit flex-1 lg:min-h-0" : "pb-2")}>
@@ -244,6 +277,25 @@ export default function TargetPage({
               </option>
             ))}
           </select>
+          {target.whitebox && (
+            <select
+              className={inputClass + " !w-48 shrink-0"}
+              value={sourceScope}
+              onChange={(e) => setSourceScope(e.target.value as SourceScope)}
+              disabled={busy || running}
+              aria-label="Source code to review"
+              title={
+                changes?.available
+                  ? `Since the run of ${changes.baseline_at ? new Date(changes.baseline_at).toLocaleString() : "the last full review"}: ${changes.modified ?? 0} modified, ${changes.added ?? 0} added, ${changes.deleted ?? 0} deleted. Earlier findings are kept.`
+                  : `Changed files only: ${changes?.reason || "checking the source folder"}`
+              }
+            >
+              <option value="full">All source files</option>
+              <option value="changed" disabled={!changes?.available}>
+                {changes?.available ? `Changed files (${changedCount(changes)})` : "Changed files (none)"}
+              </option>
+            </select>
+          )}
           <Button onClick={start} disabled={busy || running}>
             <Play className="h-4 w-4" /> <span className="whitespace-nowrap">Start run</span>
           </Button>
@@ -408,6 +460,7 @@ export default function TargetPage({
               {view === "run" && findings?.run_id && (
                 <span className="text-xs text-slate-500">
                   from run {findings.run_id.slice(4)} {findings.run_status && `(${findings.run_status})`}
+                  {allRows.some((f) => f.run_id && f.run_id !== findings.run_id) && ", with the findings kept from earlier runs"}
                   {runId && (
                     <button className="ml-2 text-bolt hover:underline" onClick={() => setRunId(undefined)}>
                       show latest
@@ -635,6 +688,11 @@ export default function TargetPage({
                     >
                       {roleStyle("verifier").label}
                       {r.status === "queued" && (r.pause_reason === "window" ? " · waits for the test window" : " · in queue")}
+                    </span>
+                  )}
+                  {r.source_scope === "changed" && (
+                    <span className="rounded border border-line-strong px-1.5 py-0.5 text-[11px] uppercase text-slate-300" title="Reviewed only the source files that changed since an earlier run">
+                      Changed files
                     </span>
                   )}
                   <span className="text-xs text-slate-500">

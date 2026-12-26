@@ -156,6 +156,7 @@ def compare_row(
     return {
         "id": run["id"],
         "mode": run.get("mode") or "strix",
+        "source_scope": run.get("source_scope") or "full",
         "status": run["status"],
         "model": run.get("model") or "",
         "started_at": run.get("started_at"),

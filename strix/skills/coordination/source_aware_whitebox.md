@@ -40,6 +40,16 @@ Coverage target per repository:
 - For source-heavy subtasks, prefer creating child agents with `source_aware_sast` skill.
 - Use source findings to shape payloads and endpoint selection for dynamic testing.
 
+## Learn From Confirmed and Fixed Defects
+
+- After a source-backed finding of medium severity or higher is confirmed, delegate one agent with the `variant_search` skill: it looks for the same root cause in the rest of the repository. One agent per root cause, at most 10 per run, most severe first.
+- When the repository has git history, delegate one agent with the `security_fix_history` skill, once per run: it checks past security fixes for gaps and for the same mistake elsewhere.
+- Give the agent the finding or the root cause, not the scan conversation.
+
+## Changed Files Only
+
+When the task has a "Review scope: changed files only" section, that section replaces the coverage target above: run the tools on the listed files, and do not scan the whole repository again.
+
 ## Validation Guardrails
 
 - Static findings are hypotheses until validated.

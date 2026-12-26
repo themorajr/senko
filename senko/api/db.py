@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 21
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -377,6 +377,9 @@ _ADDED_COLUMNS = (
     ("targets", "noise", "TEXT NOT NULL DEFAULT 'balanced'"),
     # v19 (v0.9.0h): backup LLM profile ids, in order, for failover.
     ("targets", "llm_fallbacks", "TEXT NOT NULL DEFAULT '[]'"),
+    # v21: whitebox runs on the changed files only, compared with an earlier run.
+    ("runs", "source_scope", "TEXT NOT NULL DEFAULT 'full'"),
+    ("runs", "baseline_run_id", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Copy order for the one-time SQLite -> PostgreSQL migration (parents first).
@@ -877,13 +880,16 @@ class Store:
         mode: str = "strix",
         parent_run_id: str = "",
         verify_finding_id: str = "",
+        source_scope: str = "full",
+        baseline_run_id: str = "",
     ) -> dict[str, Any]:
         run_id = new_id("run")
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO runs(id, target_id, status, max_turns, model, created_at, llm_profile,"
-                " budget_usd, mode, parent_run_id, verify_finding_id)"
-                " VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)",
+                " budget_usd, mode, parent_run_id, verify_finding_id, source_scope,"
+                " baseline_run_id)"
+                " VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     target_id,
@@ -895,6 +901,8 @@ class Store:
                     mode,
                     parent_run_id,
                     verify_finding_id,
+                    source_scope,
+                    baseline_run_id,
                 ),
             )
         run = self.get_run(run_id)

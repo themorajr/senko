@@ -281,6 +281,19 @@ def _finding_detail(
     return lines
 
 
+def _run_mode(run: dict[str, Any]) -> str:
+    mode = str(_MODES.get(run.get("mode") or "strix", run.get("mode")))
+    return f"{mode} (changed files only)" if run.get("source_scope") == "changed" else mode
+
+
+def _summary_note(rep: TargetReport) -> list[str]:
+    """Says so when the summary comes from a run that did not review all of the source."""
+    run = next((r for r in rep.runs if r["id"] == rep.summary_run), {})
+    if run.get("source_scope") != "changed":
+        return []
+    return ["This run reviewed only the source files that changed since an earlier run.", ""]
+
+
 def target_sections(rep: TargetReport, level: int = 2) -> list[str]:
     """The body of one target's report; ``level`` is its top heading level."""
     t, h = rep.target, "#" * level
@@ -353,6 +366,7 @@ def target_sections(rep: TargetReport, level: int = 2) -> list[str]:
 
     if rep.summary.strip():
         lines += [f"{h} Engine summary (run {_inline(rep.summary_run or '')})", ""]
+        lines += _summary_note(rep)
         lines += [_demote(rep.summary.strip(), level), ""]
 
     if rep.runs:
@@ -360,9 +374,8 @@ def target_sections(rep: TargetReport, level: int = 2) -> list[str]:
         lines += ["| Run | Mode | Status | Started | Ended | Findings | Model |"]
         lines += ["|---|---|---|---|---|---:|---|"]
         for r in rep.runs:
-            mode = _MODES.get(r.get("mode") or "strix", r.get("mode"))
             lines.append(
-                f"| {_cell(r['id'])} | {_cell(mode)} "
+                f"| {_cell(r['id'])} | {_cell(_run_mode(r))} "
                 f"| {_cell(r.get('status'))} | {_cell(r.get('started_at'))} "
                 f"| {_cell(r.get('ended_at'))} | {len(r.get('findings') or [])} "
                 f"| {_cell(r.get('model'))} |"
